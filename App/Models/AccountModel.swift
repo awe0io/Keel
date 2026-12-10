@@ -49,6 +49,8 @@ final class AccountModel {
     private(set) var loading: Set<String> = []
     private(set) var identities: [Identity] = []
     private(set) var quotas: [Quota] = []
+    /// The automatic reply, rules and app passwords this account can change.
+    private(set) var features: ServerFeatures = .none
     private(set) var lastSync: Date?
 
     /// Shown in place when the server cannot be reached.
@@ -64,6 +66,12 @@ final class AccountModel {
     /// Messages on their way out. Switching accounts waits for them, since
     /// it closes every composer of this account (other iPad windows too).
     private(set) var sending = 0
+    /// An automatic reply the server did not take after its page was
+    /// closed. Kept here so it is sent again, not lost.
+    var unsavedVacation: VacationResponse?
+    /// The last automatic-reply write; the next one, and loading the
+    /// reply, wait for it.
+    var vacationWrite: Task<Void, Never>?
 
     /// Mailboxes on screen, refreshed when the server pushes a change. Counted,
     /// since several views (iPad windows) can show the same one.
@@ -154,6 +162,7 @@ final class AccountModel {
                 if isActive { startPush() }
                 identities = (try? await service.identities()) ?? []
                 quotas = (try? await service.quotas()) ?? []
+                features = await service.serverFeatures()
             } catch JMAPError.unauthorized {
                 // Final: retrying wrong credentials gets the address banned.
                 needsSignIn = true
