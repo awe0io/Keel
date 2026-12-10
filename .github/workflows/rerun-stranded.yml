@@ -1,0 +1,36 @@
+name: Rerun stranded jobs
+
+# macOS runners are scarce: a job often waits 15 minutes and is cancelled
+# without ever getting one. This reruns such jobs on its own, from a Linux
+# runner (never short), until they get a machine. Jobs that failed for
+# any other reason are left alone. See scripts/rerun-stranded.sh.
+on:
+  workflow_run:
+    workflows: [iOS, Screenshots]
+    types: [completed]
+
+permissions:
+  actions: write
+  checks: read
+  contents: read
+
+# One watcher per run: a rerun's own completion may start another.
+concurrency:
+  group: rerun-stranded-${{ github.event.workflow_run.id }}
+
+jobs:
+  rerun:
+    if: github.event.workflow_run.conclusion == 'cancelled' || github.event.workflow_run.conclusion == 'failure'
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RUN_ID: ${{ github.event.workflow_run.id }}
+    steps:
+      # The script from the default branch, never from the run's branch.
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: scripts/rerun-stranded.sh
+          sparse-checkout-cone-mode: false
+      - name: Rerun until the jobs get a machine
+        run: scripts/rerun-stranded.sh "$RUN_ID"
