@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# Runs again the jobs of a workflow run that never got a machine.
+#
+# GitHub gives up on a job after about 15 minutes without a macOS runner
+# ("The job was not acquired by Runner of type hosted even after multiple
+# attempts") and cancels it. Rerunning is all there is to do, so this does
+# it, waits for that attempt, and goes on until the run gets its machines.
+# It stops when the run failed for another reason, is no longer for the
+# newest commit on its branch, or after MAX_ATTEMPTS attempts.
+#
+#   GH_TOKEN=... GITHUB_REPOSITORY=owner/repo scripts/rerun-stranded.sh <run id>
+set -euo pipefail
+
+repo=${GITHUB_REPOSITORY:?}
+run=${1:?run id}
+max=${MAX_ATTEMPTS:-6}
+
+while :; do
+    # Returns at once when the run is already done.
+    gh run watch "$run" -R "$repo" --interval 30 >/dev/null 2>&1 || true
+
+    read -r status conclusion attempt sha branch < <(gh api "repos/$repo/actions/runs/$run" \
+        --jq '"\(.status) \(.conclusion) \(.run_attempt) \(.head_sha) \(.head_branch)"')
+    if [ "$status" != completed ]; then sleep 30; continue; fi
+    if [ "$conclusion" = success ]; then echo "run $run: success"; exit 0; fi
+
+    # A newer commit has its own run; a merged branch is gone.
+    head=$(gh api "repos/$repo/git/ref/heads/$branch" --jq .object.sha 2>/dev/null || true)
+    if [ "$head" != "$sha" ]; then
+        echo "run $run is not for the newest commit on $branch: leaving it"
+        exit 0
+    fi
+
+    stranded=()
+    while read -r job name; do
+        [ -n "$job" ] || continue
+        if gh api "repos/$repo/check-runs/$job/annotations" --jq '.[].message' |
+            grep -q "not acquired by Runner"; then
+            stranded+=("$name")
+        fi
+    done < <(gh api "repos/$repo/actions/runs/$run/attempts/$attempt/jobs" \
+        --jq '.jobs[] | select(.conclusion == "cancelled" or .conclusion == "failure") | "\(.id) \(.name)"')
+
+    if [ ${#stranded[@]} -eq 0 ]; then
+        echo "run $run attempt $attempt: $conclusion, and not for want of a machine"
+        exit 0
+    fi
+    if [ "$attempt" -ge "$max" ]; then
+        echo "run $run: no machine after $attempt attempts, giving up"
+        exit 1
+    fi
+    echo "run $run attempt $attempt: no machine for ${stranded[*]}, running it again"
+    gh run rerun "$run" -R "$repo" --failed
+    # Let the new attempt show up before watching it.
+    sleep 20
+done
