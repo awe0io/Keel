@@ -395,19 +395,24 @@ final class AccountModel {
     // MARK: Actions
 
     /// Marks emails read or unread. `ids` are the emails, `rowId` the list row.
-    func setSeen(_ seen: Bool, threadOf email: Email, in mailboxId: String?) {
+    /// False when not connected: nothing changes, and the user is told.
+    @discardableResult
+    func setSeen(_ seen: Bool, threadOf email: Email, in mailboxId: String?) -> Bool {
+        guard canChange() else { return false }
         updateRows(threadId: email.threadId) { $0.keywords[Keyword.seen] = seen ? true : nil }
         adjustUnread(mailboxId, by: seen ? -1 : 1)
         perform(failure: "没能标记") { service in
             let ids = try await service.emailIds(inThread: email.threadId, mailbox: nil)
             try await service.setKeyword(Keyword.seen, to: seen, on: ids)
         }
+        return true
     }
 
     /// Marks just these emails read, quietly (opening a thread).
     func markRead(_ emails: [Email]) {
         let unread = emails.filter { !$0.isSeen }
-        guard !unread.isEmpty else { return }
+        // Offline: stays unread, and opening it again once connected marks it.
+        guard !unread.isEmpty, service != nil else { return }
         for email in unread {
             updateRows(threadId: email.threadId) { $0.keywords[Keyword.seen] = true }
         }
@@ -416,12 +421,16 @@ final class AccountModel {
         }
     }
 
-    func setFlagged(_ flagged: Bool, _ email: Email) {
+    /// False when not connected: nothing changes, and the user is told.
+    @discardableResult
+    func setFlagged(_ flagged: Bool, _ email: Email) -> Bool {
+        guard canChange() else { return false }
         updateRows(threadId: email.threadId) { $0.keywords[Keyword.flagged] = flagged ? true : nil }
         threadCache[email.threadId] = nil
         perform(failure: "没能加旗标") { service in
             try await service.setKeyword(Keyword.flagged, to: flagged, on: [email.id])
         }
+        return true
     }
 
     @discardableResult
@@ -471,7 +480,7 @@ final class AccountModel {
         _ email: Email, from mailboxId: String, title: String,
         action: @escaping (MailService, [String]) async throws -> String
     ) -> Task<Void, Never>? {
-        guard let service else { return nil }
+        guard canChange(), let service else { return nil }
         let restore = removeRow(email, from: mailboxId)
         return Task {
             do {
@@ -497,7 +506,7 @@ final class AccountModel {
 
     /// Deleting from Trash is final, so it waits until the undo bar is gone.
     private func deleteForever(_ email: Email, from mailboxId: String) {
-        guard let service else { return }
+        guard canChange(), let service else { return }
         let restore = removeRow(email, from: mailboxId)
         offerUndo(
             "已删除",
@@ -722,6 +731,14 @@ final class AccountModel {
     }
 
     // MARK: Helpers
+
+    /// Changes go straight to the server; offline (cached rows, no session)
+    /// they would only show here and vanish on the next refresh.
+    private func canChange() -> Bool {
+        guard service == nil else { return true }
+        show(NotConnected())
+        return false
+    }
 
     private func perform(failure: String?, _ work: @escaping (MailService) async throws -> Void) {
         guard let service else { return }

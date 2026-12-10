@@ -239,12 +239,12 @@ struct MessageListView: View {
     }
 
     private func setSeen(_ seen: Bool, _ email: Email) {
-        account.setSeen(seen, threadOf: email, in: context(email))
+        guard account.setSeen(seen, threadOf: email, in: context(email)) else { return }
         updateResults(threadId: email.threadId) { $0.keywords[Keyword.seen] = seen ? true : nil }
     }
 
     private func setFlagged(_ flagged: Bool, _ email: Email) {
-        account.setFlagged(flagged, email)
+        guard account.setFlagged(flagged, email) else { return }
         updateResults(threadId: email.threadId) { $0.keywords[Keyword.flagged] = flagged ? true : nil }
     }
 

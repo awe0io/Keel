@@ -89,7 +89,7 @@ struct ThreadView: View {
     private func toggleFlag() {
         let target = latest ?? email
         let flagged = !target.isFlagged
-        account.setFlagged(flagged, target)
+        guard account.setFlagged(flagged, target) else { return }
         if let index = emails.firstIndex(where: { $0.id == target.id }) {
             emails[index].keywords[Keyword.flagged] = flagged ? true : nil
         }
@@ -133,8 +133,7 @@ struct ThreadView: View {
                     }
                 }
                 Button {
-                    account.setSeen(false, threadOf: email, in: mailboxId)
-                    close()
+                    if account.setSeen(false, threadOf: email, in: mailboxId) { close() }
                 } label: {
                     Label("标为未读", systemImage: "envelope.badge")
                 }

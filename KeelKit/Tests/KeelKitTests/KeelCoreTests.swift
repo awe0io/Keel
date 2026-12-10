@@ -195,6 +195,11 @@ struct ComposingTests {
         #expect(text.contains("https://t.example/x\nLiteral &lt;tag&gt; stays"))
     }
 
+    @Test func decodesCharacterReferencesOnce() {
+        let html = "<p>&#20013;&#25991; &#x1F600; &euro;100 &copy; &amp;#20013; &amp;lt; &bogus; &#0; a&b</p>"
+        #expect(ReplyComposer.stripTags(html) == "中文 😀 €100 © &#20013; &lt; &bogus; \u{FFFD} a&b")
+    }
+
     @Test func resumesASavedDraft() {
         var draft = Email(
             id: "d1", threadId: "t", mailboxIds: ["d": true], keywords: ["$draft": true], receivedAt: Date(),

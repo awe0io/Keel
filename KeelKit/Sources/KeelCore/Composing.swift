@@ -172,13 +172,82 @@ public enum ReplyComposer {
             of: "<(br|/?p|/?div|/tr|/?h[1-6]|/?li)\\b[^>]*>", with: "\n",
             options: [.regularExpression, .caseInsensitive])
         text = text.replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
-        // `&amp;` last, so `&amp;lt;` becomes `&lt;` and not `<`.
-        let entities = [("&nbsp;", " "), ("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&#39;", "'"), ("&amp;", "&")]
-        for (entity, value) in entities { text = text.replacingOccurrences(of: entity, with: value) }
+        text = decodeEntities(text)
         text = text.replacingOccurrences(of: "\n[ \t]+", with: "\n", options: .regularExpression)
         text = text.replacingOccurrences(of: "\n{3,}", with: "\n\n", options: .regularExpression)
         return text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
+}
+
+extension ReplyComposer {
+    /// Character references in one pass: decimal, hex and the named ones mail
+    /// uses. One pass, so `&amp;lt;` becomes `&lt;` and not `<`. Names not
+    /// in the table stay as written.
+    static func decodeEntities(_ text: String) -> String {
+        guard text.contains("&"),
+            let regex = try? NSRegularExpression(pattern: "&(#[0-9]{1,8}|#[xX][0-9a-fA-F]{1,7}|[a-zA-Z][a-zA-Z0-9]{1,31});")
+        else { return text }
+        let source = text as NSString
+        var result = ""
+        var last = 0
+        for match in regex.matches(in: text, range: NSRange(location: 0, length: source.length)) {
+            result += source.substring(with: NSRange(location: last, length: match.range.location - last))
+            let name = source.substring(with: match.range(at: 1))
+            if let value = entityValue(name) {
+                result += value
+            } else {
+                result += source.substring(with: match.range)
+            }
+            last = match.range.location + match.range.length
+        }
+        result += source.substring(from: last)
+        return result
+    }
+
+    static func entityValue(_ name: String) -> String? {
+        if name.hasPrefix("#") {
+            let digits = name.dropFirst()
+            let code: UInt32?
+            if digits.first == "x" || digits.first == "X" {
+                code = UInt32(digits.dropFirst(), radix: 16)
+            } else {
+                code = UInt32(digits)
+            }
+            guard let code else { return nil }
+            // NUL, surrogates and past the last code point: the replacement character.
+            guard code != 0, let scalar = Unicode.Scalar(code) else { return "\u{FFFD}" }
+            return String(Character(scalar))
+        }
+        return namedEntities[name]
+    }
+
+    static let namedEntities: [String: String] = [
+        "amp": "&", "lt": "<", "gt": ">", "quot": "\"", "apos": "'", "nbsp": " ",
+        "ensp": " ", "emsp": " ", "thinsp": " ", "shy": "", "zwnj": "\u{200C}", "zwj": "\u{200D}",
+        "lrm": "\u{200E}", "rlm": "\u{200F}",
+        "ndash": "–", "mdash": "—", "hellip": "…", "bull": "•", "middot": "·",
+        "lsquo": "‘", "rsquo": "’", "sbquo": "‚", "ldquo": "“", "rdquo": "”", "bdquo": "„",
+        "laquo": "«", "raquo": "»", "lsaquo": "‹", "rsaquo": "›",
+        "euro": "€", "cent": "¢", "pound": "£", "yen": "¥", "curren": "¤",
+        "copy": "©", "reg": "®", "trade": "™", "sect": "§", "para": "¶", "deg": "°",
+        "plusmn": "±", "times": "×", "divide": "÷", "micro": "µ", "permil": "‰",
+        "frac14": "¼", "frac12": "½", "frac34": "¾", "sup1": "¹", "sup2": "²", "sup3": "³",
+        "iexcl": "¡", "iquest": "¿", "dagger": "†", "Dagger": "‡", "prime": "′", "Prime": "″",
+        "larr": "←", "rarr": "→", "uarr": "↑", "darr": "↓", "harr": "↔",
+        "hearts": "♥", "check": "✓", "minus": "−", "le": "≤", "ge": "≥", "ne": "≠", "asymp": "≈",
+        "infin": "∞", "ordf": "ª", "ordm": "º", "macr": "¯", "acute": "´", "uml": "¨", "cedil": "¸",
+        "Agrave": "À", "Aacute": "Á", "Acirc": "Â", "Atilde": "Ã", "Auml": "Ä", "Aring": "Å", "AElig": "Æ",
+        "Ccedil": "Ç", "Egrave": "È", "Eacute": "É", "Ecirc": "Ê", "Euml": "Ë",
+        "Igrave": "Ì", "Iacute": "Í", "Icirc": "Î", "Iuml": "Ï", "ETH": "Ð", "Ntilde": "Ñ",
+        "Ograve": "Ò", "Oacute": "Ó", "Ocirc": "Ô", "Otilde": "Õ", "Ouml": "Ö", "Oslash": "Ø",
+        "Ugrave": "Ù", "Uacute": "Ú", "Ucirc": "Û", "Uuml": "Ü", "Yacute": "Ý", "THORN": "Þ", "szlig": "ß",
+        "agrave": "à", "aacute": "á", "acirc": "â", "atilde": "ã", "auml": "ä", "aring": "å", "aelig": "æ",
+        "ccedil": "ç", "egrave": "è", "eacute": "é", "ecirc": "ê", "euml": "ë",
+        "igrave": "ì", "iacute": "í", "icirc": "î", "iuml": "ï", "eth": "ð", "ntilde": "ñ",
+        "ograve": "ò", "oacute": "ó", "ocirc": "ô", "otilde": "õ", "ouml": "ö", "oslash": "ø",
+        "ugrave": "ù", "uacute": "ú", "ucirc": "û", "uuml": "ü", "yacute": "ý", "thorn": "þ", "yuml": "ÿ",
+        "OElig": "Œ", "oelig": "œ", "Scaron": "Š", "scaron": "š", "Yuml": "Ÿ",
+    ]
 }
 
 public enum AddressFormatter {
