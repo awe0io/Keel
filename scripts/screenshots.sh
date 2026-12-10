@@ -54,9 +54,9 @@ export_screenshots() {
   local raw
   raw="$(mktemp -d)"
   xcrun xcresulttool export attachments --path "$1" --output-path "$raw" >/dev/null
-  python3 - "$raw" "$OUT" <<'PY'
+  python3 - "$raw" "$OUT" "$2" <<'PY'
 import json, os, re, shutil, sys
-raw, out = sys.argv[1:3]
+raw, out, kind = sys.argv[1:4]
 copied = 0
 try:
     with open(os.path.join(raw, "manifest.json")) as f:
@@ -65,13 +65,17 @@ try:
         for item in test.get("attachments", []):
             name = item.get("suggestedHumanReadableName") or item["exportedFileName"]
             name = re.sub(r"_\d+_[0-9A-Fa-f-]{36}(?=\.\w+$)", "", name)
-            # Only the screens the test names; XCTest adds its own debug
-            # descriptions and failure shots.
-            if not re.match(r"(iphone|ipad)-.*\.(png|jpe?g|heic)$", name, re.I):
-                continue
             name = re.sub(r'[\\/:*?"<>|\r\n]', "-", name)
-            shutil.copy(os.path.join(raw, item["exportedFileName"]), os.path.join(out, name))
-            copied += 1
+            # The screens the test names. What XCTest adds itself on a
+            # failure (the element tree, its own shots) goes to debug/, to
+            # see why a query found nothing.
+            if re.match(r"(iphone|ipad)-.*\.(png|jpe?g|heic)$", name, re.I):
+                shutil.copy(os.path.join(raw, item["exportedFileName"]), os.path.join(out, name))
+                copied += 1
+            else:
+                debug = os.path.join(out, "debug")
+                os.makedirs(debug, exist_ok=True)
+                shutil.copy(os.path.join(raw, item["exportedFileName"]), os.path.join(debug, f"{kind}-{name}"))
 except (OSError, KeyError, TypeError, ValueError) as error:
     print(f"manifest.json not as expected ({error}); copying the files as they are")
     for name in os.listdir(raw):
@@ -115,7 +119,7 @@ for kind in iPhone iPad; do
     echo "$kind: attempt $attempt failed" >&2
   done
   [[ "$passed" == 1 ]] || status=1
-  [[ -d "$result" ]] && export_screenshots "$result"
+  [[ -d "$result" ]] && export_screenshots "$result" "$kind"
 done
 
 exit "$status"

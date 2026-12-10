@@ -50,11 +50,30 @@ final class ScreenshotTests: XCTestCase {
         capture("3-settings", appearance)
     }
 
+    /// One question at a time: the address (checked as it is typed), the
+    /// server when the address does not lead to one, then how to sign in.
     private func signIn(_ appearance: String) {
         let app = launch(appearance, signedIn: false)
-        wait(for: app.textFields["邮箱"], "the sign-in screen", in: appearance)
+        let email = app.textFields["signin-email"]
+        wait(for: email, "the sign-in screen", in: appearance)
+        email.tap()
+        email.typeText("lin@keel.test")
         settle()
         capture("4-sign-in", appearance)
+        // keel.test has no server of its own: the next question is the server.
+        app.buttons["继续"].firstMatch.tap()
+        let server = app.textFields["signin-server"]
+        wait(for: server, "the server question", in: appearance)
+        server.tap()
+        server.typeText(ProcessInfo.processInfo.environment["KEEL_UITEST_SERVER"] ?? "http://127.0.0.1:18890")
+        settle()
+        capture("4b-sign-in-server", appearance)
+        app.buttons["继续"].firstMatch.tap()
+        // Its sign-in: Stalwart's page, or a password.
+        let found = app.buttons.matching(NSPredicate(format: "label IN %@", ["用 Stalwart 登录", "登录"])).firstMatch
+        wait(for: found, "the found server", in: appearance)
+        settle()
+        capture("4c-sign-in-found", appearance)
     }
 
     /// An HTML newsletter whose remote images are blocked.

@@ -18,6 +18,8 @@ final class SignInModel {
     private(set) var found: DiscoveredServer?
     private(set) var isWorking = false
     private(set) var error: String?
+    /// The address was looked up and nothing was found there.
+    private(set) var triedDiscovery = false
     /// Signing in again to the account already on this device.
     let existing: AccountConfig?
 
@@ -44,13 +46,49 @@ final class SignInModel {
 
     var offersOAuth: Bool { found?.oauth?.supportsKeelSignIn == true }
 
+    /// A login name other than the address was given.
+    var usernameDiffers: Bool {
+        let name = username.trimmingCharacters(in: .whitespaces)
+        return !name.isEmpty && name.caseInsensitiveCompare(email.trimmingCharacters(in: .whitespaces)) != .orderedSame
+    }
+
     /// Editing the address or server means looking again.
     func addressChanged() {
         found = nil
         error = nil
     }
 
+    /// Back to the address: the server is found from it again.
+    func startOver() {
+        addressChanged()
+        triedDiscovery = false
+        showsServerField = false
+        server = ""
+    }
+
+    /// The server is given by hand.
+    func chooseServer() {
+        found = nil
+        error = nil
+        showsServerField = true
+    }
+
+    /// Typing again after a failed attempt.
+    func clearError() {
+        error = nil
+    }
+
+    /// Something went wrong after signing in (saving the account).
+    func failed(_ error: Error) {
+        self.error = error.localizedDescription
+    }
+
     func findServer() async {
+        // Return on an address that is not complete yet: nothing to look up.
+        guard ServerDiscovery.domain(of: email) != nil else {
+            error = "邮箱地址还没写完整"
+            return
+        }
         isWorking = true
         error = nil
         defer { isWorking = false }
@@ -63,6 +101,7 @@ final class SignInModel {
             if !showsServerField, let host = server.baseURL.host() { self.server = host }
         } catch {
             self.error = error.localizedDescription
+            triedDiscovery = !showsServerField
             showsServerField = true
         }
     }
