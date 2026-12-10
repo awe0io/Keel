@@ -5,8 +5,9 @@
 # ("The job was not acquired by Runner of type hosted even after multiple
 # attempts") and cancels it. Rerunning is all there is to do, so this does
 # it, waits for that attempt, and goes on until the run gets its machines.
-# It stops when the run failed for another reason, is no longer for the
-# newest commit on its branch, or after MAX_ATTEMPTS attempts.
+# It stops when the run failed for another reason, a newer run of the same
+# workflow on the branch supersedes it, the branch is gone, or after
+# MAX_ATTEMPTS attempts.
 #
 #   GH_TOKEN=... GITHUB_REPOSITORY=owner/repo scripts/rerun-stranded.sh <run id>
 set -euo pipefail
@@ -19,15 +20,23 @@ while :; do
     # Returns at once when the run is already done.
     gh run watch "$run" -R "$repo" --interval 30 >/dev/null 2>&1 || true
 
-    read -r status conclusion attempt sha branch < <(gh api "repos/$repo/actions/runs/$run" \
-        --jq '"\(.status) \(.conclusion) \(.run_attempt) \(.head_sha) \(.head_branch)"')
+    read -r status conclusion attempt workflow branch < <(gh api "repos/$repo/actions/runs/$run" \
+        --jq '"\(.status) \(.conclusion) \(.run_attempt) \(.workflow_id) \(.head_branch)"')
     if [ "$status" != completed ]; then sleep 30; continue; fi
     if [ "$conclusion" = success ]; then echo "run $run: success"; exit 0; fi
 
-    # A newer commit has its own run; a merged branch is gone.
-    head=$(gh api "repos/$repo/git/ref/heads/$branch" --jq .object.sha 2>/dev/null || true)
-    if [ "$head" != "$sha" ]; then
-        echo "run $run is not for the newest commit on $branch: leaving it"
+    # A merged branch is gone: nothing to build for it any more.
+    if ! gh api "repos/$repo/git/ref/heads/$branch" >/dev/null 2>&1; then
+        echo "branch $branch is gone: leaving run $run"
+        exit 0
+    fi
+    # A newer run of the same workflow on the branch has its own result.
+    # Not "the newest commit": a later commit on main that runs no build
+    # (docs, CI) would leave the last app change without its release.
+    newest=$(gh api -X GET "repos/$repo/actions/workflows/$workflow/runs" -f branch="$branch" -F per_page=1 \
+        --jq '.workflow_runs[0].id')
+    if [ "$newest" != "$run" ]; then
+        echo "run $newest supersedes run $run on $branch: leaving it"
         exit 0
     fi
 
