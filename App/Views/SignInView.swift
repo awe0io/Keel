@@ -8,13 +8,21 @@ struct SignInView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var model: SignInModel
     @FocusState private var focus: Field?
+    private let isAdding: Bool
 
     enum Field { case email, server, username, password }
 
     /// With `existing`, signs that account in again (in a sheet): same
     /// account id, so its cache and the drafts kept on the device stay.
-    init(existing: AccountConfig? = nil) {
+    /// `adding`: one more account, in a sheet.
+    init(existing: AccountConfig? = nil, adding: Bool = false) {
         _model = State(initialValue: SignInModel(existing: existing))
+        isAdding = adding
+    }
+
+    private var title: String {
+        if model.existing != nil { return "重新登录" }
+        return isAdding ? "添加账号" : "登录"
     }
 
     var body: some View {
@@ -93,7 +101,7 @@ struct SignInView: View {
                     Text("Keel 只连接 Stalwart 邮件服务器，通过 JMAP 收发邮件。")
                 }
             }
-            .navigationTitle(model.existing == nil ? "登录" : "重新登录")
+            .navigationTitle(title)
             .onChange(of: model.email) { model.addressChanged() }
             .onChange(of: model.server) { if model.found?.baseURL.host() != model.server { model.addressChanged() } }
             .onAppear { if model.existing == nil { focus = .email } }
@@ -173,13 +181,15 @@ struct SignInView: View {
 
     private func finish(_ config: AccountConfig, _ credential: Credential) {
         do {
-            if model.existing != nil {
-                try app.didReauthenticate(config, credential: credential)
-                dismiss()
+            if let existing = model.existing {
+                try app.didReauthenticate(config, credential: credential, id: existing.id)
             } else {
                 try app.didSignIn(config, credential: credential)
             }
             Feedback.success()
+            // In a sheet (signing in again, adding an account); nothing to
+            // close on the first sign-in.
+            dismiss()
         } catch {
             Feedback.warning()
         }

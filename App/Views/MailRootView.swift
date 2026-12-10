@@ -97,7 +97,9 @@ struct MailboxListView: View {
     let account: AccountModel
     @Binding var selection: String?
     @Binding var showsSettings: Bool
+    @Environment(AppModel.self) private var app
     @State private var reauthenticating = false
+    @State private var addingAccount = false
 
     var body: some View {
         let system = account.nodes.filter(\.isSystem)
@@ -120,6 +122,11 @@ struct MailboxListView: View {
                 ForEach(system) { node in
                     MailboxRow(node: node).tag(node.id)
                 }
+            } header: {
+                // Which account these are, once there is more than one.
+                if app.accounts.count > 1 {
+                    Text(account.config.email).textCase(nil)
+                }
             }
             if !folders.isEmpty {
                 Section("文件夹") {
@@ -134,7 +141,13 @@ struct MailboxListView: View {
         .sheet(isPresented: $reauthenticating) {
             SignInView(existing: account.config)
         }
+        .sheet(isPresented: $addingAccount) {
+            SignInView(adding: true)
+        }
         .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                accountMenu
+            }
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
                     showsSettings = true
@@ -147,6 +160,35 @@ struct MailboxListView: View {
             if account.nodes.isEmpty && account.connectionError == nil && !account.needsSignIn {
                 ProgressView()
             }
+        }
+    }
+
+    /// Switching accounts and adding one.
+    private var accountMenu: some View {
+        Menu {
+            ForEach(app.accounts, id: \.config.id) { other in
+                Button {
+                    Feedback.selection()
+                    app.select(other.config.id)
+                } label: {
+                    Label {
+                        Text(other.config.email)
+                        if let unread = other.inbox?.unreadEmails, unread > 0 {
+                            Text("\(unread) 封未读")
+                        }
+                    } icon: {
+                        Image(systemName: other === account ? "checkmark" : "person.crop.circle")
+                    }
+                }
+            }
+            Divider()
+            Button {
+                addingAccount = true
+            } label: {
+                Label("添加账号", systemImage: "plus")
+            }
+        } label: {
+            Label("账号", systemImage: "person.crop.circle")
         }
     }
 }

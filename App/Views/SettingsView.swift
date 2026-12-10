@@ -2,25 +2,104 @@ import JMAP
 import KeelCore
 import SwiftUI
 
+/// The accounts, and what applies to the whole app.
 struct SettingsView: View {
+    /// The account on screen.
     let account: AccountModel
     @Environment(AppModel.self) private var app
     @AppStorage(Feedback.key) private var haptics = true
-    @State private var confirmsSignOut = false
+    @State private var addingAccount = false
 
     private var version: String {
-        let info = Bundle.main.infoDictionary
-        let short = info?["CFBundleShortVersionString"] as? String ?? "?"
-        return short
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
     }
 
     var body: some View {
         NavigationStack {
             Form {
+                Section("账号") {
+                    ForEach(app.accounts, id: \.config.id) { item in
+                        NavigationLink {
+                            AccountSettingsView(account: item, isOnScreen: item === account)
+                        } label: {
+                            AccountRow(account: item, isOnScreen: item === account)
+                        }
+                    }
+                }
+
+                Section {
+                    Toggle("触感反馈", isOn: $haptics)
+                } footer: {
+                    Text("Keel \(version)")
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 8)
+                }
+            }
+            .navigationTitle("设置")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        addingAccount = true
+                    } label: {
+                        Label("添加账号", systemImage: "plus")
+                    }
+                }
+            }
+            .sheet(isPresented: $addingAccount) {
+                SignInView(adding: true)
+            }
+        }
+    }
+}
+
+/// An account in the list: its address, and how it is doing if it is the
+/// one on screen (the others are not connected).
+private struct AccountRow: View {
+    let account: AccountModel
+    let isOnScreen: Bool
+
+    private var status: (String, Color)? {
+        guard isOnScreen else { return nil }
+        if account.needsSignIn { return ("登录已失效", .red) }
+        if account.connectionError != nil { return ("连不上服务器", .orange) }
+        return ("已连接", .green)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(account.config.email)
+            HStack(spacing: 6) {
+                if let status {
+                    Circle().fill(status.1).frame(width: 8, height: 8)
+                    Text(status.0).foregroundStyle(status.1)
+                    Text("·").foregroundStyle(.secondary)
+                }
+                Text(account.config.baseURL.host() ?? "").foregroundStyle(.secondary)
+            }
+            .font(.footnote)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// One account: how it is connected, its storage, signing out.
+struct AccountSettingsView: View {
+    let account: AccountModel
+    let isOnScreen: Bool
+    @Environment(AppModel.self) private var app
+    @Environment(\.dismiss) private var dismiss
+    @State private var confirmsSignOut = false
+    @State private var reauthenticating = false
+
+    var body: some View {
+        Form {
+            if isOnScreen {
                 Section {
                     if account.needsSignIn {
-                        StatusCard(color: .red, title: "登录已失效", detail: "请退出后重新登录。")
+                        StatusCard(color: .red, title: "登录已失效", detail: "密码改了或授权被撤销，请重新登录。")
                             .listRowBackground(Color.red.opacity(0.12))
+                        Button("重新登录") { reauthenticating = true }
                     } else if let error = account.connectionError {
                         StatusCard(color: .orange, title: "连不上服务器", detail: error)
                             .listRowBackground(Color.orange.opacity(0.12))
@@ -33,50 +112,48 @@ struct SettingsView: View {
                         .listRowBackground(Color.green.opacity(0.12))
                     }
                 }
+            }
 
-                Section("账号") {
-                    LabeledContent("邮箱", value: account.config.email)
-                    if account.config.username != account.config.email {
-                        LabeledContent("用户名", value: account.config.username)
-                    }
-                    LabeledContent("登录方式", value: authDescription)
-                    if account.identities.count > 1 {
-                        LabeledContent("发件地址", value: "\(account.identities.count) 个")
-                    }
+            Section {
+                if account.config.username != account.config.email {
+                    LabeledContent("用户名", value: account.config.username)
                 }
-
-                if !account.quotas.isEmpty {
-                    Section("存储空间") {
-                        ForEach(account.quotas) { quota in
-                            QuotaRow(quota: quota)
-                        }
-                    }
-                }
-
-                Section {
-                    Toggle("触感反馈", isOn: $haptics)
-                }
-
-                Section {
-                    Button("退出登录", role: .destructive) { confirmsSignOut = true }
-                        .frame(maxWidth: .infinity)
-                } footer: {
-                    Text("Keel \(version)")
-                        .frame(maxWidth: .infinity)
-                        .padding(.top, 8)
+                LabeledContent("服务器", value: account.config.baseURL.host() ?? "")
+                LabeledContent("登录方式", value: authDescription)
+                if account.identities.count > 1 {
+                    LabeledContent("发件地址", value: "\(account.identities.count) 个")
                 }
             }
-            .navigationTitle("设置")
-            .navigationBarTitleDisplayMode(.inline)
-            .confirmationDialog(signOutWarning, isPresented: $confirmsSignOut, titleVisibility: .visible) {
-                Button("退出登录", role: .destructive) { app.signOut() }
+
+            if !account.quotas.isEmpty {
+                Section("存储空间") {
+                    ForEach(account.quotas) { quota in
+                        QuotaRow(quota: quota)
+                    }
+                }
             }
+
+            Section {
+                Button("退出登录", role: .destructive) { confirmsSignOut = true }
+                    .frame(maxWidth: .infinity)
+            }
+        }
+        .navigationTitle(account.config.email)
+        .navigationBarTitleDisplayMode(.inline)
+        .confirmationDialog(signOutWarning, isPresented: $confirmsSignOut, titleVisibility: .visible) {
+            Button("退出登录", role: .destructive) {
+                app.signOut(account)
+                dismiss()
+            }
+        }
+        .sheet(isPresented: $reauthenticating) {
+            SignInView(existing: account.config)
         }
     }
 
     private var signOutWarning: String {
         let pending = account.pendingDrafts.count
-        guard pending > 0 else { return "退出登录后，这台设备上的缓存会被清除。" }
+        guard pending > 0 else { return "退出后，这个账号在这台设备上的缓存会被清除。" }
         return "还有 \(pending) 封草稿只存在这台设备上，退出登录会把它们一起删掉。"
     }
 
