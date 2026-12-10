@@ -14,6 +14,14 @@ struct NotConnected: LocalizedError {
     var errorDescription: String? { "还没连上服务器" }
 }
 
+struct MessageGone: LocalizedError {
+    var errorDescription: String? { "这封邮件已经不在了" }
+}
+
+struct BodyTooLong: LocalizedError {
+    var errorDescription: String? { "服务器没有给出完整正文，无法转发" }
+}
+
 /// The bar that offers to undo the last move.
 struct UndoAction: Identifiable {
     let id = UUID()
@@ -416,35 +424,41 @@ final class AccountModel {
         }
     }
 
-    func archive(_ email: Email, from mailboxId: String) {
+    @discardableResult
+    func archive(_ email: Email, from mailboxId: String) -> Task<Void, Never>? {
         moveRow(email, from: mailboxId, title: "已归档") { service, ids in
             try await service.archive(ids, from: mailboxId)
         }
     }
 
-    func trash(_ email: Email, from mailboxId: String) {
+    /// Nil when deleting from Trash: that waits for the undo bar to go.
+    @discardableResult
+    func trash(_ email: Email, from mailboxId: String) -> Task<Void, Never>? {
         if mailbox(id: mailboxId)?.role == MailboxRole.trash.rawValue {
             deleteForever(email, from: mailboxId)
-            return
+            return nil
         }
-        moveRow(email, from: mailboxId, title: "已移到废纸篓") { service, ids in
+        return moveRow(email, from: mailboxId, title: "已移到废纸篓") { service, ids in
             try await service.trash(ids, from: mailboxId) ?? mailboxId
         }
     }
 
-    func markJunk(_ email: Email, from mailboxId: String) {
+    @discardableResult
+    func markJunk(_ email: Email, from mailboxId: String) -> Task<Void, Never>? {
         moveRow(email, from: mailboxId, title: "已标记为垃圾邮件") { service, ids in
             try await service.markJunk(ids, from: mailboxId)
         }
     }
 
-    func markNotJunk(_ email: Email, from mailboxId: String) {
+    @discardableResult
+    func markNotJunk(_ email: Email, from mailboxId: String) -> Task<Void, Never>? {
         moveRow(email, from: mailboxId, title: "已移回收件箱") { service, ids in
             try await service.markNotJunk(ids, from: mailboxId)
         }
     }
 
-    func move(_ email: Email, from mailboxId: String, to target: Mailbox) {
+    @discardableResult
+    func move(_ email: Email, from mailboxId: String, to target: Mailbox) -> Task<Void, Never>? {
         moveRow(email, from: mailboxId, title: "已移到“\(MailboxTree.title(for: target))”") { service, ids in
             try await service.move(ids, from: mailboxId, to: target.id)
             return target.id
@@ -452,14 +466,14 @@ final class AccountModel {
     }
 
     /// Removes the row now, moves the thread's emails on the server, and
-    /// offers to move them back.
+    /// offers to move them back. The task ends once the server has it.
     private func moveRow(
         _ email: Email, from mailboxId: String, title: String,
         action: @escaping (MailService, [String]) async throws -> String
-    ) {
-        guard let service else { return }
+    ) -> Task<Void, Never>? {
+        guard let service else { return nil }
         let restore = removeRow(email, from: mailboxId)
-        Task {
+        return Task {
             do {
                 let ids = try await service.emailIds(inThread: email.threadId, mailbox: mailboxId)
                 let target = try await action(service, ids.isEmpty ? [email.id] : ids)
@@ -553,6 +567,16 @@ final class AccountModel {
             message.from = EmailAddress(name: config.displayName, email: config.email)
         }
         return message
+    }
+
+    /// A reply or forward built from the whole body. The reader's copy is
+    /// cut at 1 MB, and a forward made from it would send only that part.
+    func replyWithFullBody(_ kind: ReplyKind, to email: Email) async throws -> OutgoingMessage {
+        guard email.hasTruncatedBody else { return reply(kind, to: email) }
+        guard let full = try await fullEmail(email.id) else { throw MessageGone() }
+        // A quote can be cut short; a forward cannot.
+        if kind == .forward, full.hasTruncatedBody { throw BodyTooLong() }
+        return reply(kind, to: full)
     }
 
     /// A saved draft as a message to keep writing.

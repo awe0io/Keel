@@ -168,24 +168,36 @@ struct ReplyMenu: View {
     var body: some View {
         Menu {
             Button {
-                compose(ComposeRequest(title: "回复", message: account.reply(.reply, to: email)))
+                open(.reply, title: "回复")
             } label: {
                 Label("回复", systemImage: "arrowshape.turn.up.left")
             }
             Button {
-                compose(ComposeRequest(title: "全部回复", message: account.reply(.replyAll, to: email)))
+                open(.replyAll, title: "全部回复")
             } label: {
                 Label("全部回复", systemImage: "arrowshape.turn.up.left.2")
             }
             Button {
-                compose(ComposeRequest(title: "转发", message: account.reply(.forward, to: email)))
+                open(.forward, title: "转发")
             } label: {
                 Label("转发", systemImage: "arrowshape.turn.up.right")
             }
         } label: {
             Label("回复", systemImage: "arrowshape.turn.up.left")
         } primaryAction: {
-            compose(ComposeRequest(title: "回复", message: account.reply(.reply, to: email)))
+            open(.reply, title: "回复")
+        }
+    }
+
+    /// Bodies over 1 MB are fetched whole first, so a forward is complete.
+    private func open(_ kind: ReplyKind, title: String) {
+        Task {
+            do {
+                let message = try await account.replyWithFullBody(kind, to: email)
+                compose(ComposeRequest(title: title, message: message))
+            } catch {
+                account.show(error)
+            }
         }
     }
 }

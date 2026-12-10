@@ -248,8 +248,19 @@ struct MessageListView: View {
         updateResults(threadId: email.threadId) { $0.keywords[Keyword.flagged] = flagged ? true : nil }
     }
 
-    private func afterAction() {
-        if results != nil { Task { await search() } }
+    /// Search results are this view's own copy: the thread leaves it now,
+    /// and the search runs again once the server has the change, so the rows
+    /// carry the mailboxes they are in by then.
+    private func afterAction(_ email: Email, _ action: Task<Void, Never>?) {
+        guard var current = results else { return }
+        current.emails.removeAll { $0.threadId == email.threadId }
+        results = current
+        // Nil: deleting from Trash, final once the undo bar is gone.
+        guard let action else { return }
+        Task {
+            await action.value
+            await search()
+        }
     }
 
     @ViewBuilder
@@ -274,16 +285,14 @@ struct MessageListView: View {
         let role = account.mailbox(id: source)?.role
         if role != "archive" && role != "trash" {
             Button {
-                account.archive(email, from: source)
-                afterAction()
+                afterAction(email, account.archive(email, from: source))
             } label: {
                 Label("归档", systemImage: "archivebox")
             }
             .tint(.purple)
         }
         Button(role: .destructive) {
-            account.trash(email, from: source)
-            afterAction()
+            afterAction(email, account.trash(email, from: source))
         } label: {
             Label("删除", systemImage: "trash")
         }
@@ -304,36 +313,31 @@ struct MessageListView: View {
             Label(email.isFlagged ? "取消旗标" : "加旗标", systemImage: "flag")
         }
         MoveMenu(account: account, current: source) { target in
-            account.move(email, from: source, to: target)
-            afterAction()
+            afterAction(email, account.move(email, from: source, to: target))
         }
         Divider()
         if role == "junk" {
             Button {
-                account.markNotJunk(email, from: source)
-                afterAction()
+                afterAction(email, account.markNotJunk(email, from: source))
             } label: {
                 Label("不是垃圾邮件", systemImage: "tray.and.arrow.up")
             }
         } else {
             Button {
-                account.markJunk(email, from: source)
-                afterAction()
+                afterAction(email, account.markJunk(email, from: source))
             } label: {
                 Label("标记为垃圾邮件", systemImage: "xmark.bin")
             }
         }
         if role != "archive" {
             Button {
-                account.archive(email, from: source)
-                afterAction()
+                afterAction(email, account.archive(email, from: source))
             } label: {
                 Label("归档", systemImage: "archivebox")
             }
         }
         Button(role: .destructive) {
-            account.trash(email, from: source)
-            afterAction()
+            afterAction(email, account.trash(email, from: source))
         } label: {
             Label("删除", systemImage: "trash")
         }
