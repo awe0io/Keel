@@ -1,0 +1,118 @@
+# 管理后台
+
+目标：Stalwart 网页管理界面里有的功能，Keel 里都要有，管理员用手机就能管服务器。
+
+## 做法：照服务器给的界面描述生成页面
+
+- Stalwart 1.2 的官方 WebUI 不是逐页手写的：服务器在 `/api/schema` 给出一份完整的界面描述，WebUI 照着它画出所有页面。Keel 用同一份描述生成原生 SwiftUI 页面，也不逐页手写。
+- 这样一次就覆盖 170 多个对象、近 3000 个字段。服务器升级后多出来的设置，Keel 不发新版也能显示和修改。
+- 少数常用、值得做得更好用的地方单独写原生页面：休假回复、收信规则、应用密码已经有了，以后可能加域名的 DNS 记录和邮件队列。其余全部走通用页面。
+
+## 数据来源（v1.2.4 实测）
+
+- `GET /api/schema`
+  - 要登录（Basic 或 Bearer 都行），普通用户也能拿到。
+  - 先返回 302，跳到 `/api/schema/<哈希>`。那个地址返回 gzip 压缩的 JSON（约 200 KB，解压后 1.2 MB），带 `cache-control: immutable`。
+  - 按哈希地址缓存到磁盘，地址不变就不用重新下载。
+  - 社区版服务器给的也是完整版描述，含企业版字段。
+- `GET /api/account`：返回 `{"permissions": [...], "edition": "community", "locale": "zh-CN"}`。
+  - `permissions` 是小驼峰的权限名单。临时服务器上 admin 有 668 项，普通用户 260 项。
+  - `locale` 是账号设置的语言。
+- 读写全走 JMAP：方法是 `x:<对象>/get|set|query`，能力是 `urn:stalwart:jmap`。
+  - 单例对象的 id 是 `singleton`。
+  - `query` 支持 `filter`、`sort`、`position`、`limit`，返回 `ids`，可以和 `get` 用回引串在一个请求里。
+- 值的约定：
+  - 时长（`duration`）以毫秒存。
+  - 大小（`size`）以字节存。
+  - `List<T>` 是以序号字符串为键的对象（`{"0": …}`），集合是 `{"值": true}`。
+  - 读到的密钥是 `****`。没改就不提交，原样提交会把真密钥覆盖掉。
+
+## 描述的结构
+
+| 键 | 内容 |
+| --- | --- |
+| `layouts` | 三棵导航树：Management（服务器管理）、Settings（服务器设置）、Account（我的账号）。节点分 container 和 link，见下方说明 |
+| `objects` | 174 个对象，`type` 分三种，见下方说明。`permissionPrefix` 加上 `Get`、`Create`、`Update`、`Destroy`、`Query` 就是对应操作要的权限 |
+| `schemas` | 对象对应的字段表。`multiple` 类型的对象有多个变体，用 `@type` 区分，例如 Account 分 User / Group / Resource；新建时先选变体 |
+| `fields` | 每个属性的类型、说明、`update` 和 `enterprise`。`update` 的取值见下方说明 |
+| `forms` | 分节的表单：字段的显示名、占位符；map 类型字段还有 `keyLabel` 和 `valueLabel` |
+| `lists` | 列表页的标题、列、过滤条件、固定过滤 `filtersStatic`、行标题字段 `labelProperty`、单条操作 `itemActions`、批量操作 `massActions` |
+| `enums` | 枚举值和显示名 |
+| `dashboards` | 11 页仪表盘，每一格写明指标、聚合方式和显示格式 |
+
+- `layouts` 里 link 的 `viewName` 可以指向四种东西：
+  - 管理对象，例如 `x:Domain`
+  - 视图，例如 `x:Account/User`
+  - 标准 JMAP 对象：`Mailbox`、`VacationResponse`、`SieveScript`
+  - 自定义组件：`CustomComponent/Dashboard`、`LiveTracing`、`LiveDelivery`
+- `objects` 的 `type`：
+  - `object` 有列表页和详情页。
+  - `singleton` 只有一张表单。
+  - `view` 是另一个对象的子集：要么是列表加上固定过滤，要么是单例表单的一部分。
+- `fields` 的 `update`：
+  - `mutable` 随时可改。
+  - `immutable` 只能新建时填。
+  - `serverSet` 只读。
+
+## 字段类型和控件
+
+| 类型（格式） | 控件 |
+| --- | --- |
+| `string`：`string`、`uri`、`emailAddress`、`ipAddress`、`ipNetwork`、`socketAddress` | 单行输入，按格式选键盘、做校验 |
+| `string`：`text`、`html`、`sieve` | 单独的多行编辑页，Sieve 用等宽字体 |
+| `string`：`secret`、`secretText` | 密码输入框，显示“已设置”，只有改了才提交 |
+| `string`：`color`、`image` | 颜色选择；图片用 `blobId` 上传 |
+| `number`：`integer`、`unsignedInteger`、`float` | 数字输入 |
+| `number`：`duration` | 数值加单位（秒、分、时、天），换算成毫秒 |
+| `number`：`size` | 数值加单位（KB、MB、GB），换算成字节 |
+| `boolean` | 开关 |
+| `enum` | 选择器 |
+| `set` | 可增删的标签列表 |
+| `map` | 键值对列表 |
+| `objectId` | 选另一个对象，按那个对象列表的 `labelProperty` 显示 |
+| `object` | 进下一级表单；多变体的先选类型 |
+| `objectList` | 有序列表，每一项是一张子表单 |
+| `utcDateTime` | 日期时间 |
+| `blobId` | 上传或下载 |
+
+条件表达式（`x:Expression`，126 处）是普通的嵌套对象：`match` 是若干条 `if` → `then`，最后是 `else`，都是字符串。用通用控件就能编辑，以后可以再做成更直观的样子。
+
+## 自定义组件
+
+通用页面画不了下面这些，要单独写：
+
+- **仪表盘**：历史数据用 `x:Metric` 查询，实时数据走推送流。
+- **实时追踪**：先用 `/api/token/…` 换一个临时令牌，再连 `/api/live/…` 的事件流。
+- **投递测试**：`/api/token/delivery` 换令牌，再连 `/api/live/delivery/<目标>`。
+- **动作**（`x:Action`）：重载设置、重载证书、重载封禁列表、DMARC 排查、垃圾邮件分类测试、清缓存、暂停 / 恢复队列。`x:Action/set` 一创建就执行，结果在 `created` 里。这一项通用页面能画，结果展示要专门做。
+
+接口细节动手时在临时服务器上核实，补进这份文档。
+
+## 权限和版本
+
+- 入口：账号的 `accountCapabilities` 里有 `urn:stalwart:jmap` 才显示管理后台。
+- 每个链接看 `permissionPrefix + "Get"` 在不在 `/api/account` 的权限里。没有可见链接的分组整组隐藏。
+  - 普通用户一般只剩“我的账号”这一棵：设置、密码、通行密钥、应用密码、API 密钥、已授权应用、收信规则、黑白名单、休假回复、Sieve、隐藏地址、归档、垃圾邮件样本、公钥。
+- 新建、修改、删除按钮按对应权限显示。
+- 社区版上隐藏 `enterprise: true` 的字段和对象。
+
+## 中文
+
+描述只有英文。Keel 附一份 zh-Hans 对照表，按英文原文查，查不到就显示英文。跟英文界面（#6）一起做。总的进度在 #11。
+
+## 分阶段
+
+1. **引擎**（KeelKit）：
+   - 解码描述，按哈希缓存，按权限过滤。
+   - 通用的 `x:` 读写：分页、`patch` 更新、只提交改过的字段。
+   - 值的格式化和校验。
+   - 测试：用真实描述做测试数据；在临时服务器上跑集成测试，覆盖新建、修改、删除和单例。
+2. **页面**：
+   - 导航树。
+   - 列表：搜索、过滤、分页、滑动删除、批量操作。
+   - 详情表单，覆盖全部字段类型。
+   - 单例表单。
+   - 新建（先选变体）。
+   - 截图测试覆盖几页有代表性的。
+3. 自定义组件：动作结果、仪表盘、实时追踪、投递测试、域名 DNS 记录。
+4. 中文对照表。

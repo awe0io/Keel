@@ -1,10 +1,11 @@
 # Keel
 
-专门适配 Stalwart 邮件服务器的 iOS 邮件客户端：原生 SwiftUI，只走 JMAP。Claude Code、Codex、Antigravity 都读这份。
+专门适配 Stalwart 邮件服务器的 iOS 应用：邮件客户端加完整的服务器管理后台，原生 SwiftUI，只走 JMAP。Claude Code、Codex、Antigravity 都读这份。
 
 ## 产品定位
 
 - 只服务 Stalwart（1.x）。不做 IMAP、不做通用邮箱客户端。Stalwart 有的能力尽量用上：JMAP 推送、OAuth 动态注册、垃圾邮件训练、配额、休假回复、Sieve 规则、应用密码。
+- **Stalwart 管理后台的所有功能都要有**：网页管理界面里能做的（域名、账号、群组、DKIM、队列、报告、日志、监听端口、存储、反垃圾、全部服务器设置……），管理员在 Keel 里都能做。页面按服务器 `/api/schema` 的界面描述动态生成，不逐页手写，做法见 `docs/ADMIN.md`。按账号权限显示：普通用户只看到自己的账号设置。
 - 中文优先。界面先读 `docs/DESIGN.md`，它优先于全局的 `~/.claude/skills/ui-design/SKILL.md`，两者冲突先指出来。
 - 最低 iOS 18。iOS 26 上悬浮控件用液态玻璃，低版本退回 `ultraThinMaterial`。
 
@@ -12,6 +13,7 @@
 
 - `docs/STALWART.md`：Stalwart 的接口细节和坑（会话地址、相对 URL、OAuth 回调规则、默认邮箱、垃圾邮件训练、限额）。改协议相关代码前先看，新发现的坑补进去。
 - `docs/ARCHITECTURE.md`：分层、数据流、同步策略。
+- `docs/ADMIN.md`：管理后台怎么按服务器的界面描述生成页面，描述的结构、字段类型和控件、权限、分阶段计划。
 
 ## 目录
 
