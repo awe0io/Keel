@@ -1,0 +1,154 @@
+import XCTest
+
+/// Walks the main screens of the demo account (`scripts/demo-account.py`)
+/// and keeps a screenshot of each; CI uploads them as an artifact. It is a
+/// smoke test too: signing in with a password, the inbox, the mailboxes,
+/// settings, an HTML message, a thread and replying all have to show up.
+///
+/// Opening mail marks it read on the server, so the screens that show unread
+/// counts come first, in both appearances. CI seeds the account afresh for
+/// each device. Every screen starts from a fresh launch, so one that goes
+/// wrong does not leave the next one somewhere unexpected.
+final class ScreenshotTests: XCTestCase {
+    private let appearances = ["light", "dark"]
+    private var isPad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
+
+    override func setUp() {
+        continueAfterFailure = false
+        // Three columns on iPad.
+        XCUIDevice.shared.orientation = isPad ? .landscapeLeft : .portrait
+    }
+
+    func testScreens() {
+        for appearance in appearances { inbox(appearance) }
+        for appearance in appearances { mailboxesAndSettings(appearance) }
+        for appearance in appearances { signIn(appearance) }
+        // From here on, opening mail changes what is unread.
+        for appearance in appearances { message(appearance) }
+        for appearance in appearances { threadAndReply(appearance) }
+    }
+
+    // MARK: Screens
+
+    /// A thread with an unread reply, a newsletter, a flagged bill.
+    private func inbox(_ appearance: String) {
+        _ = launchToInbox(appearance)
+        capture("1-inbox", appearance)
+    }
+
+    /// On iPad the sidebar is shown on demand.
+    private func mailboxesAndSettings(_ appearance: String) {
+        let app = launchToInbox(appearance)
+        showMailboxes(app)
+        let settings = app.buttons["设置"].firstMatch
+        wait(for: settings, "the mailboxes", in: appearance)
+        settle()
+        capture("2-mailboxes", appearance)
+        settings.tap()
+        wait(for: app.navigationBars["设置"], "settings", in: appearance)
+        settle()
+        capture("3-settings", appearance)
+    }
+
+    private func signIn(_ appearance: String) {
+        let app = launch(appearance, signedIn: false)
+        wait(for: app.textFields["邮箱"], "the sign-in screen", in: appearance)
+        settle()
+        capture("4-sign-in", appearance)
+    }
+
+    /// An HTML newsletter whose remote images are blocked.
+    private func message(_ appearance: String) {
+        let app = launchToInbox(appearance)
+        row(app, "Keel 周报 · 第 12 期").tap()
+        wait(for: app.buttons["加载图片"], "the newsletter", in: appearance)
+        // The HTML body itself, not just the banner above it.
+        let body = app.webViews.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "三件事")).firstMatch
+        wait(for: body, "the newsletter body", in: appearance)
+        settle()
+        capture("5-message", appearance)
+    }
+
+    private func threadAndReply(_ appearance: String) {
+        let app = launchToInbox(appearance)
+        row(app, "周五的发布计划").tap()
+        let reply = app.buttons["回复"].firstMatch
+        wait(for: reply, "the thread", in: appearance)
+        settle(2)
+        capture("6-thread", appearance)
+        // A tap replies to the sender; holding opens the menu.
+        reply.press(forDuration: 1.2)
+        let replyAll = app.buttons["全部回复"].firstMatch
+        wait(for: replyAll, "the reply menu", in: appearance)
+        replyAll.tap()
+        wait(for: app.buttons["发送"], "the composer", in: appearance)
+        settle()
+        capture("7-reply", appearance)
+    }
+
+    // MARK: Helpers
+
+    private func launch(_ appearance: String, signedIn: Bool = true) -> XCUIApplication {
+        let env = ProcessInfo.processInfo.environment
+        let app = XCUIApplication()
+        app.launchEnvironment = [
+            "KEEL_UITEST_SERVER": env["KEEL_UITEST_SERVER"] ?? "http://127.0.0.1:18890",
+            "KEEL_UITEST_EMAIL": env["KEEL_UITEST_EMAIL"] ?? "lin@keel.test",
+            "KEEL_UITEST_PASSWORD": env["KEEL_UITEST_PASSWORD"] ?? "keel-demo-pass",
+            "KEEL_UITEST_APPEARANCE": appearance,
+        ]
+        if !signedIn { app.launchEnvironment["KEEL_UITEST_SIGNED_OUT"] = "1" }
+        // The simulators run in English; the screenshots (and the labels
+        // this test looks for) are Chinese.
+        app.launchArguments += ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        _ = app.wait(for: .runningForeground, timeout: 60)
+        return app
+    }
+
+    /// Signed in, with the inbox listed.
+    private func launchToInbox(_ appearance: String) -> XCUIApplication {
+        let app = launch(appearance)
+        wait(for: row(app, "周五的发布计划"), "the inbox", in: appearance)
+        settle()
+        return app
+    }
+
+    /// A list row: rows read as one element, so match part of the label.
+    /// Only the lists are searched; the whole iPad window is slow to query.
+    private func row(_ app: XCUIApplication, _ text: String) -> XCUIElement {
+        app.collectionViews.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
+    }
+
+    /// iPhone: back from the inbox. iPad: the sidebar button.
+    private func showMailboxes(_ app: XCUIApplication) {
+        if !isPad {
+            app.navigationBars.buttons.element(boundBy: 0).tap()
+            return
+        }
+        guard !app.buttons["设置"].firstMatch.isHittable else { return }
+        for label in ["ToggleSidebar", "显示边栏", "Show Sidebar"] where app.buttons[label].exists {
+            app.buttons[label].firstMatch.tap()
+            return
+        }
+    }
+
+    private func wait(for element: XCUIElement, _ what: String, in appearance: String) {
+        guard !element.waitForExistence(timeout: 45) else { return }
+        capture("failed-\(what.replacingOccurrences(of: " ", with: "-"))", appearance)
+        XCTFail("\(what) did not show up")
+    }
+
+    /// Lists animate in and web views render after they appear.
+    private func settle(_ seconds: UInt32 = 1) {
+        sleep(seconds)
+    }
+
+    private func capture(_ name: String, _ appearance: String) {
+        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        attachment.name = "\(isPad ? "ipad" : "iphone")-\(appearance)-\(name)"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+}

@@ -15,3 +15,5 @@ Package.resolved
 .env
 .env.local
 Generated/
+__pycache__/
+screenshots/

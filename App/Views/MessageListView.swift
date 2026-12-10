@@ -108,6 +108,8 @@ struct MessageListView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
+                    // The bottom bar squeezed it to "更…".
+                    .fixedSize()
                 Spacer()
                 Button {
                     compose(ComposeRequest(title: "新邮件", message: account.newMessage()))

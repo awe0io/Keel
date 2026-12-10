@@ -59,8 +59,26 @@ targets:
           - UIInterfaceOrientationPortraitUpsideDown
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
+  KeelUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: KeelUITests
+    dependencies:
+      - target: Keel
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: one.darker.keel.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: Keel
+        CODE_SIGN_STYLE: Automatic
 schemes:
   Keel:
     build:
       targets:
         Keel: all
+        KeelUITests: [test]
+    test:
+      config: Debug
+      targets:
+        - KeelUITests

@@ -5,7 +5,8 @@ on:
     paths-ignore: ["**.md", "docs/**"]
   push:
     branches: [main]
-    paths-ignore: ["**.md", "docs/**"]
+    # Only changes to what goes into the app make a release.
+    paths: ["App/**", "KeelKit/**", "project.yml", "VERSION"]
   workflow_dispatch:
 
 permissions:
@@ -56,9 +57,20 @@ jobs:
       version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          # The merge commit and the base, to see what a pull request changes.
+          fetch-depth: 2
       - uses: maxim-lobanov/setup-xcode@v1
         with:
           xcode-version: latest-stable
+      - name: What changed
+        id: changes
+        if: github.event_name == 'pull_request'
+        run: |
+          git diff --name-only HEAD^1 HEAD | tee changed.txt
+          if grep -qE '^(App/|KeelUITests/|project\.yml$|scripts/(demo-account\.py|screenshots\.sh)$|\.github/workflows/ios\.yml$)' changed.txt; then
+            echo "screens=true" >> "$GITHUB_OUTPUT"
+          fi
       - name: Version
         id: version
         run: echo "version=$(tr -d '[:space:]' < VERSION).${{ github.run_number }}" >> "$GITHUB_OUTPUT"
@@ -67,7 +79,7 @@ jobs:
       - name: Generate the project
         run: xcodegen generate
       - name: Build for the simulator
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' && steps.changes.outputs.screens != 'true'
         run: |
           set -o pipefail
           xcodebuild \
@@ -78,6 +90,27 @@ jobs:
             -derivedDataPath build/DerivedData \
             CODE_SIGNING_ALLOWED=NO \
             build | { if command -v xcbeautify >/dev/null; then xcbeautify --renderer github-actions; else cat; fi; }
+      # The app changed: build it with the UI tests and take screenshots.
+      - name: Cache the Stalwart binary
+        if: steps.changes.outputs.screens == 'true'
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/keel-stalwart/bin
+          key: stalwart-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/dev-stalwart.sh') }}
+      - name: Screenshots (UI tests on iPhone and iPad)
+        if: steps.changes.outputs.screens == 'true'
+        run: scripts/screenshots.sh screenshots
+      - name: Upload the screenshots
+        if: always() && steps.changes.outputs.screens == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: screenshots
+          path: screenshots/
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Stalwart log
+        if: failure() && steps.changes.outputs.screens == 'true'
+        run: tail -n 200 ~/.cache/keel-stalwart/stalwart.log || true
       - name: Build the unsigned app for devices
         if: github.event_name != 'pull_request'
         env:

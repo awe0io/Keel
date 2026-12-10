@@ -8,6 +8,9 @@ struct KeelApp: App {
         WindowGroup {
             RootView()
                 .environment(app)
+                #if DEBUG
+                .preferredColorScheme(UITestLaunch.current?.colorScheme)
+                #endif
         }
     }
 }

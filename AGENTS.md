@@ -25,6 +25,8 @@
   - `Tests/IntegrationTests/`：连真实 Stalwart 跑的测试，没设 `KEEL_STALWART_URL` 时自动跳过。
 - `scripts/dev-stalwart.sh`：在本机起一个临时 Stalwart（恢复模式，`127.0.0.1:18890`，账号 `admin` / `keel-dev-pass`，数据每次清空）。CI 和本地抓数据都用它。
 - `scripts/capture-fixtures.py`：往临时 Stalwart 里灌测试邮件，再把真实响应写进 Fixtures。
+- `scripts/demo-account.py`：在临时 Stalwart 里建演示账号 林晓 `lin@keel.test` / `keel-demo-pass`（普通用户，权限同 Stalwart 默认的 User 角色），灌一批像真实收件箱的邮件。截图用它，需要普通用户的集成测试也可以用（`--no-mail` 只建账号）。
+- `KeelUITests/`：UI 测试，登录演示账号，逐页截图；`scripts/screenshots.sh` 在 iPhone 和 iPad 模拟器上跑它，把截图按名字导出来。
 
 ## 构建和测试
 
@@ -32,7 +34,8 @@
 - 本机可能跑着用户自己的线上 Stalwart。临时实例只用 18890 端口和自己的数据目录，别碰别的 Stalwart 进程和端口。
 - Swift 全在 GitHub Actions 的 macOS 上跑（`.github/workflows/ios.yml`）：
   - `KeelKit`：`swift test`，CI 先用 `dev-stalwart.sh` 起一个真实 Stalwart，集成测试连它。
-  - App：XcodeGen 生成工程，给模拟器编译。
+  - App：XcodeGen 生成工程，给模拟器编译。PR 改到 `App/`、`KeelUITests/`、`project.yml`、截图脚本或工作流时，改成跑 `scripts/screenshots.sh`：起临时 Stalwart 和演示账号，在 iPhone、iPad 上各截一套浅色和深色，传成 artifact `screenshots`。
+- 改了界面就看截图再合并：`gh run download <run id> -n screenshots -D <目录>`，用读图工具逐张看。界面相关的测试代码只在 `#if DEBUG` 里（`App/Support/UITestLaunch.swift`），发布版不带。
 - macOS runner 常排队：一步没跑就以 cancelled 结束是没分到机器，`gh run rerun <id> --failed`。同一分支推了新提交，旧的那轮会被自动取消。
 
 ## 合并和发版
