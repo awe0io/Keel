@@ -54,7 +54,7 @@ final class ScreenshotTests: XCTestCase {
     /// server when the address does not lead to one, then how to sign in.
     private func signIn(_ appearance: String) {
         let app = launch(appearance, signedIn: false)
-        let email = app.textFields["邮箱"]
+        let email = app.textFields["signin-email"]
         wait(for: email, "the sign-in screen", in: appearance)
         email.tap()
         email.typeText("lin@keel.test")
@@ -62,7 +62,7 @@ final class ScreenshotTests: XCTestCase {
         capture("4-sign-in", appearance)
         // keel.test has no server of its own: the next question is the server.
         app.buttons["继续"].firstMatch.tap()
-        let server = app.textFields["服务器"]
+        let server = app.textFields["signin-server"]
         wait(for: server, "the server question", in: appearance)
         server.tap()
         server.typeText(ProcessInfo.processInfo.environment["KEEL_UITEST_SERVER"] ?? "http://127.0.0.1:18890")

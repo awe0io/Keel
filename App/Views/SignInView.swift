@@ -273,6 +273,8 @@ struct SignInView: View {
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .focused($focus, equals: which)
+                // For the UI tests: the title alone is not always the label.
+                .accessibilityIdentifier("signin-\(which)")
                 .onSubmit { advance() }
                 .disabled(model.isWorking)
             if fieldLooksRight(which) {
