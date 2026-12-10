@@ -23,6 +23,16 @@ final class AppModel {
         account = AccountModel(config: config, store: store)
     }
 
+    /// New credentials for the account already here. The account keeps its
+    /// id, so its cache and the drafts kept on the device stay.
+    func didReauthenticate(_ config: AccountConfig, credential: Credential) throws {
+        guard let account else { return try didSignIn(config, credential: credential) }
+        var updated = config
+        updated.id = account.config.id
+        try store.save(updated, credential: credential)
+        account.reconnect(with: updated)
+    }
+
     func signOut() {
         guard let account else { return }
         account.stop()

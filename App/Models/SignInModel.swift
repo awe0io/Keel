@@ -18,9 +18,20 @@ final class SignInModel {
     private(set) var found: DiscoveredServer?
     private(set) var isWorking = false
     private(set) var error: String?
+    /// Signing in again to the account already on this device.
+    let existing: AccountConfig?
 
-    init(email: String = "") {
-        self.email = email
+    init(email: String = "", existing: AccountConfig? = nil) {
+        self.existing = existing
+        self.email = existing?.email ?? email
+        if let existing {
+            server = existing.baseURL.absoluteString
+            showsServerField = true
+            if case .password = existing.auth {
+                username = existing.username
+                usesPassword = true
+            }
+        }
     }
 
     var canContinue: Bool {
@@ -47,11 +58,24 @@ final class SignInModel {
             let server = try await ServerDiscovery().discover(email: email, server: showsServerField ? server : nil)
             found = server
             usesPassword = !(server.oauth?.supportsKeelSignIn ?? false)
+            // Signing in again: the way the account signed in before.
+            if let existing, case .password = existing.auth { usesPassword = true }
             if !showsServerField, let host = server.baseURL.host() { self.server = host }
         } catch {
             self.error = error.localizedDescription
             showsServerField = true
         }
+    }
+
+    /// Signing in again has to land on the same account: its drafts and
+    /// cache stay, and must not end up under someone else.
+    private func isSameAccount(_ config: AccountConfig) -> Bool {
+        guard let existing else { return true }
+        let same = config.sessionURL.host()?.lowercased() == existing.sessionURL.host()?.lowercased()
+            && config.sessionURL.port == existing.sessionURL.port
+            && config.displayName.caseInsensitiveCompare(existing.displayName) == .orderedSame
+        if !same { error = "这是另一个账号。要换账号，请先在设置里退出登录。" }
+        return same
     }
 
     func signInWithPassword() async -> (AccountConfig, Credential)? {
@@ -67,6 +91,7 @@ final class SignInModel {
             let config = AccountConfig(
                 email: email, username: user, displayName: session.username, baseURL: found.baseURL,
                 sessionURL: found.sessionURL, auth: .password, serverImplementation: found.implementation)
+            guard isSameAccount(config) else { return nil }
             return (config, .password(password))
         } catch JMAPError.unauthorized {
             // Stalwart bans addresses that keep failing: stop and let the user fix it.
@@ -100,6 +125,7 @@ final class SignInModel {
                 sessionURL: found.sessionURL,
                 auth: .oauth(clientId: clientId, metadata: OAuthMetadataSnapshot(metadata)),
                 serverImplementation: found.implementation)
+            guard isSameAccount(config) else { return nil }
             return (config, .oauth(tokens))
         } catch let error as ASWebAuthenticationSessionError where error.code == .canceledLogin {
             // The user closed the sheet; nothing to say.

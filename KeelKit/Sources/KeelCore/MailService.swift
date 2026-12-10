@@ -265,10 +265,13 @@ public actor MailService {
         return emails.filter { $0.isIn(mailboxId) }.map(\.id)
     }
 
-    public func email(_ id: String) async throws -> Email? {
+    /// One email with its body. `completeBodies` lifts the 1 MB cut: a
+    /// draft opened for editing needs every byte, or saving it would cut it short.
+    public func email(_ id: String, completeBodies: Bool = false) async throws -> Email? {
         var builder = RequestBuilder()
         var args = Args.get(accountId: accountId, ids: .array([.string(id)]), properties: Email.fullProperties)
         args.merge(Self.bodyArguments) { _, new in new }
+        if completeBodies { args.removeValue(forKey: "maxBodyValueBytes") }
         let get = builder.call("Email/get", args, as: GetResponse<Email>.self)
         return try await client.send(builder).get(get).list.first
     }

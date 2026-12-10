@@ -30,6 +30,8 @@ struct MailRootView: View {
     @State private var compactColumn: NavigationSplitViewColumn = .content
     @State private var composing: ComposeRequest?
     @State private var showsSettings = false
+    /// This window, for the account's count of windows in the foreground.
+    @State private var sceneId = UUID()
 
     private var currentMailbox: String? { selectedMailbox ?? account.inbox?.id }
 
@@ -78,8 +80,9 @@ struct MailRootView: View {
         }
         .animation(Motion.standard, value: account.toast)
         .onChange(of: scenePhase, initial: true) { _, phase in
-            account.setActive(phase == .active)
+            account.setActive(phase == .active, scene: sceneId)
         }
+        .onDisappear { account.setActive(false, scene: sceneId) }
         .onChange(of: selectedMailbox) {
             selectedEmail = nil
             opened = nil
@@ -94,7 +97,7 @@ struct MailboxListView: View {
     let account: AccountModel
     @Binding var selection: String?
     @Binding var showsSettings: Bool
-    @Environment(AppModel.self) private var app
+    @State private var reauthenticating = false
 
     var body: some View {
         let system = account.nodes.filter(\.isSystem)
@@ -104,7 +107,8 @@ struct MailboxListView: View {
                 Section {
                     StatusCard(color: .red, title: "登录已失效", detail: "密码改了或授权被撤销，请重新登录。")
                         .listRowBackground(Color.red.opacity(0.12))
-                    Button("重新登录") { app.signOut() }
+                    // Not a sign-out: the drafts kept on this device stay.
+                    Button("重新登录") { reauthenticating = true }
                 }
             } else if let error = account.connectionError {
                 Section {
@@ -127,6 +131,9 @@ struct MailboxListView: View {
         }
         .navigationTitle("邮箱")
         .refreshable { await account.refreshMailboxes() }
+        .sheet(isPresented: $reauthenticating) {
+            SignInView(existing: account.config)
+        }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button {

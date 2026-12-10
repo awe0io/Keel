@@ -246,6 +246,8 @@ public struct Email: Codable, Sendable, Hashable, Identifiable {
     public var isSeen: Bool { has(Keyword.seen) }
     public var isFlagged: Bool { has(Keyword.flagged) }
     public var isDraft: Bool { has(Keyword.draft) }
+    /// Some body text was cut short by the server.
+    public var hasTruncatedBody: Bool { bodyValues?.values.contains { $0.isTruncated } ?? false }
     public var isAnswered: Bool { has(Keyword.answered) }
 
     public func isIn(_ mailboxId: String) -> Bool { mailboxIds[mailboxId] == true }

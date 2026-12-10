@@ -195,6 +195,9 @@ struct ComposingTests {
         #expect(message.body == "还没写完")
         #expect(message.inReplyTo == ["m1@example.org"])
         #expect(message.attachments.map(\.blobId) == ["b2"])
+        #expect(!draft.hasTruncatedBody)
+        draft.bodyValues = ["1": EmailBodyValue(value: "还没写", isTruncated: true)]
+        #expect(draft.hasTruncatedBody)
     }
 
     @Test func parsesRecipientFields() {
@@ -566,6 +569,17 @@ struct MailServiceTests {
         #expect(sets.count == 2)
         #expect(sets.first?.arguments["destroy"] == nil)
         #expect(sets.last?.arguments["destroy"] == ["old"])
+    }
+
+    @Test func opensDraftsWithTheWholeBody() async throws {
+        let transport = fixtureServer { _ in try renumbered("email_get_body.json") }
+        let mail = service(transport)
+        _ = try await mail.email("eaaaaab")
+        _ = try await mail.email("eaaaaab", completeBodies: true)
+        let gets = transport.requests.compactMap(SentRequest.init).compactMap { $0.call("Email/get") }
+        #expect(gets.first?.arguments["maxBodyValueBytes"] == .int(1_000_000))
+        #expect(gets.last?.arguments["maxBodyValueBytes"] == nil)
+        #expect(gets.last?.arguments["fetchTextBodyValues"] == .bool(true))
     }
 
     @Test func searchesFromAPosition() async throws {

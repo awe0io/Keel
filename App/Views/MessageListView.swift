@@ -15,6 +15,9 @@ struct MessageListView: View {
     @State private var searchedText = ""
     @State private var isSearching = false
     @State private var isSearchingMore = false
+    /// Bumped by every search and by clearing the field; answers to an
+    /// older one are dropped.
+    @State private var searchGeneration = 0
 
     private var mailbox: Mailbox? { account.mailbox(id: mailboxId) }
     private var page: EmailPage? { results ?? account.page(mailboxId) }
@@ -70,7 +73,12 @@ struct MessageListView: View {
         .navigationTitle(mailbox.map(MailboxTree.title(for:)) ?? "")
         .searchable(text: $query, prompt: "搜索全部邮件")
         .onSubmit(of: .search) { Task { await search() } }
-        .onChange(of: query) { if query.isEmpty { results = nil } }
+        .onChange(of: query) {
+            guard query.isEmpty else { return }
+            searchGeneration += 1
+            results = nil
+            isSearching = false
+        }
         .refreshable {
             if results != nil { await search() } else { await account.refreshList(mailboxId) }
         }
@@ -146,25 +154,31 @@ struct MessageListView: View {
     private func search() async {
         let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
+        searchGeneration += 1
+        let generation = searchGeneration
         isSearching = true
-        defer { isSearching = false }
         do {
-            results = try await account.search(text)
+            let found = try await account.search(text)
+            guard generation == searchGeneration else { return }
+            results = found
             searchedText = text
         } catch {
+            guard generation == searchGeneration else { return }
             account.show(error)
         }
+        isSearching = false
     }
 
     /// The next page of results, when the last one comes into view.
     private func searchMore() async {
         guard let current = results, current.hasMore, !isSearchingMore else { return }
+        let generation = searchGeneration
         isSearchingMore = true
         defer { isSearchingMore = false }
         do {
             let next = try await account.search(searchedText, position: current.position + current.emails.count)
-            // A new search replaced these meanwhile.
-            guard results == current else { return }
+            // Cleared, or a new search replaced these meanwhile.
+            guard generation == searchGeneration, results == current else { return }
             var merged = current
             let known = Set(current.emails.map(\.id))
             merged.emails += next.emails.filter { !known.contains($0.id) }
@@ -205,7 +219,11 @@ struct MessageListView: View {
     private func resume(_ draft: Email) async {
         do {
             guard let full = try await account.fullEmail(draft.id) else { return }
-            compose(ComposeRequest(title: "草稿", message: account.resume(full), draftId: full.id))
+            // Text the server would not hand over in full: keep the original
+            // and save edits as a new draft instead of replacing it.
+            compose(
+                ComposeRequest(
+                    title: "草稿", message: account.resume(full), draftId: full.hasTruncatedBody ? nil : full.id))
         } catch {
             account.show(error)
         }

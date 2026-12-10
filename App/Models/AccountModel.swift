@@ -29,7 +29,7 @@ struct UndoAction: Identifiable {
 @Observable
 @MainActor
 final class AccountModel {
-    let config: AccountConfig
+    private(set) var config: AccountConfig
     let store: AccountStore
     let cache: MailCache
     let outbox: DraftOutbox
@@ -62,6 +62,9 @@ final class AccountModel {
     private var refreshTask: Task<Void, Never>?
     private var undoTimer: Task<Void, Never>?
     private var isActive = false
+    /// Windows in the foreground (iPad can show several). The push
+    /// connection stays up while any of them is.
+    private var activeScenes: Set<UUID> = []
     private var isFlushingDrafts = false
     /// Drafts were kept while a flush ran; it goes round once more.
     private var flushAgain = false
@@ -90,10 +93,16 @@ final class AccountModel {
 
     // MARK: Lifecycle
 
-    /// Connects (once) and keeps a push connection while the app is active.
-    func setActive(_ active: Bool) {
-        guard active != isActive else { return }
-        isActive = active
+    /// Connects (once) and keeps a push connection while a window is active.
+    func setActive(_ active: Bool, scene: UUID) {
+        if active {
+            activeScenes.insert(scene)
+        } else {
+            activeScenes.remove(scene)
+        }
+        let anyActive = !activeScenes.isEmpty
+        guard anyActive != isActive else { return }
+        isActive = anyActive
         if active {
             if service == nil {
                 connect()
@@ -126,6 +135,18 @@ final class AccountModel {
                 connectionError = error.localizedDescription
             }
         }
+    }
+
+    /// Signed in again (same account, new credentials): start over with
+    /// them. The cache and the drafts kept on the device stay.
+    func reconnect(with config: AccountConfig) {
+        self.config = config
+        pushTask?.cancel()
+        pushTask = nil
+        service = nil
+        needsSignIn = false
+        connectionError = nil
+        connect()
     }
 
     func stop() {
@@ -299,7 +320,7 @@ final class AccountModel {
     /// One email with its body, for opening a draft in the composer.
     func fullEmail(_ id: String) async throws -> Email? {
         guard let service else { throw NotConnected() }
-        return try await service.email(id)
+        return try await service.email(id, completeBodies: true)
     }
 
     func blob(id: String, name: String, type: String) async throws -> Data {
