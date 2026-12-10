@@ -73,7 +73,8 @@ final class ScreenshotTests: XCTestCase {
         wait(for: reply, "the thread", in: appearance)
         settle(2)
         capture("6-thread", appearance)
-        reply.tap()
+        // A tap replies to the sender; holding opens the menu.
+        reply.press(forDuration: 1.2)
         let replyAll = app.buttons["全部回复"].firstMatch
         wait(for: replyAll, "the reply menu", in: appearance)
         replyAll.tap()
