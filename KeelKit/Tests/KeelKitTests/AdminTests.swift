@@ -151,25 +151,40 @@ struct AdminValueTests {
         #expect(long.listItems == ["a", "c", "k"])
     }
 
-    @Test func movesEditsMadeDuringASaveToTheNewKeys() {
-        func credential(_ name: String) -> JSONValue { ["@type": "AppPassword", "description": .string(name), "secret": "****"] }
-        let three: JSONValue = ["0": credential("a"), "1": credential("b"), "2": credential("c")]
-        var draft = AdminDraft(["credentials": three])
-        // Removing a goes out…
-        let sent: JSONValue = ["credentials": three.removingListItems(atOffsets: [0])]
+    @Test func keepsWhatTheServerAddedUnderEditsMadeDuringASave() {
+        let one: JSONValue = ["0": ["@type": "AppPassword", "description": "a", "secret": "****"]]
+        var draft = AdminDraft(["credentials": one])
+        // A new credential goes out…
+        let added = one.appendingListItem(["@type": "AppPassword", "description": "b"])
+        let sent: JSONValue = ["credentials": added]
         draft.current = sent
-        // …and b is edited while it is on its way.
-        draft.current = ["credentials": ["1": credential("b2"), "2": credential("c")]]
-        // The server renumbers what is left.
-        let fresh: [String: JSONValue] = ["credentials": ["0": credential("b"), "1": credential("c")]]
+        // …and is renamed while it is on its way.
+        draft.current = ["credentials": ["0": one["0"]!, "1": ["@type": "AppPassword", "description": "b2"]]]
+        // The server gave it a secret and a date.
+        let fresh: [String: JSONValue] = [
+            "credentials": [
+                "0": one["0"]!,
+                "1": ["@type": "AppPassword", "description": "b", "secret": "****", "createdAt": "2026-12-10T10:00:00Z"],
+            ]
+        ]
         draft.rebase(sent: sent, onto: fresh)
-        #expect(draft.patch == ["credentials/0/description": "b2"])
+        // Only the rename goes; the secret and the date stay.
+        #expect(draft.patch == ["credentials/1/description": "b2"])
         // With nothing edited meanwhile, the server's copy is all there is.
-        var settled = AdminDraft(["credentials": three])
+        var settled = AdminDraft(["credentials": one])
         settled.current = sent
         settled.rebase(sent: sent, onto: fresh)
         #expect(!settled.isChanged)
         #expect(settled.current == .object(fresh))
+    }
+
+    @Test func knowsWhenASaveRenumbersAList() {
+        let three: JSONValue = ["0": "a", "1": "b", "2": "c"]
+        #expect(!AdminDraft.willRenumber(["list": three]))
+        #expect(AdminDraft.willRenumber(["list": three.removingListItems(atOffsets: [0])]))
+        #expect(!AdminDraft.willRenumber(["list": three.removingListItems(atOffsets: [2])]))
+        #expect(!AdminDraft.willRenumber(["list": three.appendingListItem("d")]))
+        #expect(AdminDraft.willRenumber(["outer": ["inner": ["0": "a", "2": "c"]]]))
     }
 
     @Test func choosesAccountsFromTheirViews() throws {

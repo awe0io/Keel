@@ -307,54 +307,49 @@ public struct AdminDraft: Sendable, Equatable {
 
     /// After `sent` was saved and the server's copy `fresh` read back:
     /// `fresh` becomes the starting point, and edits made since `sent` are
-    /// kept on top of it. Stalwart numbers list items afresh after a save
-    /// (`{"1": b, "2": c}` comes back as `{"0": b, "1": c}`), so those edits
-    /// move to the new keys before the next patch points at them.
+    /// kept on top of it. List keys must not have moved meanwhile: a save
+    /// that renumbers a list (`willRenumber`) locks editing until it is
+    /// read back, so there are no edits to carry across new numbers.
     public mutating func rebase(sent: JSONValue, onto fresh: [String: JSONValue]) {
         current = Self.carry(current, sent: sent, fresh: .object(fresh))
         original = fresh
     }
 
-    /// `edited` with what did not change since `sent` taken from `fresh`.
+    /// `edited` with what did not change since `sent` taken from `fresh`,
+    /// including what the server added (`createdAt`, a generated secret).
     static func carry(_ edited: JSONValue, sent: JSONValue, fresh: JSONValue) -> JSONValue {
         if edited == sent { return fresh }
         guard case .object(let now) = edited, case .object(let before) = sent, case .object(let after) = fresh else {
             return edited
         }
-        let renumbered = renumbering(before, after)
         var result: [String: JSONValue] = [:]
-        // Items added since sending go after the renumbered ones.
-        var next = after.count
-        for key in now.keys.sorted(by: { (Int($0) ?? .max, $0) < (Int($1) ?? .max, $1) }) {
-            let value = now[key]!
-            let target: String
-            if let renumbered {
-                if let moved = renumbered[key] {
-                    target = moved
-                } else {
-                    target = String(next)
-                    next += 1
-                }
+        for (key, value) in now {
+            if let old = before[key], let new = after[key] {
+                result[key] = carry(value, sent: old, fresh: new)
             } else {
-                target = key
+                result[key] = value
             }
-            if let old = before[key], let new = after[target] {
-                result[target] = carry(value, sent: old, fresh: new)
-            } else {
-                result[target] = value
-            }
+        }
+        // Added by the server, not removed by the user.
+        for (key, value) in after where before[key] == nil && now[key] == nil {
+            result[key] = value
         }
         return .object(result)
     }
 
-    /// Old key → new key, when `after` is `before` as a list numbered
-    /// again from 0; nil when it is not a renumbered list.
-    static func renumbering(_ before: [String: JSONValue], _ after: [String: JSONValue]) -> [String: String]? {
-        let old = before.keys.compactMap { Int($0) }.sorted()
-        guard !old.isEmpty, old.count == before.count, after.count == before.count,
-            Set(after.keys) == Set((0..<after.count).map(String.init)), old != Array(0..<old.count)
-        else { return nil }
-        return Dictionary(uniqueKeysWithValues: old.enumerated().map { (String($0.element), String($0.offset)) })
+    /// Whether saving `value` makes Stalwart number a list afresh: one has
+    /// gaps in its keys (`{"1": b, "2": c}` after removing item 0).
+    public static func willRenumber(_ value: JSONValue) -> Bool {
+        switch value {
+        case .object(let object):
+            let numbers = object.keys.compactMap { Int($0) }.sorted()
+            if !numbers.isEmpty, numbers.count == object.count, numbers != Array(0..<numbers.count) { return true }
+            return object.values.contains(where: willRenumber)
+        case .array(let items):
+            return items.contains(where: willRenumber)
+        default:
+            return false
+        }
     }
 
     /// Takes what the server now has as the new starting point.

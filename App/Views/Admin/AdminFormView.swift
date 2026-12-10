@@ -92,6 +92,11 @@ struct AdminFormView: View {
     @State private var saveError: String?
     @State private var saveTask: Task<Void, Never>?
     @State private var isSaving = false
+    /// A save that renumbers a list is on its way; lists wait for it.
+    @State private var renumbering = false
+    /// Saved, but the server's new numbering could not be read: nothing
+    /// more is sent until the item is read again.
+    @State private var needsReload = false
     @State private var confirmsDelete = false
     @Environment(\.dismiss) private var dismiss
 
@@ -130,14 +135,17 @@ struct AdminFormView: View {
             }
             if let saveError {
                 Section {
-                    StatusCard(color: .red, title: "没能存到服务器", detail: saveError)
-                        .listRowBackground(Color.red.opacity(0.12))
+                    StatusCard(color: .red, title: needsReload ? "需要重新读取" : "没能存到服务器", detail: saveError)
+                    if needsReload {
+                        Button("重新读取") { Task { await reload() } }
+                    }
                 }
+                .listRowBackground(Color.red.opacity(0.12))
             }
             if let view, draft != nil {
                 AdminFieldSections(
                     model: model, viewName: viewName, objectName: view.objectName, value: current, creating: false,
-                    editable: canUpdate)
+                    editable: canUpdate && !needsReload)
                 if canDestroy {
                     Section {
                         Button("删除", role: .destructive) { confirmsDelete = true }
@@ -163,6 +171,8 @@ struct AdminFormView: View {
         // Back from a nested editor, whose changes went into the draft.
         .onAppear { scheduleSave() }
         .onDisappear { flush() }
+        .environment(\.adminSaveNow, AdminSaveNow { flush() })
+        .environment(\.adminRenumbering, renumbering)
         .confirmationDialog("删除后不能恢复。", isPresented: $confirmsDelete, titleVisibility: .visible) {
             Button("删除“\(title)”", role: .destructive) { Task { await delete() } }
         }
@@ -173,6 +183,8 @@ struct AdminFormView: View {
             error = "服务器的界面描述里没有这一页"
             return
         }
+        // A save from this page's last visit lands first.
+        await model.writes[unsavedKey]?.value
         do {
             let item = try await model.service.get(view.objectName, id: id)
             var loaded = AdminDraft(item.objectValue ?? [:])
@@ -192,12 +204,21 @@ struct AdminFormView: View {
 
     private var unsavedKey: String { UnsavedAdminEdit.key(viewName, id) }
 
+    private func reload() async {
+        needsReload = false
+        saveError = nil
+        draft = nil
+        await load()
+    }
+
     /// Saves after a short pause. Only the pause is cancelled, never a
     /// write already sent: a patch the server applied must not go twice
     /// (removing list item 0 twice removes two items).
     private func scheduleSave() {
         saveTask?.cancel()
-        guard canUpdate, draft?.isChanged == true else { return }
+        // Changed back to what the server has: nothing is left unsaved.
+        if draft?.isChanged == false { model.unsaved[unsavedKey] = nil }
+        guard canUpdate, !needsReload, draft?.isChanged == true else { return }
         saveTask = Task {
             try? await Task.sleep(for: .milliseconds(800))
             guard !Task.isCancelled else { return }
@@ -207,26 +228,37 @@ struct AdminFormView: View {
 
     private func flush() {
         saveTask?.cancel()
-        guard canUpdate, draft?.isChanged == true else { return }
+        guard canUpdate, !needsReload, draft?.isChanged == true else { return }
         startSaving()
     }
 
-    /// One write at a time; what changed meanwhile goes right after.
+    /// One write at a time, also across visits to this item: a save from
+    /// a page closed a moment ago goes first. What changed meanwhile goes
+    /// right after.
     private func startSaving() {
         guard !isSaving else { return }
         isSaving = true
-        Task {
-            defer { isSaving = false }
+        if let draft, AdminDraft.willRenumber(draft.current) { renumbering = true }
+        let previous = model.writes[unsavedKey]
+        model.writes[unsavedKey] = Task {
+            defer {
+                isSaving = false
+                renumbering = false
+            }
+            await previous?.value
             await save()
         }
     }
 
     private func save() async {
-        while let view, let draft, draft.isChanged {
+        while let view, let draft, draft.isChanged, !needsReload {
             let sent = draft.current
+            let renumbers = AdminDraft.willRenumber(sent)
+            if renumbers { renumbering = true }
             do {
                 try await model.service.update(view.objectName, id: id, draft.patch)
             } catch {
+                renumbering = false
                 Feedback.warning()
                 saveError = error.localizedDescription
                 // Kept by the model, so closing this page does not lose
@@ -238,21 +270,24 @@ struct AdminFormView: View {
                 return
             }
             saveError = nil
-            // Stalwart numbers list items afresh after every change. Take
-            // its copy, and move edits made meanwhile to the new numbers,
-            // so the next patch points at the right items.
+            model.unsaved[unsavedKey] = nil
+            // Take the server's copy (with what it filled in), keeping
+            // edits made meanwhile. A save that renumbered a list kept the
+            // lists locked, so those edits do not depend on old numbers.
             do {
                 let fresh = try await model.service.get(view.objectName, id: id).objectValue ?? [:]
                 self.draft?.rebase(sent: sent, onto: fresh)
             } catch {
-                // Saved, but the new numbering is unknown: a further patch
-                // could point at the wrong list item. Read it again first.
                 self.draft?.original = sent.objectValue ?? [:]
-                saveError = "已保存，但没能重新读取：\(error.localizedDescription)。返回后再打开这一项。"
-                return
+                if renumbers {
+                    // The new numbering is unknown: a further patch could
+                    // point at the wrong list item.
+                    needsReload = true
+                    saveError = "已保存，但没能读回服务器重新编号后的列表：\(error.localizedDescription)"
+                }
             }
+            renumbering = false
         }
-        model.unsaved[unsavedKey] = nil
     }
 
     private func delete() async {
@@ -260,6 +295,7 @@ struct AdminFormView: View {
         saveTask?.cancel()
         do {
             try await model.service.destroy(view.objectName, ids: [id])
+            model.unsaved[unsavedKey] = nil
             draft = nil
             Feedback.success()
             dismiss()

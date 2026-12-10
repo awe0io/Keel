@@ -7,11 +7,37 @@ private struct AdminCreatingKey: EnvironmentKey {
     static let defaultValue = false
 }
 
+/// Asks the form around to save right away.
+struct AdminSaveNow {
+    var action: @MainActor () -> Void = {}
+    @MainActor func callAsFunction() { action() }
+}
+
+private struct AdminSaveNowKey: EnvironmentKey {
+    static let defaultValue = AdminSaveNow()
+}
+
+private struct AdminRenumberingKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
 extension EnvironmentValues {
     /// Inside the form for a new item: nested immutable fields can be set.
     var adminCreating: Bool {
         get { self[AdminCreatingKey.self] }
         set { self[AdminCreatingKey.self] = newValue }
+    }
+
+    var adminSaveNow: AdminSaveNow {
+        get { self[AdminSaveNowKey.self] }
+        set { self[AdminSaveNowKey.self] = newValue }
+    }
+
+    /// A save that renumbers a list is on its way: lists wait for the
+    /// server's new numbers before they can be changed again.
+    var adminRenumbering: Bool {
+        get { self[AdminRenumberingKey.self] }
+        set { self[AdminRenumberingKey.self] = newValue }
     }
 }
 
@@ -474,6 +500,8 @@ struct AdminObjectPicker: View {
     @State private var items: [String: JSONValue] = [:]
     @State private var total: Int?
     @State private var search = ""
+    /// The filter behind the rows on screen; more of them use it too.
+    @State private var loadedFilter: [String: JSONValue] = [:]
     @State private var error: String?
     @State private var loaded = false
     @State private var isLoading = false
@@ -592,8 +620,8 @@ struct AdminObjectPicker: View {
         guard !isLoading else { return }
         isLoading = true
         defer { isLoading = false }
-        var filter = list.filtersStatic
-        if !search.isEmpty, let field = list.searchField { filter[field] = .string(search) }
+        var filter = more ? loadedFilter : list.filtersStatic
+        if !more, !search.isEmpty, let field = list.searchField { filter[field] = .string(search) }
         var properties = list.columns.map(\.name)
         if let label = list.labelProperty { properties.append(label) }
         do {
@@ -608,6 +636,7 @@ struct AdminObjectPicker: View {
                 items = page.items
             }
             total = page.total
+            loadedFilter = filter
             for (id, item) in page.items {
                 model.remember(viewName, id: id, label: AdminItemRow.title(for: item, model: model, viewName: viewName))
             }
@@ -731,6 +760,11 @@ struct AdminObjectListEditor: View {
     @Binding var value: JSONValue
     let editable: Bool
     let maxItems: Int?
+    @Environment(\.adminSaveNow) private var saveNow
+    @Environment(\.adminRenumbering) private var renumbering
+
+    /// Changes wait while the server numbers the items afresh.
+    private var canChange: Bool { editable && !renumbering }
 
     var body: some View {
         let items = value.listItems
@@ -746,17 +780,22 @@ struct AdminObjectListEditor: View {
                 } label: {
                     Text(describe(items[index], index: index)).lineLimit(2)
                 }
+                // Opening an item binds its key, which is about to change.
+                .disabled(renumbering)
             }
-            .onDelete(perform: editable ? remove : nil)
-            .onMove(perform: canMove ? move : nil)
+            .onDelete(perform: canChange ? remove : nil)
+            .onMove(perform: canMove && !renumbering ? move : nil)
         }
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            if editable && !items.isEmpty {
+            if renumbering {
+                ToolbarItem(placement: .topBarTrailing) { ProgressView() }
+            }
+            if canChange && !items.isEmpty {
                 ToolbarItem(placement: .topBarTrailing) { EditButton() }
             }
-            if editable && items.count < (maxItems ?? .max) {
+            if canChange && items.count < (maxItems ?? .max) {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         add()
@@ -803,8 +842,11 @@ struct AdminObjectListEditor: View {
         value = value.appendingListItem(schema.newObject(objectName, type: nil))
     }
 
+    /// Saved at once: the server then numbers what is left afresh, and
+    /// the list waits for that before anything else changes in it.
     private func remove(_ offsets: IndexSet) {
         value = value.removingListItems(atOffsets: offsets)
+        saveNow()
     }
 
     private func move(_ source: IndexSet, _ destination: Int) {

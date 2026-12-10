@@ -31,6 +31,10 @@ final class AdminModel {
     /// Edits the server did not take after their page was closed, by
     /// `"view#id"`. The list shows them; opening the item sends them again.
     var unsaved: [String: UnsavedAdminEdit] = [:]
+    /// The last save of each item, by `"view#id"`. A page opened again (or
+    /// a list refreshing its row) waits for it, so it does not read what
+    /// was there before.
+    var writes: [String: Task<Void, Never>] = [:]
 
     /// Links Keel has its own screens for.
     static let native: Set<String> = ["VacationResponse", "x:MailRule", "x:AppPassword"]
