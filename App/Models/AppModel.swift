@@ -11,6 +11,13 @@ final class AppModel {
     private(set) var account: AccountModel?
 
     init() {
+        #if DEBUG
+        if let launch = UITestLaunch.current {
+            store = launch.makeStore()
+            if launch.signsIn { Task { await signIn(for: launch) } }
+            return
+        }
+        #endif
         store = AccountStore(directory: AccountStore.defaultDirectory())
         if let config = store.accounts().first {
             account = AccountModel(config: config, store: store)
