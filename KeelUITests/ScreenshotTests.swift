@@ -99,6 +99,7 @@ final class ScreenshotTests: XCTestCase {
         // this test looks for) are Chinese.
         app.launchArguments += ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
         app.launch()
+        _ = app.wait(for: .runningForeground, timeout: 60)
         return app
     }
 
@@ -111,8 +112,10 @@ final class ScreenshotTests: XCTestCase {
     }
 
     /// A list row: rows read as one element, so match part of the label.
+    /// Only the lists are searched; the whole iPad window is slow to query.
     private func row(_ app: XCUIApplication, _ text: String) -> XCUIElement {
-        app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
+        app.collectionViews.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
     }
 
     /// iPhone: back from the inbox. iPad: the sidebar button.

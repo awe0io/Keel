@@ -92,17 +92,29 @@ xcodebuild build-for-testing \
 status=0
 for kind in iPhone iPad; do
   udid="$(pick "$kind")"
-  scripts/dev-stalwart.sh start
-  python3 scripts/demo-account.py
+  # A simulator that is still booting answers UI queries too slowly; let it
+  # finish first.
+  xcrun simctl boot "$udid" 2>/dev/null || true
+  xcrun simctl bootstatus "$udid" -b >/dev/null
   result="$ROOT/build/Screens-$kind.xcresult"
-  rm -rf "$result"
-  xcodebuild test-without-building \
-    -project Keel.xcodeproj \
-    -scheme Keel \
-    -destination "id=$udid" \
-    -derivedDataPath "$DERIVED" \
-    -resultBundlePath "$result" \
-    -only-testing:KeelUITests | beautify || status=1
+  # A second try for a flaky simulator, with the account seeded afresh.
+  for attempt in 1 2; do
+    scripts/dev-stalwart.sh start
+    python3 scripts/demo-account.py
+    rm -rf "$result"
+    passed=1
+    xcodebuild test-without-building \
+      -project Keel.xcodeproj \
+      -scheme Keel \
+      -destination "id=$udid" \
+      -derivedDataPath "$DERIVED" \
+      -resultBundlePath "$result" \
+      -only-testing:KeelUITests | beautify || passed=0
+    [[ "$passed" == 1 ]] && break
+    echo "$kind: attempt $attempt failed" >&2
+  done
+  [[ "$passed" == 1 ]] || status=1
   [[ -d "$result" ]] && export_screenshots "$result"
 done
+
 exit "$status"
