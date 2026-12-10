@@ -767,3 +767,52 @@ struct AccountTests {
         #expect(try store.credential(for: wang.id) == .password("b"))
     }
 }
+
+@Suite("Server settings")
+struct ServerSettingsTests {
+    /// The rules in `mail_rules.json`, as Stalwart 1.2.4 returns them from
+    /// `x:MailRule/get` (captured by `scripts/capture-fixtures.py`).
+    private func rules() throws -> [String: MailRule] {
+        let arguments = try Fixture.arguments("mail_rules.json", "x:MailRule/get")
+        let list = try arguments.decode(GetResponse<MailRule>.self).list
+        return Dictionary(uniqueKeysWithValues: list.map { ($0.name, $0) })
+    }
+
+    @Test func readsASimpleRule() throws {
+        let billing = try #require(try rules()["账单进归档"])
+        let form = try #require(SimpleRule(billing))
+        let archive = try #require(billing.actions["moveTo"]?.objectValue?.keys.first)
+        #expect(form == SimpleRule(name: "账单进归档", field: .from, match: .contains, value: "billing@example.net", moveTo: archive, markRead: true))
+        #expect(form.isComplete)
+        // Written back, it is the same rule.
+        let again = form.rule(existing: billing, position: 5)
+        #expect(again.id == billing.id)
+        #expect(again.position == billing.position)
+        #expect(again.conditions == billing.conditions)
+        #expect(again.actions == billing.actions)
+    }
+
+    @Test func leavesRulesItCannotShowAlone() throws {
+        let rules = try rules()
+        #expect(rules.count == 4)
+        // A forward, a second test, a keyword other than read.
+        for name in ["账单转给会计", "带附件的账单", "账单标为重要"] {
+            let rule = try #require(rules[name])
+            #expect(SimpleRule(rule) == nil, "\(name)")
+        }
+    }
+
+    @Test func needsSomethingToTestAndToDo() {
+        #expect(!SimpleRule(value: "x").isComplete)
+        #expect(!SimpleRule(value: " ", flag: true).isComplete)
+        #expect(SimpleRule(value: "x", flag: true).isComplete)
+    }
+
+    @Test func clearsVacationFieldsExplicitly() {
+        let patch = VacationResponse(isEnabled: true, subject: "休假中").patch
+        #expect(patch["isEnabled"] == true)
+        #expect(patch["subject"] == "休假中")
+        #expect(patch["toDate"] == .null)
+        #expect(patch["textBody"] == .null)
+    }
+}

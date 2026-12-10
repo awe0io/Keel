@@ -91,6 +91,7 @@ struct AccountSettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var confirmsSignOut = false
     @State private var reauthenticating = false
+    @State private var vacationOn: Bool?
 
     var body: some View {
         Form {
@@ -125,6 +126,32 @@ struct AccountSettingsView: View {
                 }
             }
 
+            if let service = account.service, account.features != .none {
+                Section {
+                    if account.features.vacation {
+                        NavigationLink {
+                            VacationView(account: account, service: service)
+                        } label: {
+                            if account.unsavedVacation != nil {
+                                LabeledContent("自动回复") {
+                                    Text("修改没存上").foregroundStyle(.red)
+                                }
+                            } else {
+                                LabeledContent("自动回复", value: vacationOn.map { $0 ? "开启" : "关闭" } ?? "")
+                            }
+                        }
+                    }
+                    if account.features.management {
+                        NavigationLink("收信规则") { RulesView(account: account, service: service) }
+                        NavigationLink("应用密码") { AppPasswordsView(service: service) }
+                    }
+                } header: {
+                    Text("服务器")
+                } footer: {
+                    Text("这些设置存在 Stalwart 上，换设备、用别的客户端也一样生效。")
+                }
+            }
+
             if !account.quotas.isEmpty {
                 Section("存储空间") {
                     ForEach(account.quotas) { quota in
@@ -148,6 +175,13 @@ struct AccountSettingsView: View {
         }
         .sheet(isPresented: $reauthenticating) {
             SignInView(existing: account.config)
+        }
+        .task(id: account.features) {
+            // Again on the way back from the automatic reply.
+            guard account.features.vacation, let service = account.service else { return }
+            // A change still on its way from that page lands first.
+            await account.vacationWrite?.value
+            vacationOn = try? await service.vacationResponse().isEnabled
         }
     }
 

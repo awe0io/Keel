@@ -489,6 +489,67 @@ def main():
 
     save("eventsource.txt", capture_eventsource(account, 4, trigger))
 
+    capture_mail_rules()
+
+def capture_mail_rules():
+    """x:MailRule/get as the demo user returns it: one rule Keel can edit
+    and three it can only switch on and off (a forward, two tests, another
+    keyword). The rules are removed again afterwards."""
+    user = os.environ.get("KEEL_STALWART_USER", "lin@keel.test:keel-demo-pass")
+    auth = "Basic " + base64.b64encode(user.encode()).decode()
+
+    def call(*calls):
+        req = urllib.request.Request(
+            BASE + "/jmap/",
+            data=json.dumps({"using": USING + ["urn:stalwart:jmap"], "methodCalls": list(calls)}).encode(),
+            method="POST")
+        req.add_header("Authorization", auth)
+        req.add_header("Content-Type", "application/json")
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            return json.loads(resp.read())
+
+    req = urllib.request.Request(BASE + "/jmap/session")
+    req.add_header("Authorization", auth)
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            session = json.loads(resp.read())
+    except urllib.error.HTTPError as err:
+        print(f"skipped mail_rules.json ({err.code}): run scripts/demo-account.py --no-mail first")
+        return
+    account = session["primaryAccounts"]["urn:ietf:params:jmap:mail"]
+    boxes = call(["Mailbox/get", {"accountId": account, "ids": None, "properties": ["role"]}, "m"])
+    archive = next((b["id"] for b in boxes["methodResponses"][0][1]["list"] if b.get("role") == "archive"), None)
+    archive = archive or boxes["methodResponses"][0][1]["list"][0]["id"]
+
+    def rule(name, position, match_any=None, actions=None):
+        base_actions = {"addKeywords": {"$seen": True}, "moveTo": {archive: True}}
+        base_actions.update(actions or {})
+        return {
+            "name": name, "isEnabled": True, "position": position,
+            "conditions": {
+                "matchAll": {"0": {"@type": "From", "operator": "contains", "values": {"billing@example.net": True}}},
+                "matchAny": match_any or {}, "matchNone": {},
+            },
+            "actions": base_actions,
+        }
+
+    created = call(["x:MailRule/set", {"accountId": account, "create": {
+        "simple": rule("账单进归档", 0),
+        "forward": rule("账单转给会计", 1, actions={"redirect": {"addresses": {"accounts@example.net": True}}}),
+        "twoTests": rule("带附件的账单", 2, match_any={"0": {"@type": "HasAttachment"}}),
+        "keyword": rule("账单标为重要", 3, actions={"addKeywords": {"$important": True}}),
+    }}, "c"])["methodResponses"][0][1]
+    if created.get("notCreated"):
+        sys.exit(f"could not make the sample rules: {created['notCreated']}")
+    ids = [created["created"][key]["id"] for key in ("simple", "forward", "twoTests", "keyword")]
+    got = call(["x:MailRule/get", {"accountId": account, "ids": ids}, "g"])
+    save("mail_rules.json", got)
+    call(["x:MailRule/set", {"accountId": account, "destroy": ids}, "d"])
+
 
 if __name__ == "__main__":
-    main()
+    # `capture-fixtures.py mail_rules` captures only that part.
+    if len(sys.argv) > 1:
+        globals()["capture_" + sys.argv[1]]()
+    else:
+        main()

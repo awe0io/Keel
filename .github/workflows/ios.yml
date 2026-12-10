@@ -40,10 +40,11 @@ jobs:
           path: ~/.cache/keel-stalwart/bin
           key: stalwart-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/dev-stalwart.sh') }}
       - name: Start a throwaway Stalwart
-        run: scripts/dev-stalwart.sh start
+        run: scripts/dev-stalwart.sh start && python3 scripts/demo-account.py --no-mail
       - name: swift test
         env:
           KEEL_STALWART_URL: http://127.0.0.1:18890
+          KEEL_STALWART_USER: lin@keel.test:keel-demo-pass
         run: swift test --package-path KeelKit
       - name: Stalwart log
         if: failure()

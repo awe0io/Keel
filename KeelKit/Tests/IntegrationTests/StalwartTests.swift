@@ -181,3 +181,96 @@ struct StalwartTests {
         #expect(received)
     }
 }
+
+extension LiveServer {
+    /// The ordinary account `scripts/demo-account.py` adds, as
+    /// `KEEL_STALWART_USER=address:password`. The recovery admin is not a
+    /// real account: it cannot have app passwords.
+    static let user: (String, String)? = ProcessInfo.processInfo.environment["KEEL_STALWART_USER"].map { pair in
+        let parts = pair.split(separator: ":", maxSplits: 1).map(String.init)
+        return (parts[0], parts.count > 1 ? parts[1] : "")
+    }
+
+    static func userClient(password: String? = nil) throws -> JMAPClient {
+        let user = try #require(user)
+        return JMAPClient(
+            sessionURL: baseURL!.appending(path: "jmap/session"),
+            authenticator: BasicAuthenticator(username: user.0, password: password ?? user.1))
+    }
+
+    static func userMail() async throws -> MailService {
+        let client = try userClient()
+        let session = try await client.fetchSession()
+        return MailService(client: client, accountId: try #require(session.mailAccountId))
+    }
+}
+
+@Suite("Live Stalwart: server settings", .enabled(if: LiveServer.isAvailable && LiveServer.user != nil), .serialized)
+struct LiveServerSettingsTests {
+    @Test func offersTheSettingsToAnOrdinaryAccount() async throws {
+        let mail = try await LiveServer.userMail()
+        #expect(await mail.serverFeatures() == ServerFeatures(vacation: true, management: true))
+    }
+
+    @Test func savesTheVacationResponse() async throws {
+        let mail = try await LiveServer.userMail()
+        var vacation = try await mail.vacationResponse()
+        vacation.isEnabled = true
+        vacation.subject = "休假中"
+        vacation.textBody = "12 月 20 日回来，急事请找周宁。"
+        vacation.toDate = Date(timeIntervalSince1970: 1_800_000_000)
+        try await mail.setVacationResponse(vacation)
+        var saved = try await mail.vacationResponse()
+        #expect(saved == vacation)
+
+        saved.isEnabled = false
+        saved.toDate = nil
+        try await mail.setVacationResponse(saved)
+        let cleared = try await mail.vacationResponse()
+        #expect(!cleared.isEnabled)
+        #expect(cleared.toDate == nil)
+        #expect(cleared.subject == "休假中")
+    }
+
+    @Test func createsEditsAndDeletesRules() async throws {
+        let mail = try await LiveServer.userMail()
+        let inbox = try #require(try await mail.fetchMailboxes().first { $0.role == "inbox" })
+        var form = SimpleRule(
+            name: "账单", field: .from, match: .contains, value: "billing@example.net", moveTo: inbox.id,
+            markRead: true)
+        let id = try await mail.saveMailRule(form.rule(existing: nil, position: 0), isNew: true)
+        let saved = try #require(try await mail.mailRules().first { $0.id == id })
+        #expect(saved.isEnabled)
+        #expect(SimpleRule(saved) == form)
+
+        try await mail.setMailRule(id, enabled: false)
+        #expect(try await mail.mailRules().first { $0.id == id }?.isEnabled == false)
+
+        // An edit made from the rule as it was before the switch keeps the
+        // switch as it is now.
+        form.match = .is
+        form.markRead = false
+        form.flag = true
+        try await mail.saveMailRule(form.rule(existing: saved, position: 0), isNew: false)
+        let edited = try #require(try await mail.mailRules().first { $0.id == id })
+        #expect(SimpleRule(edited) == form)
+        #expect(edited.isEnabled == false)
+
+        try await mail.destroyMailRule(id)
+        #expect(try await mail.mailRules().contains { $0.id == id } == false)
+    }
+
+    @Test func appPasswordsWorkUntilRevoked() async throws {
+        let mail = try await LiveServer.userMail()
+        let created = try await mail.createAppPassword(named: "Keel 测试")
+        #expect(try await mail.appPasswords().contains { $0.id == created.id && $0.description == "Keel 测试" })
+        _ = try await LiveServer.userClient(password: created.secret).fetchSession()
+
+        try await mail.revokeAppPassword(created.id)
+        #expect(try await mail.appPasswords().contains { $0.id == created.id } == false)
+        // One failed attempt; Stalwart bans an address only after several.
+        await #expect(throws: JMAPError.unauthorized) {
+            _ = try await LiveServer.userClient(password: created.secret).fetchSession()
+        }
+    }
+}

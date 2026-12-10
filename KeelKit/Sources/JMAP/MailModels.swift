@@ -327,13 +327,3 @@ public struct Quota: Codable, Sendable, Hashable, Identifiable {
     public var warnLimit: Int?
     public var softLimit: Int?
 }
-
-public struct VacationResponse: Codable, Sendable, Hashable {
-    public var id: String
-    public var isEnabled: Bool
-    public var fromDate: Date?
-    public var toDate: Date?
-    public var subject: String?
-    public var textBody: String?
-    public var htmlBody: String?
-}

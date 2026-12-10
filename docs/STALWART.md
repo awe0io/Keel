@@ -86,7 +86,16 @@ Keel 的“标记为垃圾邮件”= 移进 Junk 并加 `$junk`；“不是垃�
 ## 管理接口
 
 - 能力 `urn:stalwart:jmap`（只在账号的 `accountCapabilities` 里，会话顶层的 `capabilities` 里没有），方法名 `x:<对象>/get|set|query`，例如 `x:AppPassword/get`、`x:AppPassword/set`、`x:SpamTrainingSample/query`。
-- 普通用户能用哪些对象还没核实，做“应用密码管理”等功能前先在临时服务器上试。
+- 以下都在 v1.2.4 的临时服务器上用普通用户（`scripts/demo-account.py` 建的 `lin@keel.test`）核实过。
+- 列表类型 `List<T>` 序列化成以序号字符串为键的对象：`{"0": {…}, "1": {…}}`，传数组会报 `Invalid value`。集合（`Map<Id>`）是 `{"<id>": true}`。
+- `x:Domain/set` 建域名：`{"name": "keel.test"}`。`x:Account/set` 建用户：`"@type": "User"`、`name`、`domainId`、`description`、`credentials: {"0": {"@type": "Password", "secret": …}}`；`permissions: {"@type": "Merge", "enabledPermissions": {"authenticate": true, …}, "disabledPermissions": {}}`，权限名是小驼峰（`jmapEmailGet`、`sysAppPasswordCreate`）。恢复模式没有角色，不显式给权限的用户登录会 403 `authenticate`；默认 User 角色的权限表在源码 `crates/common/src/auth/permissions.rs`，脚本里抄了一份。
+- `x:MailRule`：收信规则，管理它们时服务器生成一个叫 `managed` 的 Sieve 脚本。属性 `name`、`isEnabled`、`position`（小的先跑）、`conditions`、`actions`：
+  - `conditions: {"matchAll": {"0": {"@type": "From", "operator": "contains", "values": {"billing@": true}}}, "matchAny": {}, "matchNone": {}}`。条件类型有 `From`、`To`、`Cc`、`ToOrCc`、`Subject`、`Body`、`HasAttachment` 等；地址类运算符 `is`、`contains`、`domain`、`matches`，文本类 `contains`、`is`、`matches`。
+  - `actions` 的键：`addKeywords`、`removeKeywords`、`clearKeywords`、`setImportance`、`redirect`、`reply`、`copyTo`、`moveTo`（`{"<邮箱 id>": true}`）、`discard`、`reject`、`stopProcessing`。Keel 保存时每个键都写上，不留旧值。
+  - Keel 只编辑“一个条件 + 移动 / 标为已读 / 加旗标”的规则（`SimpleRule`），别的规则只能启用、停用和删除，内容原样保留。
+- `x:AppPassword`：创建只传 `{"description": …}`，服务器生成密码，在 `created` 里返回 `{"id", "secret": "app_…"}`，只此一次，之后读到的是 `****`。用 `地址:密码` 做 HTTP Basic 能登录；销毁后马上 401。恢复模式的 `admin` 建不了（`notFound`）。
+- 普通用户还能用 `x:AccountSettings`（`description`、`locale`）和 `x:AccountPassword`（改密码，含两步验证 `otpAuth`），Keel 暂时没用。
+- 自动回复用标准的 `VacationResponse`（RFC 8621 §8），单例 id `singleton`，`toDate` 不含当时：选“到 12 月 20 日结束”就存 21 日 0 点。
 
 ## 本地临时服务器
 
@@ -95,4 +104,5 @@ Keel 的“标记为垃圾邮件”= 移进 Junk 并加 `$junk`；“不是垃�
 - 只配置数据存储（`{"@type":"RocksDb","path":…}`），环境变量 `STALWART_RECOVERY_MODE=true`、`STALWART_RECOVERY_MODE_PORT`、`STALWART_RECOVERY_MODE_BIND`、`STALWART_RECOVERY_ADMIN=user:pass`。
 - 只开一个明文 HTTP 端口，JMAP、OAuth 元数据、动态注册、EventSource 都能用；没有 SMTP。
 - `admin` 账号没有邮箱地址，`Identity/get` 为空；`Identity/set` 会返回 `invalidProperties`（“E-mail address not configured for this account.”），所以临时服务器上测不到 `EmailSubmission`。
+- `python3 scripts/demo-account.py` 建演示用户 `lin@keel.test` / `keel-demo-pass` 并导入一批邮件（截图用）；`--no-mail` 只建用户（集成测试的 `KEEL_STALWART_USER`）。
 - 恢复模式下后台的全文索引不跑，`Email/query` 的 `text`、`from`、`subject` 过滤全部返回空，搜索只能在真实服务器上测。

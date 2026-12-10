@@ -1,0 +1,168 @@
+{
+  "methodResponses": [
+    [
+      "x:MailRule/get",
+      {
+        "accountId": "b",
+        "list": [
+          {
+            "actions": {
+              "addKeywords": {
+                "$seen": true
+              },
+              "clearKeywords": false,
+              "copyTo": {},
+              "discard": false,
+              "moveTo": {
+                "d": true
+              },
+              "redirect": null,
+              "reject": null,
+              "removeKeywords": {},
+              "reply": null,
+              "setImportance": null,
+              "stopProcessing": false
+            },
+            "conditions": {
+              "matchAll": {
+                "0": {
+                  "@type": "From",
+                  "operator": "contains",
+                  "values": {
+                    "billing@example.net": true
+                  }
+                }
+              },
+              "matchAny": {},
+              "matchNone": {}
+            },
+            "id": "b",
+            "isEnabled": true,
+            "name": "账单进归档",
+            "position": 0
+          },
+          {
+            "actions": {
+              "addKeywords": {
+                "$seen": true
+              },
+              "clearKeywords": false,
+              "copyTo": {},
+              "discard": false,
+              "moveTo": {
+                "d": true
+              },
+              "redirect": {
+                "addresses": {
+                  "accounts@example.net": true
+                },
+                "keepCopy": true
+              },
+              "reject": null,
+              "removeKeywords": {},
+              "reply": null,
+              "setImportance": null,
+              "stopProcessing": false
+            },
+            "conditions": {
+              "matchAll": {
+                "0": {
+                  "@type": "From",
+                  "operator": "contains",
+                  "values": {
+                    "billing@example.net": true
+                  }
+                }
+              },
+              "matchAny": {},
+              "matchNone": {}
+            },
+            "id": "c",
+            "isEnabled": true,
+            "name": "账单转给会计",
+            "position": 1
+          },
+          {
+            "actions": {
+              "addKeywords": {
+                "$seen": true
+              },
+              "clearKeywords": false,
+              "copyTo": {},
+              "discard": false,
+              "moveTo": {
+                "d": true
+              },
+              "redirect": null,
+              "reject": null,
+              "removeKeywords": {},
+              "reply": null,
+              "setImportance": null,
+              "stopProcessing": false
+            },
+            "conditions": {
+              "matchAll": {
+                "0": {
+                  "@type": "From",
+                  "operator": "contains",
+                  "values": {
+                    "billing@example.net": true
+                  }
+                }
+              },
+              "matchAny": {
+                "0": {
+                  "@type": "HasAttachment"
+                }
+              },
+              "matchNone": {}
+            },
+            "id": "d",
+            "isEnabled": true,
+            "name": "带附件的账单",
+            "position": 2
+          },
+          {
+            "actions": {
+              "addKeywords": {
+                "$important": true
+              },
+              "clearKeywords": false,
+              "copyTo": {},
+              "discard": false,
+              "moveTo": {
+                "d": true
+              },
+              "redirect": null,
+              "reject": null,
+              "removeKeywords": {},
+              "reply": null,
+              "setImportance": null,
+              "stopProcessing": false
+            },
+            "conditions": {
+              "matchAll": {
+                "0": {
+                  "@type": "From",
+                  "operator": "contains",
+                  "values": {
+                    "billing@example.net": true
+                  }
+                }
+              },
+              "matchAny": {},
+              "matchNone": {}
+            },
+            "id": "e",
+            "isEnabled": true,
+            "name": "账单标为重要",
+            "position": 3
+          }
+        ],
+        "notFound": []
+      },
+      "g"
+    ]
+  ],
+  "sessionState": "2116971e"
+}

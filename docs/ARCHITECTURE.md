@@ -45,6 +45,12 @@ JMAP                   会话、请求 / 回引、标准方法、RFC 8621 模型
 - 缓存、本机草稿、钥匙串条目都按账号 id 分开。退出某个账号只删它自己的。
 - 再登录一次已经在的账号（同一服务器、同一账号名），只换凭据，账号 id 不变（`AccountConfig.isSameAccount`）。
 
+## 服务器设置
+
+- `MailService.serverFeatures()` 看会话能力：`urn:ietf:params:jmap:vacationresponse` 决定自动回复，账号能力里的 `urn:stalwart:jmap` 决定规则和应用密码。连上时存在 `AccountModel.features`。
+- 这些页面直接读写服务器，不进本机缓存，也不走草稿那套离线队列：设置只在联网时才有意义，离线时页面显示错误。
+- 规则的条件和动作以 JSON 原样保存（`MailRule.conditions` / `actions`），`SimpleRule` 只是能编辑的那部分的视图，保存时写回全部动作键。
+
 ## 前台与推送
 
 iPad 可以开多个窗口，共用一个 `AccountModel`。每个窗口报告自己的前后台状态，只要还有一个窗口在前台，推送连接就不断。
