@@ -7,18 +7,20 @@ let package = Package(
     products: [
         .library(name: "JMAP", targets: ["JMAP"]),
         .library(name: "KeelCore", targets: ["KeelCore"]),
+        .library(name: "KeelAdmin", targets: ["KeelAdmin"]),
     ],
     targets: [
         .target(name: "JMAP"),
         .target(name: "KeelCore", dependencies: ["JMAP"]),
+        .target(name: "KeelAdmin", dependencies: ["JMAP"]),
         .testTarget(
             name: "KeelKitTests",
-            dependencies: ["JMAP", "KeelCore"],
+            dependencies: ["JMAP", "KeelCore", "KeelAdmin"],
             resources: [.copy("Fixtures")]
         ),
         .testTarget(
             name: "IntegrationTests",
-            dependencies: ["JMAP", "KeelCore"]
+            dependencies: ["JMAP", "KeelCore", "KeelAdmin"]
         ),
     ],
     swiftLanguageModes: [.v5]

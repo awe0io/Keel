@@ -1,0 +1,103 @@
+import Foundation
+import Testing
+
+import JMAP
+import KeelAdmin
+
+/// The generic admin against the throwaway server: the schema, permissions,
+/// and creating, changing and deleting through `x:` methods.
+@Suite("Live Stalwart: admin", .enabled(if: LiveServer.isAvailable), .serialized)
+struct AdminLiveTests {
+    private func admin() async throws -> AdminService {
+        let client = LiveServer.client()
+        let session = try await client.fetchSession()
+        return AdminService(client: client, accountId: try #require(session.mailAccountId))
+    }
+
+    @Test func fetchesTheSchemaThroughItsRedirect() async throws {
+        let service = try await admin()
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let schema = try await AdminSchemaStore(directory: directory).schema(using: service.client)
+        #expect(schema.objects["x:Domain"] != nil)
+        #expect(schema.layouts.count == 3)
+        let cached = try FileManager.default.contentsOfDirectory(atPath: directory.path())
+        #expect(cached.count == 1)
+
+        let account = try await service.accountInfo()
+        #expect(account.permissions.contains("sysDomainGet"))
+        let access = AdminAccess(schema: schema, account: account)
+        #expect(access.navigation().map(\.name).contains("Settings"))
+    }
+
+    @Test func createsChangesAndDeletesADomain() async throws {
+        let service = try await admin()
+        let name = "admin-\(UUID().uuidString.prefix(8).lowercased()).test"
+        let created = try await service.create("x:Domain", ["name": .string(name)])
+        let id = try #require(created["id"]?.stringValue)
+
+        let page = try await service.page("x:Domain", filter: ["name": .string(name)], properties: ["name", "enable"])
+        #expect(page.ids == [id])
+        #expect(page.items[id]?["name"] == .string(name))
+
+        try await service.update("x:Domain", id: id, ["description": "Keel test", "aliases": ["alias-\(name)": true]])
+        let item = try await service.get("x:Domain", id: id)
+        #expect(item["description"] == "Keel test")
+        #expect(item["aliases"]?.setMembers == ["alias-\(name)"])
+
+        // A pointer into a nested object changes one field of it…
+        try await service.update("x:Domain", id: id, ["dkimManagement/selectorTemplate": "keel-{algorithm}"])
+        let dkim = try await service.get("x:Domain", id: id)["dkimManagement"]
+        #expect(dkim?["selectorTemplate"] == "keel-{algorithm}")
+        #expect(dkim?.typeName == "Automatic")
+        // …but another variant has to be sent whole.
+        try await service.update("x:Domain", id: id, ["dkimManagement": ["@type": "Manual"]])
+        #expect(try await service.get("x:Domain", id: id)["dkimManagement"] == ["@type": "Manual"])
+
+        try await service.destroy("x:Domain", ids: [id])
+        await #expect(throws: AdminError.notFound) { try await service.get("x:Domain", id: id) }
+    }
+
+    @Test func explainsARejectedValue() async throws {
+        let service = try await admin()
+        do {
+            try await service.create("x:Domain", ["name": ""])
+            Issue.record("an empty domain name was accepted")
+        } catch let error as AdminError {
+            guard case .rejected(let reason) = error else { throw error }
+            #expect(reason.properties == ["name"])
+        }
+    }
+
+    @Test func changesASingletonAndPutsItBack() async throws {
+        let service = try await admin()
+        let before = try await service.get("x:Jmap", id: "singleton")
+        let original = try #require(before["maxSubscriptions"])
+        try await service.update("x:Jmap", id: "singleton", ["maxSubscriptions": 16])
+        #expect(try await service.get("x:Jmap", id: "singleton")["maxSubscriptions"] == 16)
+        try await service.update("x:Jmap", id: "singleton", ["maxSubscriptions": original])
+    }
+
+    @Test func runsAnAction() async throws {
+        let service = try await admin()
+        let result = try await service.create("x:Action", ["@type": "ReloadSettings"])
+        #expect(result["id"] != nil)
+    }
+}
+
+@Suite("Live Stalwart: admin as a user", .enabled(if: LiveServer.isAvailable && LiveServer.user != nil), .serialized)
+struct AdminUserLiveTests {
+    @Test func seesOnlyTheirOwnAccount() async throws {
+        let client = try LiveServer.userClient()
+        let session = try await client.fetchSession()
+        let service = AdminService(client: client, accountId: try #require(session.mailAccountId))
+        let schema = try await AdminSchemaStore(
+            directory: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        ).schema(using: client)
+        let account = try await service.accountInfo()
+        #expect(!account.permissions.contains("sysDomainGet"))
+        let access = AdminAccess(schema: schema, account: account)
+        #expect(access.navigation().map(\.name) == ["Account"])
+        #expect(access.isVisible("x:ApiKey"))
+    }
+}

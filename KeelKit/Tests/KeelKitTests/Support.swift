@@ -32,12 +32,21 @@ enum Fixture {
 /// Answers requests from a handler and records them.
 final class MockTransport: HTTPTransport, @unchecked Sendable {
     typealias Handler = @Sendable (URLRequest) throws -> (Int, Data)
+    /// Also sets response headers (a redirect's `Location`).
+    typealias HeaderHandler = @Sendable (URLRequest) throws -> (Int, Data, [String: String])
 
     private let lock = NSLock()
     private var recorded: [URLRequest] = []
-    private let handler: Handler
+    private let handler: HeaderHandler
 
     init(_ handler: @escaping Handler) {
+        self.handler = { request in
+            let (status, data) = try handler(request)
+            return (status, data, [:])
+        }
+    }
+
+    init(headers handler: @escaping HeaderHandler) {
         self.handler = handler
     }
 
@@ -45,10 +54,10 @@ final class MockTransport: HTTPTransport, @unchecked Sendable {
 
     func data(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         lock.withLock { recorded.append(request) }
-        let (status, data) = try handler(request)
+        let (status, data, headers) = try handler(request)
         let response = HTTPURLResponse(
             url: request.url!, statusCode: status, httpVersion: "HTTP/1.1",
-            headerFields: ["Content-Type": "application/json"])!
+            headerFields: ["Content-Type": "application/json"].merging(headers) { _, new in new })!
         return (data, response)
     }
 
