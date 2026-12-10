@@ -32,6 +32,9 @@ struct AdminListView: View {
     @State private var deleting: String?
     @State private var massAction: ItemAction?
     @State private var destination: AdminDestination?
+    /// The filter behind the rows on screen. Actions on the whole list use
+    /// it, not search text typed since.
+    @State private var loadedFilter: [String: JSONValue] = [:]
 
     private var schema: AdminSchema? { model.schema }
     private var view: ResolvedView? { schema?.resolve(viewName) }
@@ -95,6 +98,16 @@ struct AdminListView: View {
                     StatusCard(color: .red, title: "出错了", detail: error)
                         .listRowBackground(Color.red.opacity(0.12))
                 }
+            }
+            let pending = model.unsaved.values.filter { $0.viewName == viewName }.sorted { $0.title < $1.title }
+            if !pending.isEmpty {
+                Section {
+                    ForEach(pending, id: \.id) { edit in
+                        StatusCard(
+                            color: .red, title: "“\(edit.title)”的修改没存上", detail: "\(edit.error)。打开它会再存一次。")
+                    }
+                }
+                .listRowBackground(Color.red.opacity(0.12))
             }
             Section {
                 ForEach(ids, id: \.self) { id in
@@ -246,8 +259,10 @@ struct AdminListView: View {
             isLoading = false
             loaded = true
         }
-        var filter = baseFilter
-        if !search.isEmpty, let field = list?.searchField { filter[field] = .string(search) }
+        // More of the same rows goes on with their filter, whatever the
+        // search box holds now.
+        var filter = reset ? baseFilter : loadedFilter
+        if reset, !search.isEmpty, let field = list?.searchField { filter[field] = .string(search) }
         do {
             let page = try await model.service.page(
                 view.objectName, filter: filter, position: reset ? 0 : ids.count, limit: 50,
@@ -260,6 +275,7 @@ struct AdminListView: View {
                 items.merge(page.items) { _, new in new }
             }
             total = page.total
+            loadedFilter = filter
             error = nil
             await lookUpLabels(page.ordered)
         } catch {
@@ -337,9 +353,7 @@ struct AdminListView: View {
     private func run(massAction action: ItemAction) async {
         guard let view else { return }
         do {
-            var filter = baseFilter
-            if !search.isEmpty, let field = list?.searchField { filter[field] = .string(search) }
-            let all = try await model.service.allIds(view.objectName, filter: filter)
+            let all = try await model.service.allIds(view.objectName, filter: loadedFilter)
             switch action.kind {
             case .delete: try await model.service.destroy(view.objectName, ids: all)
             case .setProperty: try await model.service.update(view.objectName, ids: all, action.properties)
@@ -390,14 +404,14 @@ struct AdminItemRow: View {
     }
 
     static func title(for item: JSONValue, model: AdminModel, viewName: String) -> String {
-        guard let list = model.schema?.list(for: viewName) else { return item["id"]?.stringValue ?? "" }
+        guard let list = model.schema?.pickerList(for: viewName) else { return item["id"]?.stringValue ?? "" }
         let name = list.labelProperty ?? list.columns.first?.name
         let value = name.map { text(item, column: $0, model: model, viewName: viewName) } ?? ""
         return value == "—" || value.isEmpty ? (item["id"]?.stringValue ?? "") : value
     }
 
     static func details(for item: JSONValue, model: AdminModel, viewName: String) -> String {
-        guard let list = model.schema?.list(for: viewName) else { return "" }
+        guard let list = model.schema?.pickerList(for: viewName) else { return "" }
         let titleColumn = list.labelProperty ?? list.columns.first?.name
         return list.columns
             .filter { $0.name != titleColumn }

@@ -151,6 +151,34 @@ struct AdminValueTests {
         #expect(long.listItems == ["a", "c", "k"])
     }
 
+    @Test func movesEditsMadeDuringASaveToTheNewKeys() {
+        func credential(_ name: String) -> JSONValue { ["@type": "AppPassword", "description": .string(name), "secret": "****"] }
+        let three: JSONValue = ["0": credential("a"), "1": credential("b"), "2": credential("c")]
+        var draft = AdminDraft(["credentials": three])
+        // Removing a goes out…
+        let sent: JSONValue = ["credentials": three.removingListItems(atOffsets: [0])]
+        draft.current = sent
+        // …and b is edited while it is on its way.
+        draft.current = ["credentials": ["1": credential("b2"), "2": credential("c")]]
+        // The server renumbers what is left.
+        let fresh: [String: JSONValue] = ["credentials": ["0": credential("b"), "1": credential("c")]]
+        draft.rebase(sent: sent, onto: fresh)
+        #expect(draft.patch == ["credentials/0/description": "b2"])
+        // With nothing edited meanwhile, the server's copy is all there is.
+        var settled = AdminDraft(["credentials": three])
+        settled.current = sent
+        settled.rebase(sent: sent, onto: fresh)
+        #expect(!settled.isChanged)
+        #expect(settled.current == .object(fresh))
+    }
+
+    @Test func choosesAccountsFromTheirViews() throws {
+        let list = try #require(schema.pickerList(for: "x:Account"))
+        #expect(list.filtersStatic.isEmpty)
+        #expect(list.columns.first?.name == "emailAddress")
+        #expect(schema.list(for: "x:Account") == nil)
+    }
+
     @Test func showsNumbersWithoutRounding() {
         #expect(AdminFormat.number(0.123456789) == "0.123456789")
         #expect(AdminFormat.number(42) == "42")

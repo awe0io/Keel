@@ -81,6 +81,19 @@ extension AdminSchema {
         return nil
     }
 
+    /// The list for choosing or naming `viewName` items: its own, or else
+    /// one of its object's views (`x:Account` has none of its own, only
+    /// User, Group and Resource), without that view's fixed filter so every
+    /// item shows.
+    public func pickerList(for viewName: String) -> ListSpec? {
+        if let list = list(for: viewName) { return list }
+        let objectName = objects[viewName]?.objectName ?? viewName
+        let views = objects.filter { $0.value.objectName == objectName }.keys.sorted()
+        guard var list = views.lazy.compactMap({ lists[$0] }).first else { return nil }
+        list.filtersStatic = [:]
+        return list
+    }
+
     /// The variants of an object, if it has several. With fixed filters
     /// (`{"@type": "User"}`) only the matching one.
     public func variants(of objectName: String, fixed: [String: JSONValue] = [:]) -> [ObjectSchema.Variant] {

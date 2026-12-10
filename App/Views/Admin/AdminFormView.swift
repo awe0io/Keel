@@ -175,12 +175,22 @@ struct AdminFormView: View {
         }
         do {
             let item = try await model.service.get(view.objectName, id: id)
-            draft = AdminDraft(item.objectValue ?? [:])
+            var loaded = AdminDraft(item.objectValue ?? [:])
+            if let unsaved = model.unsaved[unsavedKey] {
+                // Changes that did not reach the server last time, on top
+                // of what it has now; they go again.
+                loaded.current = unsaved.draft.current
+                loaded.rebase(sent: .object(unsaved.draft.original), onto: item.objectValue ?? [:])
+                saveError = unsaved.error
+            }
+            draft = loaded
             error = nil
         } catch {
             self.error = error.localizedDescription
         }
     }
+
+    private var unsavedKey: String { UnsavedAdminEdit.key(viewName, id) }
 
     /// Saves after a short pause. Only the pause is cancelled, never a
     /// write already sent: a patch the server applied must not go twice
@@ -219,18 +229,30 @@ struct AdminFormView: View {
             } catch {
                 Feedback.warning()
                 saveError = error.localizedDescription
+                // Kept by the model, so closing this page does not lose
+                // it: the list says so, and opening the item sends it again.
+                if let latest = self.draft {
+                    model.unsaved[unsavedKey] = UnsavedAdminEdit(
+                        viewName: viewName, id: id, title: title, draft: latest, error: error.localizedDescription)
+                }
                 return
             }
             saveError = nil
             // Stalwart numbers list items afresh after every change. Take
-            // its copy, so the next patch points at the right items.
-            let fresh = try? await model.service.get(view.objectName, id: id).objectValue
-            if let fresh, self.draft?.current == sent {
-                self.draft = AdminDraft(fresh)
-            } else {
+            // its copy, and move edits made meanwhile to the new numbers,
+            // so the next patch points at the right items.
+            do {
+                let fresh = try await model.service.get(view.objectName, id: id).objectValue ?? [:]
+                self.draft?.rebase(sent: sent, onto: fresh)
+            } catch {
+                // Saved, but the new numbering is unknown: a further patch
+                // could point at the wrong list item. Read it again first.
                 self.draft?.original = sent.objectValue ?? [:]
+                saveError = "已保存，但没能重新读取：\(error.localizedDescription)。返回后再打开这一项。"
+                return
             }
         }
+        model.unsaved[unsavedKey] = nil
     }
 
     private func delete() async {

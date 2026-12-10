@@ -481,7 +481,7 @@ struct AdminObjectPicker: View {
     @Environment(\.dismiss) private var dismiss
 
     private var view: ResolvedView? { model.schema?.resolve(viewName) }
-    private var list: ListSpec? { model.schema?.list(for: viewName) }
+    private var list: ListSpec? { model.schema?.pickerList(for: viewName) }
     private static let pageSize = 100
 
     private var chosen: Set<String> {
@@ -496,8 +496,8 @@ struct AdminObjectPicker: View {
                         .listRowBackground(Color.red.opacity(0.12))
                 }
             }
-            if view == nil {
-                // Not a management object (a JMAP principal, say): type the id.
+            if view == nil || list == nil {
+                // Nothing to list it from (a JMAP principal, say): type the id.
                 Section {
                     TextField("id", text: $typedId)
                         .textInputAutocapitalization(.never)
