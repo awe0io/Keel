@@ -173,6 +173,20 @@ struct ComposingTests {
         #expect(MailService.draftObject(forward, mailboxId: "d")["attachments"] == nil)
     }
 
+    @Test func keepsLinkTargetsInPlainText() {
+        let html = """
+            <p>See <a href="https://example.com/invoice?id=1&amp;x=2">View invoice</a> or \
+            <a href="https://stalw.art">https://stalw.art</a>, mail <a href="mailto:bob@example.net">Bob</a>.</p>\
+            <a href="https://t.example/x"><img src="cid:logo"></a><p>Literal &amp;lt;tag&amp;gt; stays</p>
+            """
+        let text = ReplyComposer.stripTags(html)
+        #expect(text.contains("View invoice <https://example.com/invoice?id=1&x=2>"))
+        #expect(text.contains("https://stalw.art,"))
+        #expect(!text.contains("https://stalw.art <"))
+        #expect(text.contains("Bob <bob@example.net>"))
+        #expect(text.contains("https://t.example/x\nLiteral &lt;tag&gt; stays"))
+    }
+
     @Test func resumesASavedDraft() {
         var draft = Email(
             id: "d1", threadId: "t", mailboxIds: ["d": true], keywords: ["$draft": true], receivedAt: Date(),

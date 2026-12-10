@@ -107,6 +107,8 @@ struct ComposeView: View {
                     .padding(.horizontal, 11)
                     .padding(.top, 4)
             }
+            // What is on screen is what goes out: no edits after tapping send.
+            .disabled(isSending)
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

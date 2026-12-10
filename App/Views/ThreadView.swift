@@ -84,6 +84,17 @@ struct ThreadView: View {
         }
     }
 
+    /// Flags the newest email, and shows it here too: this view keeps its
+    /// own copy of the thread.
+    private func toggleFlag() {
+        let target = latest ?? email
+        let flagged = !target.isFlagged
+        account.setFlagged(flagged, target)
+        if let index = emails.firstIndex(where: { $0.id == target.id }) {
+            emails[index].keywords[Keyword.flagged] = flagged ? true : nil
+        }
+    }
+
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
         ToolbarItemGroup(placement: .bottomBar) {
@@ -128,7 +139,7 @@ struct ThreadView: View {
                     Label("标为未读", systemImage: "envelope.badge")
                 }
                 Button {
-                    account.setFlagged(!(latest ?? email).isFlagged, latest ?? email)
+                    toggleFlag()
                 } label: {
                     Label((latest ?? email).isFlagged ? "取消旗标" : "加旗标", systemImage: "flag")
                 }

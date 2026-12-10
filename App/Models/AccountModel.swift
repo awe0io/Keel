@@ -54,8 +54,10 @@ final class AccountModel {
     var toast: Toast?
     var undo: UndoAction?
 
-    /// Mailboxes on screen, refreshed when the server pushes a change.
-    private var visible: Set<String> = []
+    /// Mailboxes on screen, refreshed when the server pushes a change. Counted,
+    /// since several views (iPad windows) can show the same one.
+    private var visibleCounts: [String: Int] = [:]
+    private var visible: Set<String> { Set(visibleCounts.keys) }
     private var threadCache: [String: [Email]] = [:]
     private var pushTask: Task<Void, Never>?
     private var connectTask: Task<Void, Never>?
@@ -249,11 +251,12 @@ final class AccountModel {
     func isLoading(_ mailboxId: String) -> Bool { loading.contains(mailboxId) }
 
     func beginShowing(_ mailboxId: String) {
-        visible.insert(mailboxId)
+        visibleCounts[mailboxId, default: 0] += 1
     }
 
     func endShowing(_ mailboxId: String) {
-        visible.remove(mailboxId)
+        guard let count = visibleCounts[mailboxId] else { return }
+        visibleCounts[mailboxId] = count > 1 ? count - 1 : nil
     }
 
     func refreshList(_ mailboxId: String) async {
@@ -366,6 +369,7 @@ final class AccountModel {
 
     func setFlagged(_ flagged: Bool, _ email: Email) {
         updateRows(threadId: email.threadId) { $0.keywords[Keyword.flagged] = flagged ? true : nil }
+        threadCache[email.threadId] = nil
         perform(failure: "没能加旗标") { service in
             try await service.setKeyword(Keyword.flagged, to: flagged, on: [email.id])
         }

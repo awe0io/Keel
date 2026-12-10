@@ -131,14 +131,49 @@ public enum ReplyComposer {
         return html.isEmpty ? (email.preview ?? "") : html.joined(separator: "\n")
     }
 
+    /// `<a href="url">label</a>` becomes `label <url>`, so a forward or a
+    /// quote keeps where its links go. A link whose label is its address
+    /// stays as it is; an image link becomes the address.
+    static func keepLinkTargets(_ html: String) -> String {
+        let pattern = #"<a\b[^>]*?\bhref\s*=\s*(["'])(.*?)\1[^>]*>([\s\S]*?)</a\s*>"#
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { return html }
+        let source = html as NSString
+        var result = ""
+        var last = 0
+        for match in regex.matches(in: html, range: NSRange(location: 0, length: source.length)) {
+            result += source.substring(with: NSRange(location: last, length: match.range.location - last))
+            let href = source.substring(with: match.range(at: 2)).trimmingCharacters(in: .whitespaces)
+            let inner = source.substring(with: match.range(at: 3))
+            let label = inner.replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let target = href.lowercased().hasPrefix("mailto:") ? String(href.dropFirst(7)) : href
+            if target.isEmpty || href.hasPrefix("#") || href.lowercased().hasPrefix("javascript:") {
+                result += inner
+            } else if label.isEmpty {
+                result += target
+            } else if label == target || label == href {
+                result += inner
+            } else {
+                // Escaped, so the tag stripping that follows leaves it alone.
+                result += inner + " &lt;" + target + "&gt;"
+            }
+            last = match.range.location + match.range.length
+        }
+        result += source.substring(from: last)
+        return result
+    }
+
     static func stripTags(_ html: String) -> String {
         var text = html.replacingOccurrences(
             of: "<(style|script|head)\\b[^>]*>[\\s\\S]*?</\\1\\s*>", with: "",
             options: [.regularExpression, .caseInsensitive])
+        text = keepLinkTargets(text)
         text = text.replacingOccurrences(
-            of: "<(br|/p|/div|/tr|/h[1-6]|/li)\\b[^>]*>", with: "\n", options: [.regularExpression, .caseInsensitive])
+            of: "<(br|/?p|/?div|/tr|/?h[1-6]|/?li)\\b[^>]*>", with: "\n",
+            options: [.regularExpression, .caseInsensitive])
         text = text.replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
-        let entities = ["&nbsp;": " ", "&lt;": "<", "&gt;": ">", "&quot;": "\"", "&#39;": "'", "&amp;": "&"]
+        // `&amp;` last, so `&amp;lt;` becomes `&lt;` and not `<`.
+        let entities = [("&nbsp;", " "), ("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&#39;", "'"), ("&amp;", "&")]
         for (entity, value) in entities { text = text.replacingOccurrences(of: entity, with: value) }
         text = text.replacingOccurrences(of: "\n[ \t]+", with: "\n", options: .regularExpression)
         text = text.replacingOccurrences(of: "\n{3,}", with: "\n\n", options: .regularExpression)
