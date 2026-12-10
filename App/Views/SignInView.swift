@@ -157,19 +157,25 @@ struct SignInView: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .disabled(model.isWorking || welcome != nil || model.existing != nil)
+                .disabled(model.isWorking || welcome != nil || !canGoBack(to: answer.id))
                 .accessibilityLabel("\(answer.label) \(answer.value)")
-                .accessibilityHint(model.existing == nil ? "回去修改" : "")
+                .accessibilityHint(canGoBack(to: answer.id) ? "回去修改" : "")
                 .transition(.opacity)
             }
         }
         .background(Color.keelSurface, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
     }
 
+    /// Signing in again keeps the account's address and server; only the
+    /// login name can still be corrected.
+    private func canGoBack(to answer: Step) -> Bool {
+        model.existing == nil || answer == .username
+    }
+
     /// A tap on an answer: that question again. Whatever was found from it
     /// is looked up again afterwards.
     private func goBack(to answer: Step) {
-        guard model.existing == nil else { return }
+        guard canGoBack(to: answer) else { return }
         Feedback.selection()
         switch answer {
         case .email:
