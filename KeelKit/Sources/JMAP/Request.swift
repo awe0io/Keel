@@ -192,7 +192,7 @@ extension Error {
     public var isCancellation: Bool {
         switch self {
         case is CancellationError: return true
-        case JMAPError.cancelled: return true
+        case let error as JMAPError: return error == .cancelled
         case let error as URLError: return error.code == .cancelled
         default: return false
         }
