@@ -13,6 +13,9 @@ on:
     paths:
       - "App/**"
       - "KeelUITests/**"
+      # The app's mail code: rendering, the mailbox tree, JMAP.
+      - "KeelKit/Sources/**"
+      - "KeelKit/Package.swift"
       - "project.yml"
       - "scripts/demo-account.py"
       - "scripts/dev-stalwart.sh"
