@@ -11,7 +11,10 @@ struct MessageListView: View {
 
     @State private var query = ""
     @State private var results: EmailPage?
+    /// The text `results` are for, to fetch more of them.
+    @State private var searchedText = ""
     @State private var isSearching = false
+    @State private var isSearchingMore = false
 
     private var mailbox: Mailbox? { account.mailbox(id: mailboxId) }
     private var page: EmailPage? { results ?? account.page(mailboxId) }
@@ -45,12 +48,15 @@ struct MessageListView: View {
                     .swipeActions(edge: .trailing, allowsFullSwipe: true) { trailingActions(email) }
                     .contextMenu { menu(email) }
                     .onAppear {
-                        if results == nil, email.id == rows.last?.id {
+                        guard email.id == rows.last?.id else { return }
+                        if results == nil {
                             Task { await account.loadMore(mailboxId) }
+                        } else {
+                            Task { await searchMore() }
                         }
                     }
             }
-            if results == nil, page?.hasMore == true {
+            if page?.hasMore == true {
                 HStack {
                     Spacer()
                     ProgressView()
@@ -144,6 +150,27 @@ struct MessageListView: View {
         defer { isSearching = false }
         do {
             results = try await account.search(text)
+            searchedText = text
+        } catch {
+            account.show(error)
+        }
+    }
+
+    /// The next page of results, when the last one comes into view.
+    private func searchMore() async {
+        guard let current = results, current.hasMore, !isSearchingMore else { return }
+        isSearchingMore = true
+        defer { isSearchingMore = false }
+        do {
+            let next = try await account.search(searchedText, position: current.position + current.emails.count)
+            // A new search replaced these meanwhile.
+            guard results == current else { return }
+            var merged = current
+            let known = Set(current.emails.map(\.id))
+            merged.emails += next.emails.filter { !known.contains($0.id) }
+            merged.threadCounts.merge(next.threadCounts) { _, new in new }
+            merged.total = next.total
+            results = merged
         } catch {
             account.show(error)
         }

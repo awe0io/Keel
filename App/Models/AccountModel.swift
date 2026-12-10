@@ -63,11 +63,16 @@ final class AccountModel {
     private var undoTimer: Task<Void, Never>?
     private var isActive = false
     private var isFlushingDrafts = false
+    /// Drafts were kept while a flush ran; it goes round once more.
+    private var flushAgain = false
+    private var announceAgain = false
     /// A push said emails changed; the next refresh reloads the lists too.
     private var listsChanged = false
     private var pushGeneration = 0
     /// Lists asked to refresh while already loading; they load once more.
     private var reloadAfterLoading: Set<String> = []
+    /// Device copies that reached the server, and the draft each became.
+    private var uploadedDrafts: [UUID: String] = [:]
 
     init(config: AccountConfig, store: AccountStore) {
         self.config = config
@@ -182,6 +187,9 @@ final class AccountModel {
     }
 
     func refreshAll() async {
+        // Pushes missed while away (no push, or reconnecting) may have
+        // changed any conversation.
+        threadCache.removeAll()
         await flushDrafts(announce: false)
         await refreshMailboxes()
         for id in visible { await refreshList(id) }
@@ -273,9 +281,9 @@ final class AccountModel {
         }
     }
 
-    func search(_ text: String) async throws -> EmailPage {
+    func search(_ text: String, position: Int = 0) async throws -> EmailPage {
         guard let service else { throw NotConnected() }
-        return try await service.search(text, in: nil)
+        return try await service.search(text, in: nil, position: position)
     }
 
     // MARK: Reading
@@ -504,11 +512,18 @@ final class AccountModel {
     /// Leaving the composer: the draft goes to the device first, then to
     /// the server, so nothing typed is lost when the server is out of reach.
     func keepDraft(_ message: OutgoingMessage, replacing draftId: String?, pending pendingId: UUID?) {
-        let draft = PendingDraft(id: pendingId ?? UUID(), message: message, replacing: draftId)
+        let draft = PendingDraft(
+            id: pendingId ?? UUID(), message: message, replacing: serverDraftId(draftId, pending: pendingId))
         pendingDrafts.removeAll { $0.id == draft.id }
         pendingDrafts.append(draft)
         persistDrafts()
         Task { await flushDrafts(announce: true) }
+    }
+
+    /// The server draft a composer replaces: the one it opened, unless its
+    /// device copy has been saved to the server since.
+    func serverDraftId(_ draftId: String?, pending pendingId: UUID?) -> String? {
+        pendingId.flatMap { uploadedDrafts[$0] } ?? draftId
     }
 
     /// Drops a draft kept on the device: it was sent, or emptied.
@@ -520,35 +535,58 @@ final class AccountModel {
 
     /// Saves the drafts kept on the device to the server, oldest first.
     func flushDrafts(announce: Bool) async {
-        guard !pendingDrafts.isEmpty, !isFlushingDrafts else { return }
+        guard !pendingDrafts.isEmpty else { return }
+        guard !isFlushingDrafts else {
+            // The pass under way goes round once more when it is done.
+            flushAgain = true
+            announceAgain = announceAgain || announce
+            return
+        }
         guard let service else {
             if announce { toast = Toast(message: Self.keptOnDevice) }
             return
         }
         isFlushingDrafts = true
         defer { isFlushingDrafts = false }
+        var announce = announce
         var saved = false
         var refused: Error?
-        for draft in pendingDrafts {
-            do {
-                try await service.saveDraft(draft.message, replacing: draft.replacing)
-            } catch JMAPError.unauthorized {
-                needsSignIn = true
-                return
-            } catch let error as MailError {
-                // Refused for good: it stays on the device, where it can be
-                // opened and copied. The others still go.
-                refused = error
-                continue
-            } catch {
-                if announce { toast = Toast(message: Self.keptOnDevice) }
-                return
+        repeat {
+            flushAgain = false
+            announce = announce || announceAgain
+            announceAgain = false
+            for draft in pendingDrafts {
+                let serverId: String
+                do {
+                    serverId = try await service.saveDraft(draft.message, replacing: draft.replacing)
+                } catch JMAPError.unauthorized {
+                    needsSignIn = true
+                    return
+                } catch let error as MailError {
+                    // Refused for good: it stays on the device, where it can be
+                    // opened and copied. The others still go.
+                    refused = error
+                    continue
+                } catch {
+                    if announce || announceAgain { toast = Toast(message: Self.keptOnDevice) }
+                    return
+                }
+                uploadedDrafts[draft.id] = serverId
+                saved = true
+                guard let index = pendingDrafts.firstIndex(where: { $0.id == draft.id }) else {
+                    // Sent or emptied while this copy was on its way: not wanted.
+                    try? await service.destroy([serverId])
+                    continue
+                }
+                if pendingDrafts[index] == draft {
+                    pendingDrafts.remove(at: index)
+                } else {
+                    // Edited again while saving: the newer copy replaces this one.
+                    pendingDrafts[index].replacing = serverId
+                }
+                persistDrafts()
             }
-            // Edited again while saving: keep the newer copy for next time.
-            pendingDrafts.removeAll { $0 == draft }
-            persistDrafts()
-            saved = true
-        }
+        } while flushAgain
         if let refused {
             if announce { show(refused) }
         } else if announce, saved {

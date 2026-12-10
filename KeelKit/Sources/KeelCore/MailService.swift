@@ -176,10 +176,12 @@ public actor MailService {
     }
 
     /// Full-text search, in one mailbox or everywhere.
-    public func search(_ text: String, in mailboxId: String?, limit: Int = 50) async throws -> EmailPage {
+    public func search(
+        _ text: String, in mailboxId: String?, position: Int = 0, limit: Int = 50
+    ) async throws -> EmailPage {
         var filter: [String: JSONValue] = ["text": .string(text)]
         if let mailboxId { filter["inMailbox"] = .string(mailboxId) }
-        return try await query(filter: .object(filter), position: 0, limit: limit)
+        return try await query(filter: .object(filter), position: position, limit: limit)
     }
 
     private func query(filter: JSONValue, position: Int, limit: Int) async throws -> EmailPage {
@@ -431,15 +433,16 @@ public actor MailService {
     public func saveDraft(_ message: OutgoingMessage, replacing previous: String?) async throws -> String {
         let drafts = try await requireMailbox(.drafts)
         var builder = RequestBuilder()
-        var args: [String: JSONValue] = [
-            "accountId": .string(accountId),
-            "create": ["draft": Self.draftObject(message, mailboxId: drafts.id)],
-        ]
-        if let previous { args["destroy"] = [.string(previous)] }
-        let set = builder.call("Email/set", args, as: SetResponse.self)
+        let set = builder.call(
+            "Email/set",
+            ["accountId": .string(accountId), "create": ["draft": Self.draftObject(message, mailboxId: drafts.id)]],
+            as: SetResponse.self)
         let response = try await client.send(builder).get(set)
         if let error = response.notCreated?["draft"] { throw MailError.rejected(error) }
         guard let id = response.createdId("draft") else { throw JMAPError.missingResponse("Email/set") }
+        // Not in the same Email/set: there a refused create would not stop the
+        // destroy, and the old version would be gone with no new one.
+        if let previous { try? await destroy([previous]) }
         return id
     }
 
@@ -452,12 +455,10 @@ public actor MailService {
         guard let identityId = try await identityId(for: message) else { throw MailError.noIdentity }
 
         var builder = RequestBuilder(using: [Capability.mail, Capability.submission])
-        var emailArgs: [String: JSONValue] = [
-            "accountId": .string(accountId),
-            "create": ["draft": Self.draftObject(message, mailboxId: drafts.id)],
-        ]
-        if let draftId { emailArgs["destroy"] = [.string(draftId)] }
-        let create = builder.call("Email/set", emailArgs, as: SetResponse.self)
+        let create = builder.call(
+            "Email/set",
+            ["accountId": .string(accountId), "create": ["draft": Self.draftObject(message, mailboxId: drafts.id)]],
+            as: SetResponse.self)
 
         let submit = builder.call(
             "EmailSubmission/set",
@@ -486,24 +487,35 @@ public actor MailService {
         // Not sent: the new version stays in Drafts, and the composer takes
         // its id so the next try or save replaces it instead of adding one.
         let draft = created.createdId("draft")
-        let submitted: SetResponse
+        var failure: MailError?
         do {
-            submitted = try response.get(submit)
+            let submitted = try response.get(submit)
+            if let error = submitted.notCreated?["send"] {
+                failure = .notSubmitted(
+                    reason: error.description ?? "服务器没有发出这封邮件（\(error.type)）", draftId: draft)
+            }
         } catch {
-            throw MailError.notSubmitted(reason: error.localizedDescription, draftId: draft)
-        }
-        if let error = submitted.notCreated?["send"] {
-            throw MailError.notSubmitted(
-                reason: error.description ?? "服务器没有发出这封邮件（\(error.type)）", draftId: draft)
+            failure = .notSubmitted(reason: error.localizedDescription, draftId: draft)
         }
 
-        // Only once the server took it: a rejected message must not leave
-        // the original marked as answered.
-        var followUps: [String: [String: JSONValue]] = [:]
-        if let replied = message.replyingTo { followUps[replied] = ["keywords/$answered": true] }
-        if let forwarded = message.forwarding { followUps[forwarded] = ["keywords/$forwarded": true] }
-        // The message is out; a missing flag is not worth reporting as a failure.
-        try? await update(Array(followUps.keys)) { followUps[$0] ?? [:] }
+        // Tidy up only now that the new version exists: drop the draft it
+        // replaces and, once sent, mark the original of a reply or forward.
+        // A rejected message must not leave the original marked answered.
+        var cleanup: [String: JSONValue] = ["accountId": .string(accountId)]
+        if let draftId, draft != nil { cleanup["destroy"] = [.string(draftId)] }
+        if failure == nil {
+            var marks: [String: JSONValue] = [:]
+            if let replied = message.replyingTo { marks[replied] = ["keywords/$answered": true] }
+            if let forwarded = message.forwarding { marks[forwarded] = ["keywords/$forwarded": true] }
+            if !marks.isEmpty { cleanup["update"] = .object(marks) }
+        }
+        if cleanup.count > 1 {
+            var followUp = RequestBuilder()
+            followUp.call("Email/set", cleanup)
+            // Best effort: what matters (sent, or kept in Drafts) already happened.
+            _ = try? await client.send(followUp)
+        }
+        if let failure { throw failure }
     }
 
     private func identityId(for message: OutgoingMessage) async throws -> String? {

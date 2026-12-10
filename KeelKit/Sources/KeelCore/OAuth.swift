@@ -298,6 +298,18 @@ public actor OAuthAuthenticator: Authenticator {
     }
 
     private func refresh() async throws {
+        do {
+            try await refreshOnce()
+        } catch OAuthError.server(let code, _) where Self.signInAgainCodes.contains(code) {
+            // The refresh token expired or the grant was revoked: retrying
+            // cannot help, only signing in again can.
+            throw JMAPError.unauthorized
+        }
+    }
+
+    static let signInAgainCodes: Set<String> = ["invalid_grant", "invalid_client", "unauthorized_client"]
+
+    private func refreshOnce() async throws {
         if let refreshing {
             tokens = try await refreshing.value.tokens
             return

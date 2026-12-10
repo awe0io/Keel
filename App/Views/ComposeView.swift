@@ -126,6 +126,9 @@ struct ComposeView: View {
                 }
             }
         }
+        // Pulling the sheet down mid-send would save a second copy of a
+        // message that is about to go out.
+        .interactiveDismissDisabled(isSending)
         .onAppear {
             focus = to.isEmpty ? .to : .body
         }
@@ -219,7 +222,7 @@ struct ComposeView: View {
         error = nil
         defer { isSending = false }
         do {
-            try await account.send(current, replacingDraft: draftId)
+            try await account.send(current, replacingDraft: account.serverDraftId(draftId, pending: pendingId))
             account.discardPendingDraft(pendingId)
             didSend = true
             dismiss()

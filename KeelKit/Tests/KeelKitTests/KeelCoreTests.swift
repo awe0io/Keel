@@ -340,6 +340,23 @@ struct OAuthTests {
     }
 }
 
+extension OAuthTests {
+    @Test func aRejectedRefreshMeansSigningInAgain() async throws {
+        let metadata = try JSONDecoder().decode(OAuthMetadata.self, from: Fixture.data("oauth_metadata.json"))
+        let transport = MockTransport { _ in
+            (400, Data(#"{"error":"invalid_grant","error_description":"Refresh token expired"}"#.utf8))
+        }
+        let authenticator = OAuthAuthenticator(
+            tokens: OAuthTokens(accessToken: "a1", refreshToken: "r1", expiresAt: Date().addingTimeInterval(10)),
+            clientId: "swc1.x", metadata: metadata, client: OAuthClient(transport: transport)
+        ) { _ in }
+        // Not a connection problem to retry: the app has to ask for sign-in.
+        await #expect(throws: JMAPError.unauthorized) {
+            try await authenticator.authorizationHeader()
+        }
+    }
+}
+
 final class FlakyKeychain: @unchecked Sendable {
     struct Locked: Error {}
     private let lock = NSLock()
@@ -451,7 +468,8 @@ struct MailServiceTests {
         #expect(request.methodNames == ["Email/set", "EmailSubmission/set"])
         #expect(request.using.contains(Capability.submission))
         let create = try #require(request.calls.first?.arguments)
-        #expect(create["destroy"] == ["old"])
+        // The old draft goes only once the new message exists.
+        #expect(create["destroy"] == nil)
         #expect(create["create"]?["draft"]?["mailboxIds"] == ["d": true])
         #expect(create["create"]?["draft"]?["bodyValues"]?["text"]?["value"] == "Hello")
         let submit = try #require(request.call("EmailSubmission/set")?.arguments)
@@ -462,6 +480,7 @@ struct MailServiceTests {
         let followUp = try #require(requests.last)
         #expect(followUp.methodNames == ["Email/set"])
         #expect(followUp.calls.first?.arguments["update"]?["e1"]?["keywords/$answered"] == .bool(true))
+        #expect(followUp.calls.first?.arguments["destroy"] == ["old"])
     }
 
     @Test func failedSubmissionKeepsTheDraftAndLeavesTheOriginalAlone() async throws {
@@ -495,10 +514,67 @@ struct MailServiceTests {
             identityId: "i1", from: EmailAddress(email: "me@example.org"),
             to: [EmailAddress(email: "you@example.org")], subject: "Hi", body: "Hello", replyingTo: "e1")
         await #expect(throws: MailError.notSubmitted(reason: "Not allowed to send", draftId: "e9")) {
-            try await mail.send(message, replacingDraft: nil)
+            try await mail.send(message, replacingDraft: "old")
         }
         let requests = transport.requests.compactMap(SentRequest.init)
         #expect(!requests.contains { request in request.calls.contains { $0.arguments["update"] != nil } })
+        // e9 now holds the text, so the version it replaces goes.
+        #expect(requests.last?.calls.first?.arguments["destroy"] == ["old"])
+    }
+
+    @Test func replacesADraftOnlyOnceTheNewOneExists() async throws {
+        let message = OutgoingMessage(from: EmailAddress(email: "me@example.org"), subject: "Draft", body: "v2")
+        // Refused (over quota): the old version must stay.
+        let refused = fixtureServer { sent in
+            if sent.methodNames == ["Mailbox/get"] { return try renumbered("mailbox_get.json") }
+            let json: JSONValue = [
+                "methodResponses": [
+                    ["Email/set", ["accountId": "d333333", "notCreated": ["draft": ["type": "overQuota"]]], "c0"]
+                ],
+                "sessionState": "12a06551",
+            ]
+            return try JMAPCoding.encoder.encode(json)
+        }
+        await #expect(throws: MailError.rejected(SetError(type: "overQuota"))) {
+            try await service(refused).saveDraft(message, replacing: "old")
+        }
+        let refusedSets = refused.requests.compactMap(SentRequest.init).compactMap { $0.call("Email/set") }
+        #expect(refusedSets.count == 1)
+        #expect(refusedSets.first?.arguments["destroy"] == nil)
+
+        // Accepted: then, and only then, the old version goes.
+        let accepted = fixtureServer { sent in
+            if sent.methodNames == ["Mailbox/get"] { return try renumbered("mailbox_get.json") }
+            let json: JSONValue = [
+                "methodResponses": [
+                    [
+                        "Email/set",
+                        [
+                            "accountId": "d333333",
+                            "created": ["draft": ["id": "e9", "blobId": "b", "threadId": "t", "size": 1]],
+                            "destroyed": ["old"],
+                        ],
+                        "c0",
+                    ]
+                ],
+                "sessionState": "12a06551",
+            ]
+            return try JMAPCoding.encoder.encode(json)
+        }
+        #expect(try await service(accepted).saveDraft(message, replacing: "old") == "e9")
+        let sets = accepted.requests.compactMap(SentRequest.init).compactMap { $0.call("Email/set") }
+        #expect(sets.count == 2)
+        #expect(sets.first?.arguments["destroy"] == nil)
+        #expect(sets.last?.arguments["destroy"] == ["old"])
+    }
+
+    @Test func searchesFromAPosition() async throws {
+        let transport = fixtureServer { _ in try renumbered("email_query_list.json") }
+        _ = try await service(transport).search("发布", in: nil, position: 50)
+        let query = try #require(transport.requests.compactMap(SentRequest.init).last?.call("Email/query"))
+        #expect(query.arguments["position"] == .int(50))
+        #expect(query.arguments["filter"]?["text"] == "发布")
+        #expect(query.arguments["filter"]?["inMailbox"] == nil)
     }
 
     @Test func splitsLargeChangesToTheServerLimit() async throws {

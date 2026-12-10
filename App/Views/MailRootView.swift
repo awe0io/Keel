@@ -49,16 +49,16 @@ struct MailRootView: View {
                 ProgressView()
             }
         } detail: {
-            if let opened {
+            if let reading = opened {
                 ThreadView(
-                    account: account, email: opened.email, mailboxId: opened.mailboxId,
+                    account: account, email: reading.email, mailboxId: reading.mailboxId,
                     compose: { composing = $0 },
                     close: {
                         selectedEmail = nil
                         opened = nil
                     }
                 )
-                .id(opened.email.threadId)
+                .id(reading.email.threadId)
             } else {
                 EmptyState(title: "没有选中邮件", systemImage: "envelope")
             }
