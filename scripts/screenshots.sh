@@ -6,7 +6,8 @@
 #
 #   xcodegen generate && scripts/screenshots.sh [output dir]
 #
-# Needs macOS with Xcode. CI runs it on pull requests that change the app.
+# Needs macOS with Xcode. CI runs it after a merge that changes the app, and
+# by hand for a branch (.github/workflows/screenshots.yml).
 # The account is seeded afresh for each device, because opening mail marks
 # it read.
 set -euo pipefail
