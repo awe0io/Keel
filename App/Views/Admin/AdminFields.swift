@@ -17,6 +17,10 @@ private struct AdminSaveNowKey: EnvironmentKey {
     static let defaultValue = AdminSaveNow()
 }
 
+private struct AdminDiscardsKey: EnvironmentKey {
+    static let defaultValue = 0
+}
+
 extension EnvironmentValues {
     /// Inside the form for a new item: nested immutable fields can be set.
     var adminCreating: Bool {
@@ -27,6 +31,14 @@ extension EnvironmentValues {
     var adminSaveNow: AdminSaveNow {
         get { self[AdminSaveNowKey.self] }
         set { self[AdminSaveNowKey.self] = newValue }
+    }
+
+    /// Goes up each time the form's changes are dropped: a field still
+    /// being typed in drops what it has too, rather than committing it as
+    /// it loses focus.
+    var adminDiscards: Int {
+        get { self[AdminDiscardsKey.self] }
+        set { self[AdminDiscardsKey.self] = newValue }
     }
 }
 
@@ -160,6 +172,7 @@ struct AdminTextField: View {
     @State private var text = ""
     @FocusState private var focused: Bool
     @Environment(\.adminCreating) private var creating
+    @Environment(\.adminDiscards) private var discards
 
     private var keyboard: UIKeyboardType {
         switch format {
@@ -197,6 +210,7 @@ struct AdminTextField: View {
         .onChange(of: value) { _, newValue in
             if !focused { text = shown(newValue) }
         }
+        .onChange(of: discards) { text = shown(value) }
         .onDisappear { commit() }
     }
 
@@ -253,6 +267,8 @@ struct AdminTextPage: View {
     let monospaced: Bool
     let nullable: Bool
     @State private var text = ""
+    /// What the page opened with: only a change to it goes back.
+    @State private var opened = ""
     @State private var copied = false
 
     private var font: Font { monospaced ? .callout.monospaced() : .body }
@@ -290,9 +306,14 @@ struct AdminTextPage: View {
                 .disabled(text.isEmpty)
             }
         }
-        .onAppear { text = value.stringValue ?? "" }
+        .onAppear {
+            text = value.stringValue ?? ""
+            opened = text
+        }
+        // Also when the page turned read-only while it was open (the form
+        // stopped saving): what was typed is kept for after the reload.
         .onDisappear {
-            guard editable else { return }
+            guard text != opened else { return }
             let next: JSONValue = text.isEmpty && nullable ? .null : .string(text)
             if next != value { value = next }
         }
@@ -315,6 +336,7 @@ struct AdminNumberField: View {
     @State private var shownUnit = ValueUnit(label: "", factor: 1)
     @FocusState private var focused: Bool
     @Environment(\.adminCreating) private var creating
+    @Environment(\.adminDiscards) private var discards
 
     private var units: [ValueUnit] {
         switch format {
@@ -353,6 +375,7 @@ struct AdminNumberField: View {
         .onChange(of: value) { _, newValue in
             if !focused { show(newValue) }
         }
+        .onChange(of: discards) { show(value) }
         .onDisappear { commit() }
     }
 

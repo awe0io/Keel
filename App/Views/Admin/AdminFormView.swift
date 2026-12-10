@@ -90,6 +90,8 @@ struct AdminFormView: View {
     @State private var draft: AdminDraft?
     @State private var error: String?
     @State private var saveError: String?
+    @State private var deleteError: String?
+    @State private var discards = 0
     @State private var saveTask: Task<Void, Never>?
     @State private var isSaving = false
     /// Saved, but the server's copy could not be read back (its new list
@@ -129,6 +131,12 @@ struct AdminFormView: View {
             if let error {
                 Section {
                     StatusCard(color: .red, title: "打不开", detail: error)
+                        .listRowBackground(Color.red.opacity(0.12))
+                }
+            }
+            if let deleteError {
+                Section {
+                    StatusCard(color: .red, title: "没能删除", detail: deleteError)
                         .listRowBackground(Color.red.opacity(0.12))
                 }
             }
@@ -176,6 +184,7 @@ struct AdminFormView: View {
         .onAppear { scheduleSave() }
         .onDisappear { flush() }
         .environment(\.adminSaveNow, AdminSaveNow { flush() })
+        .environment(\.adminDiscards, discards)
         .confirmationDialog("删除后不能恢复。", isPresented: $confirmsDelete, titleVisibility: .visible) {
             Button("删除“\(title)”", role: .destructive) { Task { await delete() } }
         }
@@ -310,6 +319,8 @@ struct AdminFormView: View {
         saveTask?.cancel()
         guard let original = draft?.original else { return }
         draft?.current = .object(original)
+        // A field with the keyboard up drops its text too.
+        discards += 1
         model.unsaved[unsavedKey] = nil
         saveError = nil
     }
@@ -317,6 +328,7 @@ struct AdminFormView: View {
     private func delete() async {
         guard let view else { return }
         saveTask?.cancel()
+        deleteError = nil
         do {
             try await model.service.destroy(view.objectName, ids: [id])
             model.unsaved[unsavedKey] = nil
@@ -325,7 +337,8 @@ struct AdminFormView: View {
             dismiss()
         } catch {
             Feedback.warning()
-            saveError = error.localizedDescription
+            // Apart from saving errors, which a save clears.
+            deleteError = error.localizedDescription
         }
     }
 }
