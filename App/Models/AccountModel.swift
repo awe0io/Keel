@@ -117,6 +117,10 @@ final class AccountModel {
         guard anyActive != isActive else { return }
         isActive = anyActive
         if anyActive {
+            // Credentials were rejected: nothing automatic until the user
+            // signs in again. Retrying them on every return to the app gets
+            // the address banned (docs/STALWART.md), the new sign-in too.
+            guard !needsSignIn else { return }
             if service == nil {
                 connect()
             } else {
@@ -209,7 +213,7 @@ final class AccountModel {
 
     private func startPush() {
         pushTask?.cancel()
-        guard let service else { return }
+        guard let service, !needsSignIn else { return }
         pushTask = Task { [weak self] in
             var delay: Double = 2
             while !Task.isCancelled {
@@ -227,7 +231,9 @@ final class AccountModel {
                 }
                 try? await Task.sleep(for: .seconds(delay))
                 delay = min(delay * 2, 60)
-                if !Task.isCancelled { await self?.refreshAll() }
+                // A refresh meanwhile found the credentials rejected.
+                guard !Task.isCancelled, self?.needsSignIn == false else { return }
+                await self?.refreshAll()
             }
         }
     }
