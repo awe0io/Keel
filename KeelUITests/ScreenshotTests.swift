@@ -62,7 +62,10 @@ final class ScreenshotTests: XCTestCase {
         let app = launchToInbox(appearance)
         row(app, "Keel 周报 · 第 12 期").tap()
         wait(for: app.buttons["加载图片"], "the newsletter", in: appearance)
-        settle(2)
+        // The HTML body itself, not just the banner above it.
+        let body = app.webViews.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "三件事")).firstMatch
+        wait(for: body, "the newsletter body", in: appearance)
+        settle()
         capture("5-message", appearance)
     }
 
