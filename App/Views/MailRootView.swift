@@ -100,6 +100,7 @@ struct MailboxListView: View {
     @Environment(AppModel.self) private var app
     @State private var reauthenticating = false
     @State private var addingAccount = false
+    @State private var showsAdmin = false
 
     var body: some View {
         let system = account.nodes.filter(\.isSystem)
@@ -135,6 +136,16 @@ struct MailboxListView: View {
                     }
                 }
             }
+            if account.features.management {
+                Section {
+                    Button {
+                        showsAdmin = true
+                    } label: {
+                        Label("服务器管理", systemImage: "server.rack")
+                            .foregroundStyle(Color.primary)
+                    }
+                }
+            }
         }
         .navigationTitle("邮箱")
         .refreshable { await account.pullToRefresh() }
@@ -143,6 +154,12 @@ struct MailboxListView: View {
         }
         .sheet(isPresented: $addingAccount) {
             SignInView(adding: true)
+        }
+        .sheet(isPresented: $showsAdmin) {
+            if let service = account.service {
+                AdminRootView(account: account, mail: service)
+                    .presentationSizing(.page)
+            }
         }
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {

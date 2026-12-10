@@ -6,6 +6,7 @@
 App (SwiftUI)          界面、导航、ASWebAuthenticationSession、网页视图
   │
 KeelCore               账号、登录、钥匙串、缓存、同步、邮件操作、正文处理
+  │        KeelAdmin   管理后台：界面描述、权限、x: 读写、补丁（App/Views/Admin 按它画页面）
   │
 JMAP                   会话、请求 / 回引、标准方法、RFC 8621 模型、EventSource
 ```

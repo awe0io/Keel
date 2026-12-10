@@ -25,6 +25,8 @@ targets:
         product: JMAP
       - package: KeelKit
         product: KeelCore
+      - package: KeelKit
+        product: KeelAdmin
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: one.darker.keel

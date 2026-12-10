@@ -21,6 +21,7 @@
 - `KeelKit/`：Swift Package，逻辑尽量放这里，方便测试。
   - `JMAP`：协议层。会话、请求和回引、标准方法、RFC 8621 模型、EventSource 解析。不依赖 UIKit。
   - `KeelCore`：找服务器、登录（应用密码 / OAuth）、钥匙串、本地缓存、同步、邮件操作、HTML 正文处理。
+  - `KeelAdmin`：管理后台引擎。解码服务器的 `/api/schema`、按权限过滤导航、通用的 `x:` 读写、值的格式化和补丁。只依赖 `JMAP`。
   - `Tests/KeelKitTests/Fixtures/`：从真实 Stalwart 抓下来的响应，解码测试用它，不要手写假数据。
   - `Tests/IntegrationTests/`：连真实 Stalwart 跑的测试，没设 `KEEL_STALWART_URL` 时自动跳过。
 - `scripts/dev-stalwart.sh`：在本机起一个临时 Stalwart（恢复模式，`127.0.0.1:18890`，账号 `admin` / `keel-dev-pass`，数据每次清空）。CI 和本地抓数据都用它。

@@ -1,0 +1,418 @@
+import JMAP
+import KeelAdmin
+import SwiftUI
+
+extension Binding where Value == JSONValue {
+    /// One property of an object value.
+    func member(_ key: String) -> Binding<JSONValue> {
+        Binding(
+            get: { wrappedValue[key] ?? .null },
+            set: { newValue in
+                var object = wrappedValue.objectValue ?? [:]
+                if newValue == .null && object[key] == nil { return }
+                object[key] = newValue
+                wrappedValue = .object(object)
+            })
+    }
+
+    /// One item of a `{"0": …, "1": …}` list.
+    func element(_ index: Int) -> Binding<JSONValue> {
+        Binding(
+            get: {
+                let items = wrappedValue.listItems
+                return index < items.count ? items[index] : .null
+            },
+            set: { newValue in
+                var items = wrappedValue.listItems
+                guard index < items.count else { return }
+                items[index] = newValue
+                wrappedValue = .list(items)
+            })
+    }
+}
+
+/// The sections of an object's form, for any value: a whole item, a new
+/// one, or a nested object.
+struct AdminFieldSections: View {
+    let model: AdminModel
+    /// The view or object whose form to use.
+    let viewName: String
+    let objectName: String
+    @Binding var value: JSONValue
+    /// A new item: immutable fields are editable, server-set ones hidden.
+    let creating: Bool
+    let editable: Bool
+    /// Show secrets in clear (right after the server made them).
+    var revealsSecrets = false
+
+    var body: some View {
+        if let schema = model.schema,
+            let form = schema.form(for: viewName, objectName: objectName, type: value.typeName)
+        {
+            ForEach(form.sections) { section in
+                let shown = section.fields.filter { formField in
+                    guard let field = form.fields.properties[formField.name] else { return false }
+                    if creating && field.update == .serverSet { return false }
+                    return model.access?.shows(field) ?? true
+                }
+                if !shown.isEmpty {
+                    Section {
+                        ForEach(shown) { formField in
+                            if let field = form.fields.properties[formField.name] {
+                                AdminFieldRow(
+                                    model: model, formField: formField, field: field,
+                                    value: $value.member(formField.name),
+                                    editable: editable && field.isEditable(creating: creating),
+                                    revealsSecrets: revealsSecrets)
+                            }
+                        }
+                    } header: {
+                        if let title = section.title, !title.isEmpty {
+                            Text(AdminText.zh(title))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// An existing item (or a singleton): every change is saved a moment after
+/// it is made, and when leaving.
+struct AdminFormView: View {
+    enum Mode: Hashable {
+        case existing(String)
+    }
+
+    let model: AdminModel
+    let viewName: String
+    let title: String
+    let mode: Mode
+
+    @State private var draft: AdminDraft?
+    @State private var error: String?
+    @State private var saveError: String?
+    @State private var saveTask: Task<Void, Never>?
+    @State private var isSaving = false
+    @State private var confirmsDelete = false
+    @Environment(\.dismiss) private var dismiss
+
+    private var id: String {
+        switch mode {
+        case .existing(let id): return id
+        }
+    }
+
+    private var view: ResolvedView? { model.schema?.resolve(viewName) }
+
+    private var canUpdate: Bool {
+        guard let view, let access = model.access else { return false }
+        return access.can(.update, view)
+    }
+
+    /// Items opened from a list can be deleted; a view that only shows part
+    /// of an item (its DNS zone) cannot.
+    private var canDestroy: Bool {
+        guard let view, let access = model.access, view.kind == .object else { return false }
+        let isListView = viewName == view.objectName || model.schema?.lists[viewName] != nil
+        return isListView && access.can(.destroy, view)
+    }
+
+    private var current: Binding<JSONValue> {
+        Binding(get: { draft?.current ?? .object([:]) }, set: { draft?.current = $0 })
+    }
+
+    var body: some View {
+        Form {
+            if let error {
+                Section {
+                    StatusCard(color: .red, title: "打不开", detail: error)
+                        .listRowBackground(Color.red.opacity(0.12))
+                }
+            }
+            if let saveError {
+                Section {
+                    StatusCard(color: .red, title: "没能存到服务器", detail: saveError)
+                        .listRowBackground(Color.red.opacity(0.12))
+                }
+            }
+            if let view, draft != nil {
+                AdminFieldSections(
+                    model: model, viewName: viewName, objectName: view.objectName, value: current, creating: false,
+                    editable: canUpdate)
+                if canDestroy {
+                    Section {
+                        Button("删除", role: .destructive) { confirmsDelete = true }
+                            .frame(maxWidth: .infinity)
+                    }
+                }
+            }
+        }
+        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if isSaving {
+                ToolbarItem(placement: .topBarTrailing) { ProgressView() }
+            }
+        }
+        .overlay {
+            if draft == nil && error == nil { ProgressView() }
+        }
+        .task {
+            if draft == nil { await load() }
+        }
+        .onChange(of: draft?.current) { scheduleSave() }
+        // Back from a nested editor, whose changes went into the draft.
+        .onAppear { scheduleSave() }
+        .onDisappear { flush() }
+        .confirmationDialog("删除后不能恢复。", isPresented: $confirmsDelete, titleVisibility: .visible) {
+            Button("删除“\(title)”", role: .destructive) { Task { await delete() } }
+        }
+    }
+
+    private func load() async {
+        guard let view else {
+            error = "服务器的界面描述里没有这一页"
+            return
+        }
+        do {
+            let item = try await model.service.get(view.objectName, id: id)
+            draft = AdminDraft(item.objectValue ?? [:])
+            error = nil
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    private func scheduleSave() {
+        saveTask?.cancel()
+        guard canUpdate, draft?.isChanged == true else { return }
+        saveTask = Task {
+            try? await Task.sleep(for: .milliseconds(800))
+            guard !Task.isCancelled else { return }
+            await save()
+        }
+    }
+
+    private func flush() {
+        saveTask?.cancel()
+        guard canUpdate, draft?.isChanged == true else { return }
+        Task { await save() }
+    }
+
+    private func save() async {
+        guard let view, let draft, draft.isChanged, !isSaving else { return }
+        let sent = draft.current
+        let patch = draft.patch
+        isSaving = true
+        defer { isSaving = false }
+        do {
+            try await model.service.update(view.objectName, id: id, patch)
+            self.draft?.original = sent.objectValue ?? [:]
+            saveError = nil
+            if self.draft?.isChanged == true { scheduleSave() }
+        } catch {
+            Feedback.warning()
+            saveError = error.localizedDescription
+        }
+    }
+
+    private func delete() async {
+        guard let view else { return }
+        saveTask?.cancel()
+        do {
+            try await model.service.destroy(view.objectName, ids: [id])
+            draft = nil
+            Feedback.success()
+            dismiss()
+        } catch {
+            Feedback.warning()
+            saveError = error.localizedDescription
+        }
+    }
+}
+
+// MARK: New items
+
+/// Adds an item to a list: picks the type first when there are several.
+struct AdminCreateSheet: View {
+    let model: AdminModel
+    let viewName: String
+    /// The list's fixed filters (`{"@type": "User"}`), which a new item
+    /// takes on.
+    let preset: [String: JSONValue]
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            if let schema = model.schema, let view = schema.resolve(viewName) {
+                let variants = schema.variants(of: view.objectName, fixed: preset)
+                if variants.count > 1 {
+                    AdminVariantList(model: model, view: view, variants: variants, preset: preset, verb: "添加") {
+                        dismiss()
+                    }
+                } else {
+                    AdminCreateForm(
+                        model: model, viewName: viewName, objectName: view.objectName, type: variants.first?.name,
+                        preset: preset, verb: "添加", title: "添加"
+                    ) {
+                        dismiss()
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Objects that can only be made, such as server actions: pick one, fill
+/// it in, run it, see what came back.
+struct AdminCreateOnlyView: View {
+    let model: AdminModel
+    let view: ResolvedView
+    let title: String
+
+    var body: some View {
+        if let schema = model.schema {
+            AdminVariantList(
+                model: model, view: view, variants: schema.variants(of: view.objectName), preset: [:], verb: "执行",
+                done: nil
+            )
+            .navigationTitle(title)
+        }
+    }
+}
+
+private struct AdminVariantList: View {
+    let model: AdminModel
+    let view: ResolvedView
+    let variants: [ObjectSchema.Variant]
+    let preset: [String: JSONValue]
+    let verb: String
+    let done: (() -> Void)?
+
+    var body: some View {
+        List(variants) { variant in
+            NavigationLink(AdminText.zh(variant.label)) {
+                AdminCreateForm(
+                    model: model, viewName: view.viewName, objectName: view.objectName, type: variant.name,
+                    preset: preset, verb: verb, title: AdminText.zh(variant.label), done: done)
+            }
+        }
+        .navigationTitle(verb == "执行" ? "操作" : "选择类型")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// The form for a new item, and afterwards what the server sent back
+/// (a generated secret, an action's result).
+struct AdminCreateForm: View {
+    let model: AdminModel
+    let viewName: String
+    let objectName: String
+    let type: String?
+    let verb: String
+    let title: String
+    /// Closes the sheet; nil on a page (actions), which stays on the result.
+    let done: (() -> Void)?
+
+    @State private var value: JSONValue
+    @State private var isWorking = false
+    @State private var error: String?
+    @State private var finished = false
+
+    init(
+        model: AdminModel, viewName: String, objectName: String, type: String?, preset: [String: JSONValue],
+        verb: String, title: String, done: (() -> Void)? = nil
+    ) {
+        self.model = model
+        self.viewName = viewName
+        self.objectName = objectName
+        self.type = type
+        self.verb = verb
+        self.title = title
+        self.done = done
+        var initial = model.schema?.newObject(objectName, type: type).objectValue ?? [:]
+        let known = model.schema?.form(for: viewName, objectName: objectName, type: type)?.fields.properties ?? [:]
+        for (key, value) in preset where known[key] != nil || key == "@type" {
+            initial[key] = value
+        }
+        _value = State(initialValue: .object(initial))
+    }
+
+    var body: some View {
+        Form {
+            if let error {
+                Section {
+                    StatusCard(color: .red, title: verb == "执行" ? "没能执行" : "没能添加", detail: error)
+                        .listRowBackground(Color.red.opacity(0.12))
+                }
+            }
+            if finished {
+                Section {
+                    StatusCard(color: .green, title: verb == "执行" ? "已执行" : "已添加", detail: resultNote)
+                        .listRowBackground(Color.green.opacity(0.12))
+                }
+            }
+            AdminFieldSections(
+                model: model, viewName: viewName, objectName: objectName, value: $value, creating: !finished,
+                editable: !finished, revealsSecrets: finished)
+            if !finished {
+                Section {
+                    Button {
+                        Task { await submit() }
+                    } label: {
+                        ZStack {
+                            Text(verb).opacity(isWorking ? 0 : 1)
+                            if isWorking { ProgressView().tint(.white) }
+                        }
+                        .font(.body.weight(.semibold))
+                        .frame(maxWidth: .infinity, minHeight: 50)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .buttonBorderShape(.capsule)
+                    .disabled(isWorking)
+                    .listRowInsets(EdgeInsets())
+                    .listRowBackground(Color.clear)
+                }
+            } else if done == nil {
+                Section {
+                    Button("再来一次") {
+                        finished = false
+                        error = nil
+                    }
+                }
+            }
+        }
+        .environment(\.adminCreating, !finished)
+        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private var resultNote: String {
+        verb == "执行" ? "服务器返回的结果在下面。" : "下面是服务器生成的内容，有密钥的话只显示这一次。"
+    }
+
+    private func submit() async {
+        guard !isWorking else { return }
+        isWorking = true
+        defer { isWorking = false }
+        do {
+            let created = try await model.service.create(objectName, AdminDraft(value.objectValue ?? [:]).creation)
+            Feedback.success()
+            error = nil
+            let extras = created.filter { $0.key != "id" }
+            // Nothing new to show: a sheet just closes.
+            if extras.isEmpty, let done {
+                done()
+                return
+            }
+            var merged = value.objectValue ?? [:]
+            for (key, value) in created { merged[key] = value }
+            value = .object(merged)
+            finished = true
+        } catch {
+            Feedback.warning()
+            self.error = error.localizedDescription
+        }
+    }
+}

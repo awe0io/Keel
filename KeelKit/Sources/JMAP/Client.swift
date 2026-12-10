@@ -39,7 +39,25 @@ public struct BearerAuthenticator: Authenticator {
 /// The network, abstracted so tests can answer with fixtures.
 public protocol HTTPTransport: Sendable {
     func data(for request: URLRequest) async throws -> (Data, HTTPURLResponse)
+    /// With `followRedirects: false` a 3xx comes back as the response.
+    func data(for request: URLRequest, followRedirects: Bool) async throws -> (Data, HTTPURLResponse)
     func lines(for request: URLRequest) async throws -> (AsyncThrowingStream<String, Error>, HTTPURLResponse)
+}
+
+extension HTTPTransport {
+    public func data(for request: URLRequest, followRedirects: Bool) async throws -> (Data, HTTPURLResponse) {
+        try await data(for: request)
+    }
+}
+
+/// Stops URLSession from following a redirect, so the caller sees the 3xx.
+private final class RedirectBlocker: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    func urlSession(
+        _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+        completionHandler(nil)
+    }
 }
 
 public struct URLSessionTransport: HTTPTransport {
@@ -49,6 +67,15 @@ public struct URLSessionTransport: HTTPTransport {
 
     public func data(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse else {
+            throw JMAPError.transport("不是 HTTP 响应")
+        }
+        return (data, http)
+    }
+
+    public func data(for request: URLRequest, followRedirects: Bool) async throws -> (Data, HTTPURLResponse) {
+        guard !followRedirects else { return try await data(for: request) }
+        let (data, response) = try await session.data(for: request, delegate: RedirectBlocker())
         guard let http = response as? HTTPURLResponse else {
             throw JMAPError.transport("不是 HTTP 响应")
         }
@@ -209,21 +236,40 @@ public actor JMAPClient {
         }
     }
 
+    /// GETs a path on the same server outside JMAP, such as Stalwart's
+    /// `/api/schema`, with the account's credentials. With
+    /// `followRedirects: false` a 3xx is returned instead of followed (a
+    /// redirect may drop the `Authorization` header).
+    public func fetch(path: String, followRedirects: Bool = true) async throws -> (Data, HTTPURLResponse) {
+        guard let url = URL(string: path, relativeTo: sessionURL)?.absoluteURL else {
+            throw JMAPError.transport("地址不对：\(path)")
+        }
+        var request = URLRequest(url: url)
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        return try await perform(request, followRedirects: followRedirects)
+    }
+
+    private func perform(_ request: URLRequest) async throws -> Data {
+        try await perform(request, followRedirects: true).0
+    }
+
     /// Sends a request with credentials, retrying once if the authenticator
     /// can recover from a 401.
-    private func perform(_ original: URLRequest) async throws -> Data {
+    private func perform(_ original: URLRequest, followRedirects: Bool) async throws -> (Data, HTTPURLResponse) {
         var request = original
         var header = try await authenticator.authorizationHeader()
         request.setValue(header, forHTTPHeaderField: "Authorization")
-        var (data, response) = try await send(request)
+        var (data, response) = try await send(request, followRedirects: followRedirects)
         if response.statusCode == 401, try await authenticator.recoverFromUnauthorized(rejected: header) {
             header = try await authenticator.authorizationHeader()
             request.setValue(header, forHTTPHeaderField: "Authorization")
-            (data, response) = try await send(request)
+            (data, response) = try await send(request, followRedirects: followRedirects)
         }
         switch response.statusCode {
         case 200..<300:
-            return data
+            return (data, response)
+        case 300..<400 where !followRedirects:
+            return (data, response)
         case 401:
             throw JMAPError.unauthorized
         default:
@@ -232,9 +278,9 @@ public actor JMAPClient {
         }
     }
 
-    private func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+    private func send(_ request: URLRequest, followRedirects: Bool) async throws -> (Data, HTTPURLResponse) {
         do {
-            return try await transport.data(for: request)
+            return try await transport.data(for: request, followRedirects: followRedirects)
         } catch let error as JMAPError {
             throw error
         } catch let error as URLError {

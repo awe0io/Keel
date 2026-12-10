@@ -10,6 +10,7 @@ Only the standard library is used, so it runs anywhere Python 3.9+ does.
 """
 
 import base64
+import gzip
 import json
 import os
 import socket
@@ -489,7 +490,33 @@ def main():
 
     save("eventsource.txt", capture_eventsource(account, 4, trigger))
 
+    capture_admin()
     capture_mail_rules()
+
+
+def capture_admin():
+    """The admin schema and what an admin and an ordinary user may do.
+
+    /api/schema redirects to a content-addressed URL serving gzip; urllib
+    follows the redirect (keeping the Authorization header) but does not
+    unzip. The schema is written compact: it is 1.2 MB as it is.
+    """
+    status, raw = http("GET", "/api/schema")
+    if status != 200:
+        sys.exit(f"/api/schema failed ({status})")
+    if raw[:2] == b"\x1f\x8b":
+        raw = gzip.decompress(raw)
+    save("admin_schema.json", json.dumps(json.loads(raw), ensure_ascii=False, separators=(",", ":"), sort_keys=True))
+    save("admin_account.json", json.loads(http("GET", "/api/account")[1]))
+    user = os.environ.get("KEEL_STALWART_USER", "lin@keel.test:keel-demo-pass")
+    req = urllib.request.Request(BASE + "/api/account")
+    req.add_header("Authorization", "Basic " + base64.b64encode(user.encode()).decode())
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            save("admin_account_user.json", json.loads(resp.read()))
+    except urllib.error.HTTPError as err:
+        print(f"skipped admin_account_user.json ({err.code}): run scripts/demo-account.py --no-mail first")
+
 
 def capture_mail_rules():
     """x:MailRule/get as the demo user returns it: one rule Keel can edit

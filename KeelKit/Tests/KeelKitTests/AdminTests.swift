@@ -1,0 +1,216 @@
+import Foundation
+import Testing
+
+@testable import JMAP
+@testable import KeelAdmin
+
+/// The schema v1.2.4 serves, decoded once for all the tests.
+private let schema: AdminSchema = {
+    // A failure shows up in the first test that touches it.
+    (try? AdminSchema.decode(Fixture.data("admin_schema.json"))) ?? AdminSchema()
+}()
+
+private func account(_ name: String) throws -> AdminAccountInfo {
+    try JSONDecoder().decode(AdminAccountInfo.self, from: Fixture.data(name))
+}
+
+@Suite("Admin schema")
+struct AdminSchemaTests {
+    @Test func decodesEverything() throws {
+        let decoded = try AdminSchema.decode(Fixture.data("admin_schema.json"))
+        #expect(decoded.objects.count > 150)
+        #expect(decoded.layouts.map(\.name) == ["Management", "Settings", "Account"])
+        #expect(decoded.objects["x:Domain"]?.kind == .object)
+        #expect(decoded.objects["x:SystemSettings"]?.kind == .singleton)
+        #expect(decoded.objects["x:Tenant"]?.enterprise == true)
+        // Nothing the decoder did not understand.
+        let unknownFields = decoded.fields.values.flatMap(\.properties.values).filter {
+            if case .unknown = $0.type { return true }
+            return false
+        }
+        #expect(unknownFields.isEmpty)
+    }
+
+    @Test func readsFieldTypes() throws {
+        let domain = try #require(schema.fields["x:Domain"])
+        #expect(domain.properties["name"]?.type == .string(format: .string, nullable: false, maxLength: nil))
+        #expect(domain.properties["createdAt"]?.update == .serverSet)
+        #expect(
+            domain.properties["aliases"]?.type
+                == .set(element: .string(format: .string, nullable: false, maxLength: nil), minItems: nil, maxItems: nil))
+        #expect(domain.properties["memberTenantId"]?.type == .objectId(name: "x:Tenant", nullable: true))
+        let jmap = try #require(schema.fields["x:Jmap"])
+        #expect(jmap.properties["uploadTtl"]?.type == .number(format: .duration, nullable: false, min: 1000, max: nil))
+    }
+
+    @Test func followsViewsToTheirObjects() throws {
+        let users = try #require(schema.resolve("x:Account/User"))
+        #expect(users.objectName == "x:Account")
+        #expect(users.kind == .object)
+        #expect(users.permissionPrefix == "sysAccount")
+        #expect(schema.list(for: "x:Account/User")?.filtersStatic == ["@type": "User"])
+        #expect(schema.variants(of: "x:Account", fixed: ["@type": "User"]).map(\.name) == ["User"])
+        #expect(schema.variants(of: "x:Account").count == 3)
+        #expect(schema.resolve("CustomComponent/Dashboard") == nil)
+    }
+
+    @Test func picksTheRightForm() throws {
+        // A view of a singleton has its own form.
+        let network = try #require(schema.form(for: "x:SystemSettings/NetworkSettings", type: nil))
+        #expect(network.title == "Network Settings")
+        #expect(network.sections.flatMap(\.fields).contains { $0.name == "defaultHostname" })
+        // A list view uses its variant's form.
+        let user = try #require(schema.form(for: "x:Account/User", type: "User"))
+        #expect(user.sections.first?.title == "User Account")
+        #expect(user.fields.properties["credentials"] != nil)
+        // A nested object with variants.
+        let automatic = try #require(schema.form(for: "x:DkimManagement", type: "Automatic"))
+        #expect(automatic.fields.properties["selectorTemplate"] != nil)
+    }
+
+    @Test func makesNewObjectsFromDefaults() {
+        let automatic = schema.newObject("x:DkimManagement", type: "Automatic")
+        #expect(automatic.typeName == "Automatic")
+        #expect(automatic["rotateAfter"] == 7_776_000_000)
+        #expect(schema.newObject("x:DkimManagement", type: "Manual") == ["@type": "Manual"])
+        #expect(schema.newObject("x:Rate", type: nil) == ["count": 0, "period": 0])
+    }
+}
+
+@Suite("Admin permissions")
+struct AdminAccessTests {
+    @Test func showsAdministratorsEverything() throws {
+        let access = AdminAccess(schema: schema, account: try account("admin_account.json"))
+        let trees = access.navigation(native: ["VacationResponse"])
+        #expect(trees.map(\.name) == ["Management", "Settings", "Account"])
+        let management = try #require(trees.first)
+        #expect(management.items.map(\.name).contains("Domains"))
+        // Community edition: no tenants, no history of deliveries.
+        #expect(!access.isVisible("x:Tenant"))
+        #expect(!access.isVisible("x:Trace/InboundDelivery"))
+        // Actions can only be made.
+        let actions = try #require(schema.resolve("x:Action"))
+        #expect(access.isCreateOnly(actions))
+        #expect(access.isVisible("x:Action"))
+        // A singleton is never created or deleted.
+        let settings = try #require(schema.resolve("x:SystemSettings"))
+        #expect(access.can(.update, settings))
+        #expect(!access.can(.destroy, settings))
+    }
+
+    @Test func showsUsersOnlyTheirAccount() throws {
+        let access = AdminAccess(schema: schema, account: try account("admin_account_user.json"))
+        let trees = access.navigation(native: ["VacationResponse"])
+        #expect(trees.map(\.name) == ["Account"])
+        #expect(access.isVisible("x:AppPassword"))
+        #expect(!access.isVisible("x:Domain"))
+        // Standard JMAP objects only through Keel's own screens.
+        #expect(!access.isVisible("Mailbox"))
+        #expect(access.isVisible("VacationResponse", native: ["VacationResponse"]))
+    }
+}
+
+@Suite("Admin values")
+struct AdminValueTests {
+    @Test func readsStalwartLists() {
+        let list: JSONValue = ["10": "k", "2": "c", "0": "a", "1": "b"]
+        #expect(list.listItems == ["a", "b", "c", "k"])
+        #expect(JSONValue.list(["a", "b"]) == ["0": "a", "1": "b"])
+        let set: JSONValue = ["b.test": true, "a.test": true]
+        #expect(set.setMembers == ["a.test", "b.test"])
+    }
+
+    @Test func formatsDurationsAndSizes() {
+        #expect(AdminFormat.duration(milliseconds: 3_600_000) == "1 小时")
+        #expect(AdminFormat.duration(milliseconds: 90_000) == "1.5 分钟")
+        #expect(AdminFormat.size(bytes: 10 * 1024 * 1024) == "10 MB")
+        #expect(ValueUnit.best(for: 7_776_000_000, in: ValueUnit.durations).label == "天")
+        #expect(ValueUnit.best(for: 90_000, in: ValueUnit.durations).label == "秒")
+    }
+
+    @Test func summarizesByType() {
+        #expect(schema.summary(true, type: .boolean) == "是")
+        #expect(
+            schema.summary(["@type": "Manual"], type: .object(name: "x:CertificateManagement", nullable: false))
+                == "Manual TLS certificate management")
+        #expect(schema.summary(.string(maskedSecret), type: .string(format: .secret, nullable: false, maxLength: nil)) == "已设置")
+        #expect(schema.summary(nil, type: .boolean) == "—")
+        #expect(schema.summary(60_000, type: .number(format: .duration, nullable: false, min: nil, max: nil)) == "1 分钟")
+    }
+
+    @Test func sendsOnlyWhatChanged() {
+        var draft = AdminDraft([
+            "id": "b", "name": "example.com", "description": "Old", "aliases": [:],
+            "secretKey": ["@type": "Value", "secret": .string(maskedSecret), "label": "a"],
+        ])
+        #expect(draft.patch.isEmpty)
+        var object = draft.current.objectValue!
+        object["description"] = "New"
+        object["aliases"] = ["alias.test": true]
+        object["secretKey"] = ["@type": "Value", "secret": .string(maskedSecret), "label": "b"]
+        object["name"] = nil
+        draft.current = .object(object)
+        #expect(
+            draft.patch == [
+                "description": "New", "aliases": ["alias.test": true], "name": .null,
+                // The masked secret stays out; the field beside it goes as a pointer.
+                "secretKey/label": "b",
+            ])
+        draft.saved(draft.current.objectValue!)
+        #expect(!draft.isChanged)
+    }
+
+    @Test func sendsAChangedVariantWhole() {
+        let draft = {
+            var draft = AdminDraft(["store": ["@type": "S3", "secretKey": .string(maskedSecret), "bucket": "a"]])
+            draft.current = ["store": ["@type": "FileSystem", "secretKey": .string(maskedSecret), "path": "/x"]]
+            return draft
+        }()
+        #expect(draft.patch == ["store": ["@type": "FileSystem", "secretKey": .string(maskedSecret), "path": "/x"]])
+    }
+
+    @Test func leavesMaskedSecretsOutOfNewItems() {
+        let draft = AdminDraft(["name": "x", "secret": .string(maskedSecret), "id": "tmp"])
+        #expect(draft.creation == ["name": "x"])
+    }
+
+    @Test func translatesTheNavigation() {
+        #expect(AdminText.zh("Domains") == "域名")
+        #expect(AdminText.zh("Something new") == "Something new")
+    }
+}
+
+@Suite("Admin schema store")
+struct AdminSchemaStoreTests {
+    @Test func downloadsOnceAndCachesByHash() async throws {
+        let schemaData = try Fixture.data("admin_schema.json")
+        let transport = MockTransport(headers: { request in
+            switch request.url?.path {
+            case "/api/schema": return (302, Data(), ["Location": "/api/schema/abc123"])
+            case "/api/schema/abc123": return (200, schemaData, [:])
+            default: return (404, Data(), [:])
+            }
+        })
+        let client = JMAPClient(
+            sessionURL: fixtureSessionURL, authenticator: BasicAuthenticator(username: "a", password: "b"),
+            transport: transport)
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let store = AdminSchemaStore(directory: directory)
+        let first = try await store.schema(using: client)
+        #expect(first.objects.count > 150)
+        #expect(transport.requests.compactMap(\.url?.path) == ["/api/schema", "/api/schema/abc123"])
+        #expect(transport.requests.allSatisfy { $0.value(forHTTPHeaderField: "Authorization") != nil })
+
+        // A new store (the next launch) reads the file instead.
+        let again = try await AdminSchemaStore(directory: directory).schema(using: client)
+        #expect(again.objects.count == first.objects.count)
+        #expect(transport.requests.compactMap(\.url?.path).filter { $0 == "/api/schema/abc123" }.count == 1)
+    }
+
+    @Test func keysTheCacheOnTheLastPathComponent() {
+        #expect(AdminSchemaStore.cacheKey("/api/schema/KouQJJ0fp_Jso-3k") == "KouQJJ0fp_Jso-3k")
+        #expect(AdminSchemaStore.cacheKey("/api/schema/../../x") == "x")
+    }
+}

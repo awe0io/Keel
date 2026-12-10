@@ -1,0 +1,415 @@
+import JMAP
+import KeelAdmin
+import SwiftUI
+
+/// Where a row's menu leads.
+enum AdminDestination: Hashable, Identifiable {
+    /// One item through a view (another form of it).
+    case item(viewName: String, id: String, title: String)
+    /// Another object's list, filtered by this item.
+    case list(viewName: String, filter: [String: JSONValue], title: String)
+
+    var id: Self { self }
+}
+
+/// The items of an object or view: search, pages of 50, open, delete,
+/// add, and the list's own actions.
+struct AdminListView: View {
+    let model: AdminModel
+    let viewName: String
+    let title: String
+    /// Extra conditions, from another item's menu ("Members").
+    var filter: [String: JSONValue] = [:]
+
+    @State private var ids: [String] = []
+    @State private var items: [String: JSONValue] = [:]
+    @State private var total: Int?
+    @State private var loaded = false
+    @State private var isLoading = false
+    @State private var error: String?
+    @State private var search = ""
+    @State private var creating = false
+    @State private var deleting: String?
+    @State private var massAction: ItemAction?
+    @State private var destination: AdminDestination?
+
+    private var schema: AdminSchema? { model.schema }
+    private var view: ResolvedView? { schema?.resolve(viewName) }
+    private var list: ListSpec? { schema?.list(for: viewName) }
+    private var baseFilter: [String: JSONValue] {
+        (list?.filtersStatic ?? [:]).merging(filter) { _, extra in extra }
+    }
+    private var canSearch: Bool { list?.filters.contains { $0.field == "text" } ?? false }
+
+    private func can(_ operation: AdminOperation) -> Bool {
+        guard let view, let access = model.access else { return false }
+        return access.can(operation, view)
+    }
+
+    var body: some View {
+        content
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { toolbar }
+            .overlay { overlay }
+            .modifier(SearchIf(enabled: canSearch, text: $search))
+            .onSubmit(of: .search) { Task { await load(reset: true) } }
+            .onChange(of: search) { _, text in
+                if text.isEmpty { Task { await load(reset: true) } }
+            }
+            .task {
+                if !loaded { await load(reset: true) }
+            }
+            .refreshable { await load(reset: true) }
+            .confirmationDialog(
+                "删除后不能恢复。", isPresented: Binding { deleting != nil } set: { if !$0 { deleting = nil } },
+                titleVisibility: .visible, presenting: deleting
+            ) { id in
+                Button("删除“\(rowTitle(id))”", role: .destructive) { Task { await delete([id]) } }
+            }
+            .confirmationDialog(
+                massActionWarning, isPresented: Binding { massAction != nil } set: { if !$0 { massAction = nil } },
+                titleVisibility: .visible, presenting: massAction
+            ) { action in
+                Button(AdminText.zh(action.label), role: action.kind == .delete ? .destructive : nil) {
+                    Task { await run(massAction: action) }
+                }
+            }
+            .sheet(isPresented: $creating, onDismiss: { Task { await load(reset: true) } }) {
+                AdminCreateSheet(model: model, viewName: viewName, preset: list?.filtersStatic ?? [:])
+            }
+            .navigationDestination(item: $destination) { destination in
+                switch destination {
+                case .item(let viewName, let id, let title):
+                    AdminFormView(model: model, viewName: viewName, title: title, mode: .existing(id))
+                case .list(let viewName, let filter, let title):
+                    AdminListView(model: model, viewName: viewName, title: title, filter: filter)
+                }
+            }
+    }
+
+    private var content: some View {
+        List {
+            if let error {
+                Section {
+                    StatusCard(color: .red, title: "出错了", detail: error)
+                        .listRowBackground(Color.red.opacity(0.12))
+                }
+            }
+            Section {
+                ForEach(ids, id: \.self) { id in
+                    if let item = items[id] {
+                        row(id: id, item: item)
+                    }
+                }
+                if let total, ids.count < total {
+                    Button {
+                        Task { await load(reset: false) }
+                    } label: {
+                        HStack {
+                            Text("再显示 \(min(50, total - ids.count)) 项")
+                            Spacer()
+                            if isLoading { ProgressView() }
+                        }
+                    }
+                }
+            } footer: {
+                if let total, total > 0 {
+                    Text("共 \(total) 项").monospacedDigit()
+                }
+            }
+        }
+    }
+
+    private func row(id: String, item: JSONValue) -> some View {
+        NavigationLink {
+            AdminFormView(model: model, viewName: viewName, title: rowTitle(id), mode: .existing(id))
+        } label: {
+            AdminItemRow(model: model, viewName: viewName, item: item)
+        }
+        .swipeActions {
+            if can(.destroy) {
+                Button("删除", role: .destructive) { deleting = id }
+            }
+        }
+        .contextMenu {
+            ForEach(Array((list?.itemActions ?? []).enumerated()), id: \.offset) { _, action in
+                menuItem(action, id: id)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func menuItem(_ action: ItemAction, id: String) -> some View {
+        let label = AdminText.zh(action.label)
+        switch action.kind {
+        case .view:
+            if let target = action.objectName {
+                Button(label) { destination = .item(viewName: target, id: id, title: rowTitle(id)) }
+            }
+        case .query:
+            if let target = action.objectName, let field = action.fieldName {
+                Button(label) {
+                    destination = .list(
+                        viewName: target, filter: [field: .string(id)], title: "\(rowTitle(id)) · \(label)")
+                }
+            }
+        case .setProperty:
+            if can(.update) {
+                Button(label) { Task { await setProperties(action.properties, on: [id]) } }
+            }
+        case .delete:
+            if can(.destroy) {
+                Button(label, role: .destructive) { deleting = id }
+            }
+        case .separator:
+            Divider()
+        case .unknown:
+            EmptyView()
+        }
+    }
+
+    @ToolbarContentBuilder
+    private var toolbar: some ToolbarContent {
+        let actions = (list?.massActions ?? []).filter { action in
+            switch action.kind {
+            case .delete: return can(.destroy)
+            case .setProperty: return can(.update)
+            default: return false
+            }
+        }
+        if !actions.isEmpty && !ids.isEmpty {
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    ForEach(Array(actions.enumerated()), id: \.offset) { _, action in
+                        Button(AdminText.zh(action.label), role: action.kind == .delete ? .destructive : nil) {
+                            massAction = action
+                        }
+                    }
+                } label: {
+                    Label("对全部", systemImage: "ellipsis")
+                }
+            }
+        }
+        if can(.create) {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    creating = true
+                } label: {
+                    Label("添加", systemImage: "plus")
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var overlay: some View {
+        if !loaded && error == nil {
+            ProgressView()
+        } else if loaded && ids.isEmpty && error == nil {
+            if !search.isEmpty {
+                ContentUnavailableView.search(text: search)
+            } else {
+                ContentUnavailableView(
+                    "这里还是空的", systemImage: "tray",
+                    description: Text(can(.create) ? "点右上角的“+”添加。" : ""))
+            }
+        }
+    }
+
+    private var massActionWarning: String {
+        let count = total ?? ids.count
+        return "对这里的全部 \(count) 项执行，执行后不能撤回。"
+    }
+
+    // MARK: Data
+
+    private func rowTitle(_ id: String) -> String {
+        guard let item = items[id] else { return id }
+        return AdminItemRow.title(for: item, model: model, viewName: viewName)
+    }
+
+    /// The columns, the label and, for objects with variants, the type.
+    private var properties: [String] {
+        guard let list, let view, let schema else { return [] }
+        var names = list.columns.map(\.name)
+        if let label = list.labelProperty { names.append(label) }
+        if !schema.variants(of: view.objectName).isEmpty { names.append("@type") }
+        return Array(Set(names))
+    }
+
+    private func load(reset: Bool) async {
+        guard let view, !isLoading else { return }
+        isLoading = true
+        defer {
+            isLoading = false
+            loaded = true
+        }
+        var filter = baseFilter
+        if !search.isEmpty { filter["text"] = .string(search) }
+        do {
+            let page = try await model.service.page(
+                view.objectName, filter: filter, position: reset ? 0 : ids.count, limit: 50,
+                properties: properties.isEmpty ? nil : properties)
+            if reset {
+                ids = page.ids
+                items = page.items
+            } else {
+                ids += page.ids.filter { items[$0] == nil }
+                items.merge(page.items) { _, new in new }
+            }
+            total = page.total
+            error = nil
+            await lookUpLabels(page.ordered)
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    /// Names for the ids the columns show.
+    private func lookUpLabels(_ page: [JSONValue]) async {
+        guard let schema, let view, let list else { return }
+        var wanted: [String: Set<String>] = [:]
+        for item in page {
+            guard let name = schema.schemaName(of: view.objectName, type: item.typeName),
+                let fields = schema.fields[name]
+            else { continue }
+            for column in list.columns {
+                guard let value = item[column.name] else { continue }
+                switch fields.properties[column.name]?.type {
+                case .objectId(let target, _):
+                    if let id = value.stringValue { wanted[target, default: []].insert(id) }
+                case .set(.objectId(let target, _), _, _):
+                    wanted[target, default: []].formUnion(value.setMembers)
+                default:
+                    break
+                }
+            }
+        }
+        for (target, ids) in wanted {
+            await model.lookUpLabels(target, ids: ids)
+        }
+    }
+
+    private func delete(_ targets: [String]) async {
+        guard let view else { return }
+        do {
+            try await model.service.destroy(view.objectName, ids: targets)
+            ids.removeAll { targets.contains($0) }
+            if let current = total { total = max(0, current - targets.count) }
+            Feedback.success()
+        } catch {
+            Feedback.warning()
+            self.error = error.localizedDescription
+        }
+    }
+
+    private func setProperties(_ properties: [String: JSONValue], on targets: [String]) async {
+        guard let view else { return }
+        do {
+            try await model.service.update(view.objectName, ids: targets, properties)
+            Feedback.success()
+            await load(reset: true)
+        } catch {
+            Feedback.warning()
+            self.error = error.localizedDescription
+        }
+    }
+
+    private func run(massAction action: ItemAction) async {
+        guard let view else { return }
+        do {
+            var filter = baseFilter
+            if !search.isEmpty { filter["text"] = .string(search) }
+            let all = try await model.service.allIds(view.objectName, filter: filter)
+            switch action.kind {
+            case .delete: try await model.service.destroy(view.objectName, ids: all)
+            case .setProperty: try await model.service.update(view.objectName, ids: all, action.properties)
+            default: return
+            }
+            Feedback.success()
+        } catch {
+            Feedback.warning()
+            self.error = error.localizedDescription
+        }
+        await load(reset: true)
+    }
+}
+
+/// `.searchable` only where the list has a text filter.
+private struct SearchIf: ViewModifier {
+    let enabled: Bool
+    @Binding var text: String
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content.searchable(text: $text, prompt: "搜索")
+        } else {
+            content
+        }
+    }
+}
+
+/// A row: the item's name, then its other columns on one line.
+struct AdminItemRow: View {
+    let model: AdminModel
+    let viewName: String
+    let item: JSONValue
+
+    var body: some View {
+        let detail = Self.details(for: item, model: model, viewName: viewName)
+        VStack(alignment: .leading, spacing: 2) {
+            Text(Self.title(for: item, model: model, viewName: viewName))
+                .lineLimit(1)
+            if !detail.isEmpty {
+                Text(detail)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    static func title(for item: JSONValue, model: AdminModel, viewName: String) -> String {
+        guard let list = model.schema?.list(for: viewName) else { return item["id"]?.stringValue ?? "" }
+        let name = list.labelProperty ?? list.columns.first?.name
+        let value = name.map { text(item, column: $0, model: model, viewName: viewName) } ?? ""
+        return value == "—" || value.isEmpty ? (item["id"]?.stringValue ?? "") : value
+    }
+
+    static func details(for item: JSONValue, model: AdminModel, viewName: String) -> String {
+        guard let list = model.schema?.list(for: viewName) else { return "" }
+        let titleColumn = list.labelProperty ?? list.columns.first?.name
+        return list.columns
+            .filter { $0.name != titleColumn }
+            .map { text(item, column: $0.name, model: model, viewName: viewName) }
+            .filter { $0 != "—" && !$0.isEmpty }
+            .joined(separator: " · ")
+    }
+
+    /// One column of an item as text: enums by label, ids by name.
+    static func text(_ item: JSONValue, column: String, model: AdminModel, viewName: String) -> String {
+        guard let schema = model.schema else { return "" }
+        let objectName = schema.resolve(viewName)?.objectName ?? viewName
+        if column == "@type" {
+            guard let type = item.typeName else { return "—" }
+            return schema.variantLabel(of: objectName, type: type) ?? type
+        }
+        guard let name = schema.schemaName(of: objectName, type: item.typeName),
+            let field = schema.fields[name]?.properties[column]
+        else {
+            return schema.summary(item[column], type: .unknown(""))
+        }
+        switch field.type {
+        case .objectId(let target, _):
+            guard let id = item[column]?.stringValue else { return "—" }
+            return model.label(target, id: id) ?? id
+        case .set(.objectId(let target, _), _, _):
+            let names = (item[column]?.setMembers ?? []).map { model.label(target, id: $0) ?? $0 }
+            return names.isEmpty ? "—" : names.joined(separator: "、")
+        default:
+            return schema.summary(item[column], type: field.type)
+        }
+    }
+}
