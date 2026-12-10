@@ -1,0 +1,198 @@
+import Foundation
+import Testing
+
+@testable import JMAP
+
+@Suite("Session")
+struct SessionTests {
+    @Test func decodesStalwartSession() throws {
+        let session = try JMAPCoding.decoder.decode(Session.self, from: Fixture.data("session.json"))
+        #expect(session.mailAccountId == "d333333")
+        #expect(session.isAuthenticated)
+        #expect(session.isStalwart)
+        #expect(session.serverImplementation?.hasPrefix("Stalwart") == true)
+        #expect(session.core.maxCallsInRequest == 16)
+        #expect(session.core.maxObjectsInGet == 500)
+        #expect(session.supports(Capability.submission))
+        #expect(session.account("d333333", supports: Capability.stalwart))
+    }
+
+    @Test func anonymousSessionIsNotSignedIn() throws {
+        let session = try JMAPCoding.decoder.decode(Session.self, from: Fixture.data("session_anonymous.json"))
+        #expect(!session.isAuthenticated)
+        #expect(session.isStalwart)
+        #expect(session.mailAccountId == nil)
+    }
+
+    @Test func resolvesRelativeURLs() throws {
+        let session = try JMAPCoding.decoder.decode(Session.self, from: Fixture.data("session.json"))
+        let endpoints = SessionEndpoints(session: session, sessionURL: fixtureSessionURL)
+        #expect(endpoints.apiURL?.absoluteString == "http://127.0.0.1:18890/jmap/")
+        #expect(endpoints.uploadURL(accountId: "d333333")?.absoluteString == "http://127.0.0.1:18890/jmap/upload/d333333/")
+        let download = endpoints.downloadURL(
+            accountId: "d333333", blobId: "abc", name: "季度 报告/v2.pdf", type: "application/pdf")
+        #expect(download?.path.hasPrefix("/jmap/download/d333333/abc/") == true)
+        #expect(download?.absoluteString.contains("%2F") == true)
+        #expect(download?.absoluteString.contains("accept=application%2Fpdf") == true)
+        let events = endpoints.eventSourceURL(ping: 60)?.absoluteString
+        #expect(events == "http://127.0.0.1:18890/jmap/eventsource/?types=*&closeafter=no&ping=60")
+    }
+}
+
+@Suite("Requests and responses")
+struct ResponseTests {
+    @Test func buildsRequestWithReferences() throws {
+        var builder = RequestBuilder(using: [Capability.mail, Capability.core, Capability.mail])
+        let query = builder.call("Email/query", ["accountId": "a"], as: QueryResponse.self)
+        builder.call("Email/get", ["accountId": "a", "#ids": query.reference("/ids")])
+        let json = try JMAPCoding.decoder.decode(JSONValue.self, from: builder.body())
+        #expect(json["using"] == .strings([Capability.core, Capability.mail]))
+        let calls = try #require(json["methodCalls"]?.arrayValue)
+        #expect(calls.count == 2)
+        #expect(calls[0] == ["Email/query", ["accountId": "a"], "c0"])
+        #expect(calls[1].arrayValue?[1]["#ids"] == ["resultOf": "c0", "name": "Email/query", "path": "/ids"])
+    }
+
+    @Test func decodesMailboxListing() throws {
+        let response = try Fixture.response("email_query_list.json")
+        let query = try response.get(MethodCall<QueryResponse>(name: "Email/query", id: "q"))
+        #expect(query.ids.count == 3)
+        #expect(query.total == 3)
+        let emails = try response.get(MethodCall<GetResponse<Email>>(name: "Email/get", id: "g")).list
+        #expect(emails.count == 3)
+        let invoice = try #require(emails.first)
+        #expect(invoice.subject == "Invoice for December")
+        #expect(invoice.from?.first == EmailAddress(name: "Billing", email: "billing@example.net"))
+        #expect(invoice.to?.first?.name == nil)
+        #expect(invoice.isFlagged)
+        #expect(!invoice.isSeen)
+        #expect(invoice.hasAttachment)
+        #expect(invoice.receivedAt == JMAPCoding.parseDate("2026-12-10T07:30:00Z"))
+        let reply = emails[2]
+        #expect(reply.subject == "Re: 周五的发布计划")
+        #expect(reply.cc?.first?.displayName == "Keel Tester")
+        let threads = try response.get(MethodCall<GetResponse<EmailThread>>(name: "Thread/get", id: "t")).list
+        #expect(threads.first(where: { $0.id == reply.threadId })?.emailIds.count == 2)
+    }
+
+    @Test func decodesBodies() throws {
+        let response = try Fixture.response("email_get_body.json")
+        let emails = try response.get(MethodCall<GetResponse<Email>>(name: "Email/get", id: "b")).list
+        #expect(emails.count == 3)
+        let newsletter = try #require(emails.first { $0.subject == "Stalwart 1.2 is out" })
+        #expect(newsletter.htmlBody?.first?.type == "text/html")
+        #expect(newsletter.attachments?.first?.cid == "logo@example.com")
+        #expect(newsletter.attachments?.first?.isInline == true)
+        let plan = try #require(emails.first { $0.subject == "周五的发布计划" })
+        // Plain text mail: htmlBody holds the text/plain part.
+        #expect(plan.htmlBody?.first?.type == "text/plain")
+        #expect(plan.messageId == ["plan-1@example.org"])
+        let partId = try #require(plan.textBody?.first?.partId)
+        #expect(plan.bodyValues?[partId]?.value.contains("回归测试") == true)
+    }
+
+    @Test func decodesSetResults() throws {
+        let response = try Fixture.response("email_set_update.json")
+        let set = try response.get(MethodCall<SetResponse>(name: "Email/set", id: "s"))
+        #expect(set.updated?.keys.sorted() == ["eaaaaac", "maaaaad"])
+        #expect(set.notUpdated?["zzzzzz"]?.type == "notFound")
+        #expect(set.newState == "saq")
+
+        let send = try Fixture.response("email_send.json")
+        let created = try send.get(MethodCall<SetResponse>(name: "Email/set", id: "d"))
+        #expect(created.createdId("draft") == "eaaaaag")
+
+        let identity = try Fixture.response("identity_set.json")
+        let failed = try identity.get(MethodCall<SetResponse>(name: "Identity/set", id: "i"))
+        #expect(failed.notCreated?["me"]?.type == "invalidProperties")
+        #expect(failed.firstError?.properties == ["email"])
+    }
+
+    @Test func decodesChanges() throws {
+        let emails = try Fixture.response("email_changes.json")
+            .get(MethodCall<ChangesResponse>(name: "Email/changes", id: "c"))
+        #expect(emails.updated == ["eaaaaac", "maaaaad"])
+        #expect(!emails.hasMoreChanges)
+        let mailboxes = try Fixture.response("mailbox_changes.json")
+            .get(MethodCall<ChangesResponse>(name: "Mailbox/changes", id: "c"))
+        #expect(mailboxes.created == ["h"])
+        #expect(mailboxes.updatedProperties?.contains("unreadEmails") == true)
+    }
+
+    @Test func surfacesMethodErrors() throws {
+        let response = try Fixture.response("error_unknown_method.json")
+        #expect(throws: JMAPError.method(MethodError(type: "unknownMethod", description: "Nope/get"))) {
+            try response.get(MethodCall<JSONValue>(name: "Nope/get", id: "x"))
+        }
+        #expect(throws: JMAPError.missingResponse("Email/get")) {
+            try response.get(MethodCall<JSONValue>(name: "Email/get", id: "y"))
+        }
+    }
+
+    @Test func decodesOtherObjects() throws {
+        let mailboxes = try Fixture.response("mailbox_get.json")
+            .get(MethodCall<GetResponse<Mailbox>>(name: "Mailbox/get", id: "m")).list
+        #expect(Set(mailboxes.compactMap(\.role)) == ["inbox", "drafts", "sent", "junk", "trash"])
+        #expect(mailboxes.allSatisfy { $0.myRights?.mayAddItems == true })
+
+        let snippets = try Fixture.response("email_search.json")
+            .get(MethodCall<GetResponse<SearchSnippet>>(name: "SearchSnippet/get", id: "s"))
+        #expect(snippets.notFound.isEmpty)
+
+        let quota = try Fixture.response("quota_get.json")
+            .get(MethodCall<GetResponse<Quota>>(name: "Quota/get", id: "q"))
+        #expect(quota.list.isEmpty)
+
+        let vacation = try Fixture.response("vacation_get.json")
+            .get(MethodCall<GetResponse<VacationResponse>>(name: "VacationResponse/get", id: "v"))
+        #expect(vacation.list.first?.isEnabled == false)
+
+        let upload = try JMAPCoding.decoder.decode(UploadResponse.self, from: Fixture.data("upload.json"))
+        #expect(upload.type == "message/rfc822")
+
+        let problem = try JMAPCoding.decoder.decode(ProblemDetails.self, from: Fixture.data("problem_unauthorized.json"))
+        #expect(problem.status == 401)
+    }
+}
+
+@Suite("EventSource")
+struct EventSourceTests {
+    @Test func parsesCapturedStream() throws {
+        let events = EventSourceParser.parse(try Fixture.text("eventsource.txt"))
+        let state = try #require(events.first { $0.event == "state" })
+        let change = try JMAPCoding.decoder.decode(StateChange.self, from: Data(state.data.utf8))
+        #expect(change.changed["d333333"]?["Email"] != nil)
+    }
+
+    @Test func followsTheSpec() {
+        let text = ": comment\r\nevent: state\r\ndata: {\"a\":\r\ndata: 1}\r\nid: 7\r\n\r\ndata:no space\n\nevent: ping\ndata: x"
+        let events = EventSourceParser.parse(text)
+        #expect(events.count == 2)
+        #expect(events[0] == ServerSentEvent(event: "state", data: "{\"a\":\n1}", id: "7"))
+        #expect(events[1].event == "message")
+        #expect(events[1].data == "no space")
+    }
+
+    @Test func splitsLinesKeepingEmptyOnes() {
+        var splitter = EventSourceLineSplitter()
+        let lines = splitter.feed(Array("a\r\n\r\nb\rc\n".utf8)) + splitter.finish()
+        #expect(lines == ["a", "", "b", "c"])
+    }
+}
+
+@Suite("JSON")
+struct JSONValueTests {
+    @Test func keepsIntegersAndBooleansApart() throws {
+        let value = try JMAPCoding.decoder.decode(JSONValue.self, from: Data(#"{"a":1,"b":true,"c":1.5,"d":null}"#.utf8))
+        #expect(value["a"] == .int(1))
+        #expect(value["b"] == .bool(true))
+        #expect(value["c"] == .double(1.5))
+        #expect(value["d"] == .null)
+    }
+
+    @Test func parsesDatesWithAndWithoutFractions() {
+        #expect(JMAPCoding.parseDate("2026-12-10T07:30:00Z") != nil)
+        #expect(JMAPCoding.parseDate("2026-12-10T07:30:00.123Z") != nil)
+        #expect(JMAPCoding.parseDate("2026-12-10T15:30:00+08:00") == JMAPCoding.parseDate("2026-12-10T07:30:00Z"))
+    }
+}

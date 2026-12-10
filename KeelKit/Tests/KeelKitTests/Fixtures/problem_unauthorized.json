@@ -1,0 +1,6 @@
+{
+  "detail": "You have to authenticate first.",
+  "status": 401,
+  "title": "Unauthorized",
+  "type": "about:blank"
+}

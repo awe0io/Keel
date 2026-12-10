@@ -1,0 +1,23 @@
+{
+  "methodResponses": [
+    [
+      "Email/set",
+      {
+        "accountId": "d333333",
+        "newState": "saq",
+        "notUpdated": {
+          "zzzzzz": {
+            "type": "notFound"
+          }
+        },
+        "oldState": "sam",
+        "updated": {
+          "eaaaaac": null,
+          "maaaaad": null
+        }
+      },
+      "s"
+    ]
+  ],
+  "sessionState": "12a06551"
+}

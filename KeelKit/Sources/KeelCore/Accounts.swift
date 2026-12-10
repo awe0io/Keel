@@ -1,0 +1,216 @@
+import Foundation
+import JMAP
+import Security
+
+/// How an account signs in. Secrets live in the keychain, not here.
+public enum AuthMethod: Codable, Sendable, Hashable {
+    /// HTTP Basic with the account password or an app password.
+    case password
+    /// OAuth with a dynamically registered client.
+    case oauth(clientId: String, metadata: OAuthMetadataSnapshot)
+}
+
+/// The parts of the OAuth metadata an account keeps, so refreshing a token
+/// does not need a discovery round trip first.
+public struct OAuthMetadataSnapshot: Codable, Sendable, Hashable {
+    public var issuer: String
+    public var authorizationEndpoint: URL
+    public var tokenEndpoint: URL
+    public var revocationEndpoint: URL?
+
+    public init(_ metadata: OAuthMetadata) {
+        issuer = metadata.issuer
+        authorizationEndpoint = metadata.authorizationEndpoint
+        tokenEndpoint = metadata.tokenEndpoint
+        revocationEndpoint = metadata.revocationEndpoint
+    }
+
+    public var metadata: OAuthMetadata {
+        OAuthMetadata(
+            issuer: issuer, authorizationEndpoint: authorizationEndpoint, tokenEndpoint: tokenEndpoint,
+            registrationEndpoint: nil, revocationEndpoint: revocationEndpoint, deviceAuthorizationEndpoint: nil,
+            codeChallengeMethodsSupported: ["S256"], scopesSupported: nil,
+            authorizationResponseIssParameterSupported: true
+        )
+    }
+}
+
+public struct AccountConfig: Codable, Sendable, Hashable, Identifiable {
+    public var id: UUID
+    public var email: String
+    /// The name Basic auth uses; the address unless the user typed another.
+    public var username: String
+    public var displayName: String
+    public var baseURL: URL
+    public var sessionURL: URL
+    public var auth: AuthMethod
+    public var serverImplementation: String?
+
+    public init(
+        id: UUID = UUID(), email: String, username: String, displayName: String, baseURL: URL, sessionURL: URL,
+        auth: AuthMethod, serverImplementation: String?
+    ) {
+        self.id = id
+        self.email = email
+        self.username = username
+        self.displayName = displayName
+        self.baseURL = baseURL
+        self.sessionURL = sessionURL
+        self.auth = auth
+        self.serverImplementation = serverImplementation
+    }
+}
+
+public enum Credential: Codable, Sendable, Equatable {
+    case password(String)
+    case oauth(OAuthTokens)
+}
+
+/// Where secrets go. The keychain in the app, memory in tests.
+public protocol SecretStore: Sendable {
+    func read(_ key: String) throws -> Data?
+    func write(_ data: Data, for key: String) throws
+    func delete(_ key: String) throws
+}
+
+public struct KeychainStore: SecretStore {
+    public let service: String
+
+    public init(service: String = "one.darker.keel") {
+        self.service = service
+    }
+
+    private func query(_ key: String) -> [String: Any] {
+        [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: key,
+        ]
+    }
+
+    public func read(_ key: String) throws -> Data? {
+        var query = query(key)
+        query[kSecReturnData as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+        var result: AnyObject?
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        if status == errSecItemNotFound { return nil }
+        guard status == errSecSuccess else { throw KeychainError(status: status) }
+        return result as? Data
+    }
+
+    public func write(_ data: Data, for key: String) throws {
+        let attributes: [String: Any] = [
+            kSecValueData as String: data,
+            // Background refresh runs while the phone is locked.
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+        ]
+        let status = SecItemUpdate(query(key) as CFDictionary, attributes as CFDictionary)
+        if status == errSecItemNotFound {
+            var item = query(key)
+            item.merge(attributes) { _, new in new }
+            let added = SecItemAdd(item as CFDictionary, nil)
+            guard added == errSecSuccess else { throw KeychainError(status: added) }
+        } else if status != errSecSuccess {
+            throw KeychainError(status: status)
+        }
+    }
+
+    public func delete(_ key: String) throws {
+        let status = SecItemDelete(query(key) as CFDictionary)
+        guard status == errSecSuccess || status == errSecItemNotFound else { throw KeychainError(status: status) }
+    }
+}
+
+public struct KeychainError: Error, LocalizedError, Equatable {
+    public let status: OSStatus
+    public var errorDescription: String? { "钥匙串出错（\(status)）" }
+}
+
+public final class InMemorySecretStore: SecretStore, @unchecked Sendable {
+    private var items: [String: Data] = [:]
+    private let lock = NSLock()
+
+    public init() {}
+
+    public func read(_ key: String) throws -> Data? { lock.withLock { items[key] } }
+    public func write(_ data: Data, for key: String) throws { lock.withLock { items[key] = data } }
+    public func delete(_ key: String) throws { lock.withLock { items[key] = nil } }
+}
+
+/// The signed-in accounts (a JSON file) and their credentials (the secret store).
+public final class AccountStore: @unchecked Sendable {
+    private let fileURL: URL
+    private let secrets: SecretStore
+    private let lock = NSLock()
+
+    public init(directory: URL, secrets: SecretStore = KeychainStore()) {
+        fileURL = directory.appending(path: "accounts.json")
+        self.secrets = secrets
+    }
+
+    /// Application Support/Keel.
+    public static func defaultDirectory() -> URL {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        return base.appending(path: "Keel", directoryHint: .isDirectory)
+    }
+
+    public func accounts() -> [AccountConfig] {
+        lock.withLock {
+            guard let data = try? Data(contentsOf: fileURL) else { return [] }
+            return (try? JMAPCoding.decoder.decode([AccountConfig].self, from: data)) ?? []
+        }
+    }
+
+    public func save(_ account: AccountConfig, credential: Credential) throws {
+        try storeCredential(credential, for: account.id)
+        try lock.withLock {
+            var all = (try? JMAPCoding.decoder.decode([AccountConfig].self, from: Data(contentsOf: fileURL))) ?? []
+            all.removeAll { $0.id == account.id }
+            all.append(account)
+            try write(all)
+        }
+    }
+
+    public func remove(_ id: UUID) throws {
+        try secrets.delete(id.uuidString)
+        try lock.withLock {
+            var all = (try? JMAPCoding.decoder.decode([AccountConfig].self, from: Data(contentsOf: fileURL))) ?? []
+            all.removeAll { $0.id == id }
+            try write(all)
+        }
+    }
+
+    public func credential(for id: UUID) throws -> Credential? {
+        guard let data = try secrets.read(id.uuidString) else { return nil }
+        return try JMAPCoding.decoder.decode(Credential.self, from: data)
+    }
+
+    public func storeCredential(_ credential: Credential, for id: UUID) throws {
+        try secrets.write(JMAPCoding.encoder.encode(credential), for: id.uuidString)
+    }
+
+    private func write(_ accounts: [AccountConfig]) throws {
+        try FileManager.default.createDirectory(
+            at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try JMAPCoding.encoder.encode(accounts).write(to: fileURL, options: [.atomic])
+    }
+
+    /// The authenticator for an account's credential. OAuth refreshes are
+    /// written back to the store before the new token is used.
+    public func authenticator(for account: AccountConfig) throws -> Authenticator {
+        guard let credential = try credential(for: account.id) else { throw JMAPError.unauthorized }
+        switch (account.auth, credential) {
+        case (.password, .password(let password)):
+            return BasicAuthenticator(username: account.username, password: password)
+        case (.oauth(let clientId, let snapshot), .oauth(let tokens)):
+            let id = account.id
+            return OAuthAuthenticator(tokens: tokens, clientId: clientId, metadata: snapshot.metadata) {
+                [weak self] fresh in
+                try self?.storeCredential(.oauth(fresh), for: id)
+            }
+        default:
+            throw JMAPError.unauthorized
+        }
+    }
+}

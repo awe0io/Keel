@@ -1,0 +1,23 @@
+{
+  "methodResponses": [
+    [
+      "Identity/set",
+      {
+        "accountId": "d333333",
+        "newState": "n",
+        "notCreated": {
+          "me": {
+            "description": "E-mail address not configured for this account.",
+            "properties": [
+              "email"
+            ],
+            "type": "invalidProperties"
+          }
+        },
+        "oldState": "n"
+      },
+      "i"
+    ]
+  ],
+  "sessionState": "12a06551"
+}

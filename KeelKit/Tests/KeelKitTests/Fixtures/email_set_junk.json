@@ -1,0 +1,17 @@
+{
+  "methodResponses": [
+    [
+      "Email/set",
+      {
+        "accountId": "d333333",
+        "newState": "sau",
+        "oldState": "saq",
+        "updated": {
+          "qaaaaae": null
+        }
+      },
+      "s"
+    ]
+  ],
+  "sessionState": "12a06551"
+}

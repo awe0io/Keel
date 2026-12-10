@@ -1,0 +1,29 @@
+{
+  "methodResponses": [
+    [
+      "Mailbox/changes",
+      {
+        "accountId": "d333333",
+        "created": [
+          "h"
+        ],
+        "destroyed": [],
+        "hasMoreChanges": false,
+        "newState": "saq",
+        "oldState": "sae",
+        "updated": [
+          "a",
+          "c"
+        ],
+        "updatedProperties": [
+          "totalEmails",
+          "unreadEmails",
+          "totalThreads",
+          "unreadThreads"
+        ]
+      },
+      "c"
+    ]
+  ],
+  "sessionState": "12a06551"
+}

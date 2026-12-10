@@ -1,0 +1,251 @@
+import JMAP
+import KeelCore
+import SwiftUI
+
+/// Writing a message. No cancel button: pulling the sheet down keeps what was
+/// written as a draft, on the device first and then on the server.
+struct ComposeView: View {
+    let account: AccountModel
+    let title: String
+
+    @State private var message: OutgoingMessage
+    @State private var to: String
+    @State private var cc: String
+    @State private var bcc: String
+    @State private var showsCopies: Bool
+    @State private var draftId: String?
+    @State private var isSending = false
+    @State private var didSend = false
+    @State private var error: String?
+    @FocusState private var focus: Field?
+    @Environment(\.dismiss) private var dismiss
+
+    enum Field { case to, cc, bcc, subject, body }
+
+    private let original: OutgoingMessage
+    /// The device copy this continues, when the draft never reached the server.
+    private let pendingId: UUID?
+
+    init(account: AccountModel, request: ComposeRequest) {
+        self.account = account
+        title = request.title
+        original = request.message
+        pendingId = request.pendingId
+        _message = State(initialValue: request.message)
+        _to = State(initialValue: request.message.to.map(AddressFormatter.full).joined(separator: ", "))
+        _cc = State(initialValue: request.message.cc.map(AddressFormatter.full).joined(separator: ", "))
+        _bcc = State(initialValue: request.message.bcc.map(AddressFormatter.full).joined(separator: ", "))
+        _showsCopies = State(initialValue: !request.message.cc.isEmpty || !request.message.bcc.isEmpty)
+        _draftId = State(initialValue: request.draftId)
+    }
+
+    /// The message as typed, with the address fields parsed.
+    private var current: OutgoingMessage {
+        var current = message
+        current.to = AddressFormatter.parse(to)
+        current.cc = AddressFormatter.parse(cc)
+        current.bcc = AddressFormatter.parse(bcc)
+        return current
+    }
+
+    private var canSend: Bool {
+        let current = current
+        return !isSending && !current.recipients.isEmpty
+            && current.recipients.allSatisfy { AddressFormatter.isValid($0.email) }
+    }
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                if let error {
+                    StatusCard(color: .red, title: "没能发送", detail: error)
+                        .padding(12)
+                        .background(Color.red.opacity(0.12), in: RoundedRectangle(cornerRadius: 16))
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 8)
+                }
+                addressRow("收件人", text: $to, field: .to)
+                if showsCopies {
+                    addressRow("抄送", text: $cc, field: .cc)
+                    addressRow("密送", text: $bcc, field: .bcc)
+                    fromRow
+                } else {
+                    Button {
+                        withAnimation(Motion.standard) { showsCopies = true }
+                        focus = .cc
+                    } label: {
+                        HStack {
+                            Text("抄送 / 密送，发件人").foregroundStyle(.secondary)
+                            Spacer()
+                            Text(message.from.email).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                        .font(.body)
+                        .padding(.horizontal, 16)
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    Divider().padding(.leading, 16)
+                }
+                HStack(spacing: 8) {
+                    Text("主题").foregroundStyle(.secondary)
+                    TextField("", text: $message.subject)
+                        .focused($focus, equals: .subject)
+                        .submitLabel(.next)
+                        .onSubmit { focus = .body }
+                }
+                .padding(.horizontal, 16)
+                .frame(minHeight: 44)
+                Divider().padding(.leading, 16)
+                if !message.attachments.isEmpty {
+                    attachmentRow
+                    Divider().padding(.leading, 16)
+                }
+                TextEditor(text: $message.body)
+                    .focused($focus, equals: .body)
+                    .scrollContentBackground(.hidden)
+                    .padding(.horizontal, 11)
+                    .padding(.top, 4)
+            }
+            // What is on screen is what goes out: no edits after tapping send.
+            .disabled(isSending)
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button {
+                        Task { await send() }
+                    } label: {
+                        if isSending {
+                            ProgressView()
+                        } else {
+                            Label("发送", systemImage: "arrow.up")
+                        }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .buttonBorderShape(.circle)
+                    .disabled(!canSend)
+                }
+            }
+        }
+        // Pulling the sheet down mid-send would save a second copy of a
+        // message that is about to go out.
+        .interactiveDismissDisabled(isSending)
+        .onAppear {
+            focus = to.isEmpty ? .to : .body
+        }
+        .onDisappear(perform: keepDraft)
+    }
+
+    private func addressRow(_ label: String, text: Binding<String>, field: Field) -> some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Text(label).foregroundStyle(.secondary)
+                TextField("", text: text)
+                    .keyboardType(.emailAddress)
+                    .textContentType(.emailAddress)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .focused($focus, equals: field)
+            }
+            .padding(.horizontal, 16)
+            .frame(minHeight: 44)
+            Divider().padding(.leading, 16)
+        }
+    }
+
+    /// Files carried over from the original or the draft, each removable.
+    private var attachmentRow: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(message.attachments, id: \.self) { part in
+                    HStack(spacing: 6) {
+                        Image(systemName: part.symbol).foregroundStyle(.secondary)
+                        Text(part.name?.isEmpty == false ? part.name! : "附件").lineLimit(1)
+                        Text(MailDateFormatter.byteCount(part.size))
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                        Button {
+                            withAnimation(Motion.standard) { message.attachments.removeAll { $0 == part } }
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .foregroundStyle(.secondary)
+                                .frame(width: 32, height: 32)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("移除 \(part.name ?? "附件")")
+                    }
+                    .font(.subheadline)
+                    .padding(.leading, 12)
+                    .background(Color(.secondarySystemBackground), in: Capsule())
+                }
+            }
+            .padding(.horizontal, 16)
+        }
+        .padding(.vertical, 6)
+    }
+
+    @ViewBuilder
+    private var fromRow: some View {
+        HStack {
+            Text("发件人").foregroundStyle(.secondary)
+            Spacer()
+            if account.identities.count > 1 {
+                Picker("发件人", selection: identityBinding) {
+                    ForEach(account.identities) { identity in
+                        Text(identity.name.isEmpty ? identity.email : "\(identity.name) <\(identity.email)>")
+                            .tag(Optional(identity.id))
+                    }
+                }
+                .pickerStyle(.menu)
+                .labelsHidden()
+            } else {
+                Text(message.from.email).foregroundStyle(.secondary).lineLimit(1)
+            }
+        }
+        .padding(.horizontal, 16)
+        .frame(minHeight: 44)
+        Divider().padding(.leading, 16)
+    }
+
+    private var identityBinding: Binding<String?> {
+        Binding {
+            message.identityId
+        } set: { id in
+            guard let identity = account.identities.first(where: { $0.id == id }) else { return }
+            message.identityId = identity.id
+            message.from = identity.address
+        }
+    }
+
+    private func send() async {
+        isSending = true
+        error = nil
+        defer { isSending = false }
+        do {
+            try await account.send(current, replacingDraft: draftId, pending: pendingId)
+            didSend = true
+            dismiss()
+        } catch {
+            // Saved but not sent: the next try replaces that copy.
+            if case MailError.notSubmitted(_, let saved?) = error { draftId = saved }
+            Feedback.warning()
+            self.error = error.localizedDescription
+        }
+    }
+
+    /// Leaving without sending keeps a draft, unless nothing changed.
+    private func keepDraft() {
+        guard !didSend else { return }
+        let current = current
+        guard !current.isEmpty else {
+            // Emptied a draft that only lived on the device: nothing to keep.
+            account.discardPendingDraft(pendingId)
+            return
+        }
+        // Unchanged: wherever it already is (Drafts, this device), it stays.
+        guard current != original else { return }
+        account.keepDraft(current, replacing: draftId, pending: pendingId)
+    }
+}

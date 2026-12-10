@@ -1,0 +1,172 @@
+import JMAP
+import KeelCore
+import SwiftUI
+
+/// A message to open in the compose sheet.
+struct ComposeRequest: Identifiable {
+    let id = UUID()
+    var title: String
+    var message: OutgoingMessage
+    /// The server draft this replaces when saved or sent.
+    var draftId: String?
+    /// The device copy this continues (a draft that never reached the server).
+    var pendingId: UUID?
+}
+
+/// The email in the reader and the mailbox its actions apply to: for a
+/// search result, a mailbox it is in rather than the one being listed.
+struct OpenedEmail: Equatable {
+    var email: Email
+    var mailboxId: String
+}
+
+/// Mailboxes → list → reader, three columns on iPad and a stack on iPhone.
+struct MailRootView: View {
+    let account: AccountModel
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var selectedMailbox: String?
+    @State private var selectedEmail: String?
+    @State private var opened: OpenedEmail?
+    @State private var compactColumn: NavigationSplitViewColumn = .content
+    @State private var composing: ComposeRequest?
+    @State private var showsSettings = false
+    /// This window, for the account's count of windows in the foreground.
+    @State private var sceneId = UUID()
+
+    private var currentMailbox: String? { selectedMailbox ?? account.inbox?.id }
+
+    var body: some View {
+        NavigationSplitView(preferredCompactColumn: $compactColumn) {
+            MailboxListView(account: account, selection: $selectedMailbox, showsSettings: $showsSettings)
+        } content: {
+            if let mailboxId = currentMailbox {
+                MessageListView(
+                    account: account, mailboxId: mailboxId, selection: $selectedEmail, opened: $opened,
+                    compose: { composing = $0 }
+                )
+                .id(mailboxId)
+            } else if let error = account.connectionError {
+                EmptyState(title: "连不上服务器", systemImage: "wifi.exclamationmark", detail: error)
+            } else {
+                ProgressView()
+            }
+        } detail: {
+            if let reading = opened {
+                ThreadView(
+                    account: account, email: reading.email, mailboxId: reading.mailboxId,
+                    compose: { composing = $0 },
+                    close: {
+                        selectedEmail = nil
+                        opened = nil
+                    }
+                )
+                .id(reading.email.threadId)
+            } else {
+                EmptyState(title: "没有选中邮件", systemImage: "envelope")
+            }
+        }
+        .sheet(item: $composing) { request in
+            ComposeView(account: account, request: request)
+        }
+        .sheet(isPresented: $showsSettings) {
+            SettingsView(account: account)
+        }
+        .overlay(alignment: .top) {
+            if let toast = account.toast {
+                ToastView(toast: toast) {
+                    withAnimation(Motion.standard) { account.toast = nil }
+                }
+            }
+        }
+        .animation(Motion.standard, value: account.toast)
+        .onChange(of: scenePhase, initial: true) { _, phase in
+            account.setActive(phase == .active, scene: sceneId)
+        }
+        .onDisappear { account.setActive(false, scene: sceneId) }
+        .onChange(of: selectedMailbox) {
+            selectedEmail = nil
+            opened = nil
+        }
+        .task(id: account.inbox?.id) {
+            if selectedMailbox == nil, let inbox = account.inbox?.id { selectedMailbox = inbox }
+        }
+    }
+}
+
+struct MailboxListView: View {
+    let account: AccountModel
+    @Binding var selection: String?
+    @Binding var showsSettings: Bool
+    @State private var reauthenticating = false
+
+    var body: some View {
+        let system = account.nodes.filter(\.isSystem)
+        let folders = account.nodes.filter { !$0.isSystem }
+        List(selection: $selection) {
+            if account.needsSignIn {
+                Section {
+                    StatusCard(color: .red, title: "登录已失效", detail: "密码改了或授权被撤销，请重新登录。")
+                        .listRowBackground(Color.red.opacity(0.12))
+                    // Not a sign-out: the drafts kept on this device stay.
+                    Button("重新登录") { reauthenticating = true }
+                }
+            } else if let error = account.connectionError {
+                Section {
+                    StatusCard(color: .orange, title: "连不上服务器", detail: error)
+                        .listRowBackground(Color.orange.opacity(0.12))
+                }
+            }
+            Section {
+                ForEach(system) { node in
+                    MailboxRow(node: node).tag(node.id)
+                }
+            }
+            if !folders.isEmpty {
+                Section("文件夹") {
+                    ForEach(folders) { node in
+                        MailboxRow(node: node).tag(node.id)
+                    }
+                }
+            }
+        }
+        .navigationTitle("邮箱")
+        .refreshable { await account.pullToRefresh() }
+        .sheet(isPresented: $reauthenticating) {
+            SignInView(existing: account.config)
+        }
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    showsSettings = true
+                } label: {
+                    Label("设置", systemImage: "gearshape")
+                }
+            }
+        }
+        .overlay {
+            if account.nodes.isEmpty && account.connectionError == nil && !account.needsSignIn {
+                ProgressView()
+            }
+        }
+    }
+}
+
+private struct MailboxRow: View {
+    let node: MailboxNode
+
+    var body: some View {
+        HStack {
+            Label(node.title, systemImage: node.symbol)
+                .padding(.leading, CGFloat(node.depth) * 16)
+            Spacer()
+            if node.mailbox.unreadEmails > 0, node.mailbox.role != "sent", node.mailbox.role != "trash" {
+                Text("\(node.mailbox.unreadEmails)")
+                    .font(.subheadline)
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityValue(node.mailbox.unreadEmails > 0 ? "\(node.mailbox.unreadEmails) 封未读" : "")
+    }
+}

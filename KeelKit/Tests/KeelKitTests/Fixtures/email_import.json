@@ -1,0 +1,46 @@
+{
+  "methodResponses": [
+    [
+      "Email/import",
+      {
+        "accountId": "d333333",
+        "created": {
+          "invoice": {
+            "blobId": "cddmo1ch1ktly9mprcqnvda02xixmnxl7wny7larfhq7qe19tu71f333333q1aae",
+            "id": "qaaaaae",
+            "size": 531,
+            "threadId": "e"
+          },
+          "newsletter": {
+            "blobId": "cajozafblohbs7bysz0y1kkum2gqzo01m2grlo0c9cfon7yorkyhr333333q1aad",
+            "id": "maaaaad",
+            "size": 1059,
+            "threadId": "d"
+          },
+          "plan": {
+            "blobId": "ccix3jqn9ku7k0sbwvos2211o3rbuwmyetyvbkp3qznuajsr71du9333333q1aab",
+            "id": "eaaaaab",
+            "size": 383,
+            "threadId": "b"
+          },
+          "reply": {
+            "blobId": "ccndn9vcmojqtidkdzw29nqkff7qkpdwe39mwrlrsxvzeudlcoibh333333q1aac",
+            "id": "eaaaaac",
+            "size": 474,
+            "threadId": "b"
+          },
+          "spam": {
+            "blobId": "calq9a3khbcuj3tnsdwcimdzk02feyqewa02lbibeg1dotd1ny2cp333333q1aaf",
+            "id": "uaaaaaf",
+            "size": 226,
+            "threadId": "f"
+          }
+        },
+        "newState": "sam",
+        "oldState": "sae"
+      },
+      "i"
+    ]
+  ],
+  "sessionState": "12a06551"
+}

@@ -1,0 +1,258 @@
+import Foundation
+
+/// Supplies the `Authorization` header.
+public protocol Authenticator: Sendable {
+    func authorizationHeader() async throws -> String
+    /// Called once after a 401 with the header that was rejected. Return true
+    /// to retry (for example after refreshing an OAuth token); false gives up.
+    func recoverFromUnauthorized(rejected header: String) async throws -> Bool
+}
+
+/// HTTP Basic with an account name and a password or app password.
+public struct BasicAuthenticator: Authenticator {
+    public let username: String
+    public let password: String
+
+    public init(username: String, password: String) {
+        self.username = username
+        self.password = password
+    }
+
+    public func authorizationHeader() async throws -> String {
+        "Basic " + Data("\(username):\(password)".utf8).base64EncodedString()
+    }
+
+    public func recoverFromUnauthorized(rejected header: String) async throws -> Bool { false }
+}
+
+/// A fixed bearer token.
+public struct BearerAuthenticator: Authenticator {
+    public let token: String
+
+    public init(token: String) { self.token = token }
+
+    public func authorizationHeader() async throws -> String { "Bearer \(token)" }
+
+    public func recoverFromUnauthorized(rejected header: String) async throws -> Bool { false }
+}
+
+/// The network, abstracted so tests can answer with fixtures.
+public protocol HTTPTransport: Sendable {
+    func data(for request: URLRequest) async throws -> (Data, HTTPURLResponse)
+    func lines(for request: URLRequest) async throws -> (AsyncThrowingStream<String, Error>, HTTPURLResponse)
+}
+
+public struct URLSessionTransport: HTTPTransport {
+    public let session: URLSession
+
+    public init(session: URLSession = .shared) { self.session = session }
+
+    public func data(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse else {
+            throw JMAPError.transport("不是 HTTP 响应")
+        }
+        return (data, http)
+    }
+
+    public func lines(for request: URLRequest) async throws -> (AsyncThrowingStream<String, Error>, HTTPURLResponse) {
+        let (bytes, response) = try await session.bytes(for: request)
+        guard let http = response as? HTTPURLResponse else {
+            throw JMAPError.transport("不是 HTTP 响应")
+        }
+        let stream = AsyncThrowingStream<String, Error> { continuation in
+            let task = Task {
+                var splitter = EventSourceLineSplitter()
+                do {
+                    for try await byte in bytes {
+                        if let line = splitter.feed(byte) { continuation.yield(line) }
+                    }
+                    for line in splitter.finish() { continuation.yield(line) }
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: error)
+                }
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+        return (stream, http)
+    }
+}
+
+/// Talks JMAP to one server for one set of credentials.
+public actor JMAPClient {
+    public nonisolated let sessionURL: URL
+    private let authenticator: Authenticator
+    private let transport: HTTPTransport
+    private var endpoints: SessionEndpoints?
+
+    public init(sessionURL: URL, authenticator: Authenticator, transport: HTTPTransport = URLSessionTransport()) {
+        self.sessionURL = sessionURL
+        self.authenticator = authenticator
+        self.transport = transport
+    }
+
+    public var session: Session? { endpoints?.session }
+
+    /// Fetches the session. Throws `.unauthorized` when the credentials are
+    /// rejected or the server answers with an anonymous session.
+    @discardableResult
+    public func fetchSession() async throws -> Session {
+        var request = URLRequest(url: sessionURL)
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        let data = try await perform(request)
+        let session: Session
+        do {
+            session = try JMAPCoding.decoder.decode(Session.self, from: data)
+        } catch {
+            throw JMAPError.invalidSession("这个地址不是 JMAP 服务器")
+        }
+        guard session.isAuthenticated else { throw JMAPError.unauthorized }
+        endpoints = SessionEndpoints(session: session, sessionURL: sessionURL)
+        return session
+    }
+
+    public func currentEndpoints() async throws -> SessionEndpoints {
+        if let endpoints { return endpoints }
+        try await fetchSession()
+        guard let endpoints else { throw JMAPError.invalidSession("没有会话") }
+        return endpoints
+    }
+
+    /// Sends the calls in `builder` as one request.
+    public func send(_ builder: RequestBuilder) async throws -> Response {
+        let endpoints = try await currentEndpoints()
+        guard let url = endpoints.apiURL else { throw JMAPError.invalidSession("会话里没有 apiUrl") }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.httpBody = try builder.body()
+        let data = try await perform(request)
+        let response: Response
+        do {
+            response = try JMAPCoding.decoder.decode(Response.self, from: data)
+        } catch {
+            throw JMAPError.decoding("\(error)")
+        }
+        if response.sessionState != endpoints.session.state {
+            // Accounts or capabilities changed; refetch on next use.
+            self.endpoints = nil
+        }
+        return response
+    }
+
+    public func upload(_ data: Data, contentType: String, accountId: String) async throws -> UploadResponse {
+        let endpoints = try await currentEndpoints()
+        guard let url = endpoints.uploadURL(accountId: accountId) else {
+            throw JMAPError.invalidSession("会话里没有 uploadUrl")
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue(contentType, forHTTPHeaderField: "Content-Type")
+        request.httpBody = data
+        let body = try await perform(request)
+        return try JMAPCoding.decoder.decode(UploadResponse.self, from: body)
+    }
+
+    public func download(accountId: String, blobId: String, name: String, type: String) async throws -> Data {
+        let endpoints = try await currentEndpoints()
+        guard let url = endpoints.downloadURL(accountId: accountId, blobId: blobId, name: name, type: type) else {
+            throw JMAPError.invalidSession("会话里没有 downloadUrl")
+        }
+        return try await perform(URLRequest(url: url))
+    }
+
+    /// Server pushes over EventSource until cancelled or the connection
+    /// drops. Reconnecting is the caller's job.
+    /// Opens the EventSource stream. Stalwart sends nothing until the first
+    /// change or ping (at least 30 s), and URLSession only returns once body
+    /// bytes arrive, so this call can wait that long. The subscription exists
+    /// as soon as the request reaches the server; no change is lost meanwhile.
+    public func stateChanges(ping: Int = 60) async throws -> AsyncThrowingStream<StateChange, Error> {
+        let endpoints = try await currentEndpoints()
+        guard let url = endpoints.eventSourceURL(types: "*", closeAfter: "no", ping: max(ping, 30)) else {
+            throw JMAPError.invalidSession("会话里没有 eventSourceUrl")
+        }
+        var request = URLRequest(url: url)
+        request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+        request.timeoutInterval = TimeInterval(max(ping, 30) * 2 + 15)
+        var header = try await authenticator.authorizationHeader()
+        request.setValue(header, forHTTPHeaderField: "Authorization")
+        var (lines, response) = try await transport.lines(for: request)
+        if response.statusCode == 401, try await authenticator.recoverFromUnauthorized(rejected: header) {
+            header = try await authenticator.authorizationHeader()
+            request.setValue(header, forHTTPHeaderField: "Authorization")
+            (lines, response) = try await transport.lines(for: request)
+        }
+        if response.statusCode == 401 { throw JMAPError.unauthorized }
+        guard (200..<300).contains(response.statusCode) else {
+            throw JMAPError.http(status: response.statusCode, problem: nil)
+        }
+        let source = lines
+        return AsyncThrowingStream { continuation in
+            let task = Task {
+                var parser = EventSourceParser()
+                do {
+                    for try await line in source {
+                        guard let event = parser.feed(line), event.event == "state" else { continue }
+                        if let change = try? JMAPCoding.decoder.decode(StateChange.self, from: Data(event.data.utf8)) {
+                            continuation.yield(change)
+                        }
+                    }
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: error)
+                }
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+
+    /// Sends a request with credentials, retrying once if the authenticator
+    /// can recover from a 401.
+    private func perform(_ original: URLRequest) async throws -> Data {
+        var request = original
+        var header = try await authenticator.authorizationHeader()
+        request.setValue(header, forHTTPHeaderField: "Authorization")
+        var (data, response) = try await send(request)
+        if response.statusCode == 401, try await authenticator.recoverFromUnauthorized(rejected: header) {
+            header = try await authenticator.authorizationHeader()
+            request.setValue(header, forHTTPHeaderField: "Authorization")
+            (data, response) = try await send(request)
+        }
+        switch response.statusCode {
+        case 200..<300:
+            return data
+        case 401:
+            throw JMAPError.unauthorized
+        default:
+            let problem = try? JMAPCoding.decoder.decode(ProblemDetails.self, from: data)
+            throw JMAPError.http(status: response.statusCode, problem: problem)
+        }
+    }
+
+    private func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        do {
+            return try await transport.data(for: request)
+        } catch let error as JMAPError {
+            throw error
+        } catch let error as URLError {
+            throw JMAPError.transport(Self.describe(error))
+        }
+    }
+
+    public static func describe(_ error: URLError) -> String {
+        switch error.code {
+        case .notConnectedToInternet, .networkConnectionLost: return "没有网络连接"
+        case .cannotFindHost, .dnsLookupFailed: return "找不到这台服务器"
+        case .cannotConnectToHost: return "连不上服务器"
+        case .timedOut: return "服务器没有响应"
+        case .secureConnectionFailed, .serverCertificateUntrusted, .serverCertificateHasBadDate,
+            .serverCertificateNotYetValid, .serverCertificateHasUnknownRoot:
+            return "服务器的 HTTPS 证书有问题"
+        case .cancelled: return "已取消"
+        default: return error.localizedDescription
+        }
+    }
+}

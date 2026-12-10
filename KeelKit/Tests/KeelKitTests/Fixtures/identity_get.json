@@ -1,0 +1,15 @@
+{
+  "methodResponses": [
+    [
+      "Identity/get",
+      {
+        "accountId": "d333333",
+        "list": [],
+        "notFound": [],
+        "state": "n"
+      },
+      "i"
+    ]
+  ],
+  "sessionState": "12a06551"
+}

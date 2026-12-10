@@ -5,6 +5,9 @@
 ## 会话
 
 - 会话资源在 `/jmap/session`。`/.well-known/jmap` 返回 `307` 跳到 `/jmap/session`。客户端先试 `/jmap/session`，失败再试 `/.well-known/jmap`。
+- **不带凭据**请求 `/jmap/session` 也返回 200：有能力列表（含服务器版本），但 `accounts` 为空、`username` 为 `""`。找服务器、确认是不是 Stalwart 就用它，不需要先登录。
+- 凭据错误时返回 401，`Content-Type: application/problem+json`，同时给出 `WWW-Authenticate: Bearer …, resource_metadata=…` 和 `Basic realm="Stalwart Server"`。带了凭据但拿到的会话 `accounts` 为空，也按登录失败处理。
+- Stalwart 会封禁反复认证失败的 IP。凭据错了就停下来让用户改，**不要自动重试**。
 - 会话里的地址都是**相对路径**，要按会话地址解析：
   - `apiUrl`: `/jmap/`
   - `downloadUrl`: `/jmap/download/{accountId}/{blobId}/{name}?accept={type}`
@@ -24,6 +27,8 @@
 | `maxConcurrentRequests` | 4（每个账号） |
 | `maxSizeRequest` | 10 MB |
 | `maxSizeUpload` | 50 MB |
+
+超过 `maxObjectsInGet` / `maxObjectsInSet` 的单个调用整条报 `requestTooLarge`（方法级错误，不是 `notUpdated`）。超长线程、批量操作要按限额拆开。
 
 ## 登录
 
@@ -45,9 +50,19 @@
 
 ## 邮箱
 
+- 转发附件、重新保存草稿时，`Email/set` 新建可以直接用原邮件附件的 `blobId`（`textBody` + `attachments`，服务器自己拼 multipart/mixed），不用重新上传。
 - 新账号默认有：Inbox（`inbox`）、Drafts（`drafts`）、Junk Mail（`junk`）、Sent Items（`sent`）、Deleted Items（`trash`）。**没有归档邮箱**，第一次归档时创建一个 `role: "archive"` 的 Archive。
 - 所有默认邮箱的 `sortOrder` 都是 0，排序要按 role 自己排。
+- `Mailbox/set` 新建邮箱时会忽略 `isSubscribed`，总是 `false`。JMAP 客户端不看订阅状态，所有邮箱都显示。
+- 服务器会给邮件加 `$hasattachment` / `$hasnoattachment` 关键字，界面上不显示它们。
 - `Identity/get` 可能是空的（例如没有邮箱地址的账号）。发信前没有身份时，用账号的邮箱地址 `Identity/set` 建一个。
+
+## 邮件
+
+- 纯文本邮件的 `htmlBody` 里放的是那个 `text/plain` 部分（RFC 8621 的回退规则），渲染时按部分的 `type` 处理，不能假设 `htmlBody` 一定是 HTML。
+- 内嵌图片出现在 `attachments` 里，`disposition: "inline"` 且有 `cid`。附件列表要排除正文里用 `cid:` 引用到的部分。
+- `Email/changes` 传无效的 `sinceState` 时**不报** `cannotCalculateChanges`，而是从头返回所有邮件作为 `created`（`oldState: "n"`）。两种情况都要处理。
+- `Email/query` 不传 `limit` 时默认最多 5000 条，一定要自己传 `limit`。
 
 ## 垃圾邮件训练
 
@@ -62,12 +77,15 @@ Keel 的“标记为垃圾邮件”= 移进 Junk 并加 `$junk`；“不是垃�
 ## 推送
 
 - EventSource：`types=*&closeafter=no&ping=60`（`ping` 最小 30）。事件 `state` 的 data 是 `StateChange`；还有 `ping` 事件。
+  - 连上后不发初始 `state`。第一个变化或第一次 `ping`（要等满一个间隔）之前，正文一个字节都没有；响应头是立刻回的。
+  - URLSession 的 `bytes(for:)` 要等到第一批正文才返回（CI 上实测挂满 60 秒），所以 `stateChanges()` 会一直等到那时。订阅在请求到达服务器时就登记了（`subscribe_push_manager` 在返回响应之前），期间的变化不会丢。
+  - 状态变化有节流（`event_source_throttle`），短时间内的多个变化合成一个 `state` 事件。
 - PushSubscription（RFC 8620）的推送地址必须是公网 https，并且要验证。APNs 不是 Web Push 端点，后台推送需要一个中转服务，暂不做；前台用 EventSource，后台靠后台刷新。
 - `maxSubscriptions` 默认 15，`maxPushSize` 默认 4 KiB。
 
 ## 管理接口
 
-- 能力 `urn:stalwart:jmap`，方法名 `x:<对象>/get|set|query`，例如 `x:AppPassword/get`、`x:AppPassword/set`、`x:SpamTrainingSample/query`。
+- 能力 `urn:stalwart:jmap`（只在账号的 `accountCapabilities` 里，会话顶层的 `capabilities` 里没有），方法名 `x:<对象>/get|set|query`，例如 `x:AppPassword/get`、`x:AppPassword/set`、`x:SpamTrainingSample/query`。
 - 普通用户能用哪些对象还没核实，做“应用密码管理”等功能前先在临时服务器上试。
 
 ## 本地临时服务器
@@ -75,5 +93,6 @@ Keel 的“标记为垃圾邮件”= 移进 Junk 并加 `$junk`；“不是垃�
 `scripts/dev-stalwart.sh start` 用恢复模式起一个 Stalwart：
 
 - 只配置数据存储（`{"@type":"RocksDb","path":…}`），环境变量 `STALWART_RECOVERY_MODE=true`、`STALWART_RECOVERY_MODE_PORT`、`STALWART_RECOVERY_MODE_BIND`、`STALWART_RECOVERY_ADMIN=user:pass`。
-- 只开一个明文 HTTP 端口，JMAP、OAuth 元数据、动态注册都能用；没有 SMTP，所以 `EmailSubmission` 发不出去，发信只能测到建草稿。
-- `admin` 账号没有邮箱地址，`Identity/get` 为空。
+- 只开一个明文 HTTP 端口，JMAP、OAuth 元数据、动态注册、EventSource 都能用；没有 SMTP。
+- `admin` 账号没有邮箱地址，`Identity/get` 为空；`Identity/set` 会返回 `invalidProperties`（“E-mail address not configured for this account.”），所以临时服务器上测不到 `EmailSubmission`。
+- 恢复模式下后台的全文索引不跑，`Email/query` 的 `text`、`from`、`subject` 过滤全部返回空，搜索只能在真实服务器上测。

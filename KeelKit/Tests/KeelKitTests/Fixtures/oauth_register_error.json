@@ -1,0 +1,4 @@
+{
+  "error": "invalid_redirect_uri",
+  "error_description": "Redirect URI must be a loopback (http://127.0.0.1/, http://[::1]/) or a private-use scheme containing a dot."
+}

@@ -1,0 +1,817 @@
+import Foundation
+import JMAP
+import KeelCore
+import Observation
+
+/// A short message at the top of the screen after an action fails.
+struct Toast: Identifiable, Equatable {
+    let id = UUID()
+    let message: String
+}
+
+/// Thrown by actions before the account has connected.
+struct NotConnected: LocalizedError {
+    var errorDescription: String? { "还没连上服务器" }
+}
+
+struct MessageGone: LocalizedError {
+    var errorDescription: String? { "这封邮件已经不在了" }
+}
+
+struct BodyTooLong: LocalizedError {
+    var errorDescription: String? { "服务器没有给出完整正文，无法转发" }
+}
+
+/// The bar that offers to undo the last move.
+struct UndoAction: Identifiable {
+    let id = UUID()
+    let title: String
+    let undo: @MainActor () async -> Void
+    /// Runs when the bar goes away without an undo (deferred deletes).
+    var commit: (@MainActor () async -> Void)?
+}
+
+/// Everything one signed-in account shows: mailboxes, lists, and the actions
+/// on them. Actions change the local state first and then the server; a
+/// failure puts the old state back and shows a toast.
+@Observable
+@MainActor
+final class AccountModel {
+    private(set) var config: AccountConfig
+    let store: AccountStore
+    let cache: MailCache
+    let outbox: DraftOutbox
+
+    private(set) var service: MailService?
+    private(set) var mailboxes: [Mailbox] = []
+    private(set) var nodes: [MailboxNode] = []
+    private(set) var pages: [String: EmailPage] = [:]
+    private(set) var loading: Set<String> = []
+    private(set) var identities: [Identity] = []
+    private(set) var quotas: [Quota] = []
+    private(set) var lastSync: Date?
+
+    /// Shown in place when the server cannot be reached.
+    private(set) var connectionError: String?
+    /// The stored credentials stopped working; the user has to sign in again.
+    private(set) var needsSignIn = false
+
+    /// Drafts written while the server was out of reach, oldest first.
+    private(set) var pendingDrafts: [PendingDraft] = []
+
+    var toast: Toast?
+    var undo: UndoAction?
+
+    /// Mailboxes on screen, refreshed when the server pushes a change. Counted,
+    /// since several views (iPad windows) can show the same one.
+    private var visibleCounts: [String: Int] = [:]
+    private var visible: Set<String> { Set(visibleCounts.keys) }
+    private var threadCache: [String: [Email]] = [:]
+    private var pushTask: Task<Void, Never>?
+    private var connectTask: Task<Void, Never>?
+    /// The next try after connecting failed (offline at launch, server away).
+    private var reconnectTask: Task<Void, Never>?
+    private var reconnectDelay: Double = 2
+    private var refreshTask: Task<Void, Never>?
+    private var undoTimer: Task<Void, Never>?
+    private var isActive = false
+    /// Windows in the foreground (iPad can show several). The push
+    /// connection stays up while any of them is.
+    private var activeScenes: Set<UUID> = []
+    private var isFlushingDrafts = false
+    /// Drafts were kept while a flush ran; it goes round once more.
+    private var flushAgain = false
+    private var announceAgain = false
+    /// A push said emails changed; the next refresh reloads the lists too.
+    private var listsChanged = false
+    private var pushGeneration = 0
+    /// Lists asked to refresh while already loading; they load once more.
+    private var reloadAfterLoading: Set<String> = []
+    /// Device copies that reached the server, and the draft each became.
+    private var uploadedDrafts: [UUID: String] = [:]
+
+    init(config: AccountConfig, store: AccountStore) {
+        self.config = config
+        self.store = store
+        cache = MailCache(directory: AccountStore.defaultDirectory(), accountId: config.id)
+        outbox = DraftOutbox(directory: AccountStore.defaultDirectory(), accountId: config.id)
+        pendingDrafts = outbox.load()
+        if let snapshot = cache.load() {
+            mailboxes = snapshot.mailboxes
+            nodes = MailboxTree.nodes(snapshot.mailboxes)
+            pages = snapshot.pages
+            lastSync = snapshot.savedAt
+        }
+    }
+
+    // MARK: Lifecycle
+
+    /// Connects (once) and keeps a push connection while a window is active.
+    func setActive(_ active: Bool, scene: UUID) {
+        if active {
+            activeScenes.insert(scene)
+        } else {
+            activeScenes.remove(scene)
+        }
+        let anyActive = !activeScenes.isEmpty
+        guard anyActive != isActive else { return }
+        isActive = anyActive
+        if anyActive {
+            // Credentials were rejected: nothing automatic until the user
+            // signs in again. Retrying them on every return to the app gets
+            // the address banned (docs/STALWART.md), the new sign-in too.
+            guard !needsSignIn else { return }
+            if service == nil {
+                connect()
+            } else {
+                startPush()
+                Task { await refreshAll() }
+            }
+        } else {
+            pushTask?.cancel()
+            pushTask = nil
+            reconnectTask?.cancel()
+            reconnectTask = nil
+        }
+    }
+
+    func connect() {
+        guard connectTask == nil else { return }
+        reconnectTask?.cancel()
+        reconnectTask = nil
+        connectTask = Task {
+            defer { connectTask = nil }
+            do {
+                let service = try await MailService.connect(config, store: store)
+                self.service = service
+                connectionError = nil
+                needsSignIn = false
+                reconnectDelay = 2
+                await refreshAll()
+                if isActive { startPush() }
+                identities = (try? await service.identities()) ?? []
+                quotas = (try? await service.quotas()) ?? []
+            } catch JMAPError.unauthorized {
+                // Final: retrying wrong credentials gets the address banned.
+                needsSignIn = true
+            } catch {
+                connectionError = error.localizedDescription
+                scheduleReconnect()
+            }
+        }
+    }
+
+    /// Tries again later, backing off, while a window is in the foreground.
+    private func scheduleReconnect() {
+        guard isActive, reconnectTask == nil else { return }
+        let delay = reconnectDelay
+        reconnectDelay = min(reconnectDelay * 2, 60)
+        reconnectTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(delay))
+            guard let self, !Task.isCancelled else { return }
+            self.reconnectTask = nil
+            if self.isActive, self.service == nil, !self.needsSignIn { self.connect() }
+        }
+    }
+
+    /// Pull to refresh. Not connected yet (the first tries failed): connect
+    /// now, which refreshes everything once it works.
+    func pullToRefresh(_ mailboxId: String? = nil) async {
+        guard service != nil else {
+            guard !needsSignIn else { return }
+            reconnectDelay = 2
+            connect()
+            await connectTask?.value
+            return
+        }
+        if let mailboxId {
+            await refreshList(mailboxId)
+        } else {
+            await refreshMailboxes()
+        }
+    }
+
+    /// Signed in again (same account, new credentials): start over with
+    /// them. The cache and the drafts kept on the device stay.
+    func reconnect(with config: AccountConfig) {
+        self.config = config
+        pushTask?.cancel()
+        pushTask = nil
+        service = nil
+        needsSignIn = false
+        connectionError = nil
+        connect()
+    }
+
+    func stop() {
+        pushTask?.cancel()
+        connectTask?.cancel()
+        reconnectTask?.cancel()
+        refreshTask?.cancel()
+        undoTimer?.cancel()
+    }
+
+    private func startPush() {
+        pushTask?.cancel()
+        guard let service, !needsSignIn else { return }
+        pushTask = Task { [weak self] in
+            var delay: Double = 2
+            while !Task.isCancelled {
+                do {
+                    let stream = try await service.stateChanges()
+                    delay = 2
+                    for try await change in stream {
+                        self?.handle(change)
+                    }
+                } catch JMAPError.unauthorized {
+                    self?.needsSignIn = true
+                    return
+                } catch {
+                    // Dropped connection: back off and reconnect.
+                }
+                try? await Task.sleep(for: .seconds(delay))
+                delay = min(delay * 2, 60)
+                // A refresh meanwhile found the credentials rejected.
+                guard !Task.isCancelled, self?.needsSignIn == false else { return }
+                await self?.refreshAll()
+            }
+        }
+    }
+
+    private func handle(_ change: StateChange) {
+        guard let service, let types = change.changed[service.accountId] else { return }
+        let mailboxChanged = types["Mailbox"] != nil
+        let emailChanged = types["Email"] != nil || types["Thread"] != nil
+        guard mailboxChanged || emailChanged else { return }
+        if emailChanged {
+            threadCache.removeAll()
+            listsChanged = true
+        }
+        // Pushes come in bursts: wait for a quiet moment, then refresh once
+        // for everything that changed in between. Not cancelled midway, so a
+        // half-done refresh never shows up as a connection error.
+        pushGeneration += 1
+        let generation = pushGeneration
+        refreshTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(300))
+            guard let self, generation == self.pushGeneration else { return }
+            let lists = self.listsChanged
+            self.listsChanged = false
+            await self.refreshMailboxes()
+            if lists {
+                for id in self.visible { await self.refreshList(id) }
+            }
+        }
+    }
+
+    func refreshAll() async {
+        // Pushes missed while away (no push, or reconnecting) may have
+        // changed any conversation.
+        threadCache.removeAll()
+        await flushDrafts(announce: false)
+        await refreshMailboxes()
+        for id in visible { await refreshList(id) }
+    }
+
+    // MARK: Mailboxes
+
+    var inbox: Mailbox? { mailbox(role: .inbox) }
+
+    func mailbox(role: MailboxRole) -> Mailbox? {
+        mailboxes.first { $0.role == role.rawValue }
+    }
+
+    func mailbox(id: String?) -> Mailbox? {
+        guard let id else { return nil }
+        return mailboxes.first { $0.id == id }
+    }
+
+    func refreshMailboxes() async {
+        guard let service else { return }
+        do {
+            mailboxes = try await service.fetchMailboxes()
+            nodes = MailboxTree.nodes(mailboxes)
+            lastSync = Date()
+            connectionError = nil
+            persist()
+        } catch {
+            handleBackground(error)
+        }
+    }
+
+    // MARK: Lists
+
+    func page(_ mailboxId: String) -> EmailPage? { pages[mailboxId] }
+
+    func isLoading(_ mailboxId: String) -> Bool { loading.contains(mailboxId) }
+
+    func beginShowing(_ mailboxId: String) {
+        visibleCounts[mailboxId, default: 0] += 1
+    }
+
+    func endShowing(_ mailboxId: String) {
+        guard let count = visibleCounts[mailboxId] else { return }
+        visibleCounts[mailboxId] = count > 1 ? count - 1 : nil
+    }
+
+    func refreshList(_ mailboxId: String) async {
+        guard let service else { return }
+        // Already loading: load once more afterwards, so a change pushed in
+        // the meantime still shows up.
+        guard !loading.contains(mailboxId) else {
+            reloadAfterLoading.insert(mailboxId)
+            return
+        }
+        loading.insert(mailboxId)
+        defer { loading.remove(mailboxId) }
+        repeat {
+            reloadAfterLoading.remove(mailboxId)
+            let loaded = pages[mailboxId]?.emails.count ?? 0
+            do {
+                let page = try await service.emails(in: mailboxId, limit: max(50, min(loaded, 200)))
+                pages[mailboxId] = page
+                lastSync = Date()
+                persist()
+            } catch {
+                handleBackground(error)
+                return
+            }
+        } while reloadAfterLoading.contains(mailboxId)
+    }
+
+    func loadMore(_ mailboxId: String) async {
+        guard let service, let current = pages[mailboxId], current.hasMore, !loading.contains(mailboxId) else { return }
+        loading.insert(mailboxId)
+        defer { loading.remove(mailboxId) }
+        do {
+            let next = try await service.emails(in: mailboxId, position: current.emails.count)
+            var merged = current
+            let known = Set(current.emails.map(\.id))
+            merged.emails += next.emails.filter { !known.contains($0.id) }
+            merged.threadCounts.merge(next.threadCounts) { _, new in new }
+            merged.total = next.total
+            pages[mailboxId] = merged
+        } catch {
+            handleBackground(error)
+        }
+        if reloadAfterLoading.contains(mailboxId) {
+            loading.remove(mailboxId)
+            await refreshList(mailboxId)
+        }
+    }
+
+    func search(_ text: String, position: Int = 0) async throws -> EmailPage {
+        guard let service else { throw NotConnected() }
+        return try await service.search(text, in: nil, position: position)
+    }
+
+    // MARK: Reading
+
+    func thread(_ threadId: String) async throws -> [Email] {
+        if let cached = threadCache[threadId] { return cached }
+        guard let service else { throw NotConnected() }
+        let emails = try await service.thread(threadId)
+        threadCache[threadId] = emails
+        return emails
+    }
+
+    /// One email with its body, for opening a draft in the composer.
+    func fullEmail(_ id: String) async throws -> Email? {
+        guard let service else { throw NotConnected() }
+        return try await service.email(id, completeBodies: true)
+    }
+
+    func blob(id: String, name: String, type: String) async throws -> Data {
+        guard let service else { throw NotConnected() }
+        return try await service.blob(id: id, name: name, type: type)
+    }
+
+    /// Writes an attachment to a temporary file for Quick Look.
+    func file(for part: EmailBodyPart) async throws -> URL {
+        guard let service else { throw NotConnected() }
+        let data = try await service.blob(part)
+        let directory = FileManager.default.temporaryDirectory.appending(path: part.blobId ?? UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let name = (part.name?.isEmpty == false ? part.name! : "附件").replacingOccurrences(of: "/", with: "-")
+        let url = directory.appending(path: name)
+        try data.write(to: url, options: .atomic)
+        return url
+    }
+
+    // MARK: Actions
+
+    /// Marks emails read or unread. `ids` are the emails, `rowId` the list row.
+    /// False when not connected: nothing changes, and the user is told.
+    @discardableResult
+    func setSeen(_ seen: Bool, threadOf email: Email, in mailboxId: String?) -> Bool {
+        guard canChange() else { return false }
+        updateRows(threadId: email.threadId) { $0.keywords[Keyword.seen] = seen ? true : nil }
+        adjustUnread(mailboxId, by: seen ? -1 : 1)
+        perform(failure: "没能标记") { service in
+            let ids = try await service.emailIds(inThread: email.threadId, mailbox: nil)
+            try await service.setKeyword(Keyword.seen, to: seen, on: ids)
+        }
+        return true
+    }
+
+    /// Marks just these emails read, quietly (opening a thread).
+    func markRead(_ emails: [Email]) {
+        let unread = emails.filter { !$0.isSeen }
+        // Offline: stays unread, and opening it again once connected marks it.
+        guard !unread.isEmpty, service != nil else { return }
+        for email in unread {
+            updateRows(threadId: email.threadId) { $0.keywords[Keyword.seen] = true }
+        }
+        perform(failure: nil) { service in
+            try await service.setKeyword(Keyword.seen, to: true, on: unread.map(\.id))
+        }
+    }
+
+    /// False when not connected: nothing changes, and the user is told.
+    @discardableResult
+    func setFlagged(_ flagged: Bool, _ email: Email) -> Bool {
+        guard canChange() else { return false }
+        updateRows(threadId: email.threadId) { $0.keywords[Keyword.flagged] = flagged ? true : nil }
+        threadCache[email.threadId] = nil
+        perform(failure: "没能加旗标") { service in
+            try await service.setKeyword(Keyword.flagged, to: flagged, on: [email.id])
+        }
+        return true
+    }
+
+    @discardableResult
+    func archive(_ email: Email, from mailboxId: String) -> Task<Void, Never>? {
+        moveRow(email, from: mailboxId, title: "已归档") { service, ids in
+            try await service.archive(ids, from: mailboxId)
+        }
+    }
+
+    /// Nil when deleting from Trash: that waits for the undo bar to go.
+    @discardableResult
+    func trash(_ email: Email, from mailboxId: String) -> Task<Void, Never>? {
+        if mailbox(id: mailboxId)?.role == MailboxRole.trash.rawValue {
+            deleteForever(email, from: mailboxId)
+            return nil
+        }
+        return moveRow(email, from: mailboxId, title: "已移到废纸篓") { service, ids in
+            try await service.trash(ids, from: mailboxId) ?? mailboxId
+        }
+    }
+
+    @discardableResult
+    func markJunk(_ email: Email, from mailboxId: String) -> Task<Void, Never>? {
+        moveRow(email, from: mailboxId, title: "已标记为垃圾邮件") { service, ids in
+            try await service.markJunk(ids, from: mailboxId)
+        }
+    }
+
+    @discardableResult
+    func markNotJunk(_ email: Email, from mailboxId: String) -> Task<Void, Never>? {
+        moveRow(email, from: mailboxId, title: "已移回收件箱") { service, ids in
+            try await service.markNotJunk(ids, from: mailboxId)
+        }
+    }
+
+    @discardableResult
+    func move(_ email: Email, from mailboxId: String, to target: Mailbox) -> Task<Void, Never>? {
+        moveRow(email, from: mailboxId, title: "已移到“\(MailboxTree.title(for: target))”") { service, ids in
+            try await service.move(ids, from: mailboxId, to: target.id)
+            return target.id
+        }
+    }
+
+    /// Removes the row now, moves the thread's emails on the server, and
+    /// offers to move them back. The task ends once the server has it.
+    private func moveRow(
+        _ email: Email, from mailboxId: String, title: String,
+        action: @escaping (MailService, [String]) async throws -> String
+    ) -> Task<Void, Never>? {
+        guard canChange(), let service else { return nil }
+        let restore = removeRow(email, from: mailboxId)
+        return Task {
+            do {
+                let ids = try await service.emailIds(inThread: email.threadId, mailbox: mailboxId)
+                let target = try await action(service, ids.isEmpty ? [email.id] : ids)
+                Feedback.success()
+                offerUndo(title) { [weak self] in
+                    restore()
+                    do {
+                        try await service.move(ids, from: target, to: mailboxId)
+                    } catch {
+                        self?.show(error)
+                    }
+                    await self?.refreshList(mailboxId)
+                }
+                await refreshMailboxes()
+            } catch {
+                restore()
+                show(error)
+            }
+        }
+    }
+
+    /// Deleting from Trash is final, so it waits until the undo bar is gone.
+    private func deleteForever(_ email: Email, from mailboxId: String) {
+        guard canChange(), let service else { return }
+        let restore = removeRow(email, from: mailboxId)
+        offerUndo(
+            "已删除",
+            undo: { restore() },
+            commit: { [weak self] in
+                do {
+                    let ids = try await service.emailIds(inThread: email.threadId, mailbox: mailboxId)
+                    try await service.destroy(ids)
+                    await self?.refreshMailboxes()
+                } catch {
+                    restore()
+                    self?.show(error)
+                }
+            })
+    }
+
+    private func offerUndo(
+        _ title: String, undo: @escaping @MainActor () async -> Void, commit: (@MainActor () async -> Void)? = nil
+    ) {
+        let previous = self.undo
+        undoTimer?.cancel()
+        if let commit = previous?.commit { Task { await commit() } }
+        let action = UndoAction(title: title, undo: undo, commit: commit)
+        self.undo = action
+        undoTimer = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(4))
+            guard !Task.isCancelled, let self, self.undo?.id == action.id else { return }
+            self.undo = nil
+            await action.commit?()
+        }
+    }
+
+    func performUndo() {
+        guard let action = undo else { return }
+        undoTimer?.cancel()
+        undo = nil
+        Task { await action.undo() }
+    }
+
+    func dismissUndo() {
+        guard let action = undo else { return }
+        undoTimer?.cancel()
+        undo = nil
+        Task { await action.commit?() }
+    }
+
+    // MARK: Sending
+
+    var defaultIdentity: Identity? {
+        identities.first { $0.email.caseInsensitiveCompare(config.email) == .orderedSame } ?? identities.first
+    }
+
+    var myAddresses: Set<String> {
+        Set([config.email.lowercased()] + identities.map { $0.email.lowercased() })
+    }
+
+    func newMessage() -> OutgoingMessage {
+        let identity = defaultIdentity
+        return OutgoingMessage(
+            identityId: identity?.id,
+            from: identity?.address ?? EmailAddress(name: config.displayName, email: config.email))
+    }
+
+    func reply(_ kind: ReplyKind, to email: Email) -> OutgoingMessage {
+        var message = ReplyComposer.draft(kind, to: email, from: defaultIdentity, myAddresses: myAddresses)
+        if message.from.email.isEmpty {
+            message.from = EmailAddress(name: config.displayName, email: config.email)
+        }
+        return message
+    }
+
+    /// A reply or forward built from the whole body. The reader's copy is
+    /// cut at 1 MB, and a forward made from it would send only that part.
+    func replyWithFullBody(_ kind: ReplyKind, to email: Email) async throws -> OutgoingMessage {
+        guard email.hasTruncatedBody else { return reply(kind, to: email) }
+        guard let full = try await fullEmail(email.id) else { throw MessageGone() }
+        // A quote can be cut short; a forward cannot.
+        if kind == .forward, full.hasTruncatedBody { throw BodyTooLong() }
+        return reply(kind, to: full)
+    }
+
+    /// A saved draft as a message to keep writing.
+    func resume(_ draft: Email) -> OutgoingMessage {
+        var message = ReplyComposer.resume(draft, identities: identities)
+        if message.from.email.isEmpty {
+            message.from = defaultIdentity?.address ?? EmailAddress(name: config.displayName, email: config.email)
+            message.identityId = defaultIdentity?.id
+        }
+        return message
+    }
+
+    /// `draftId` is the server draft the composer opened, `pendingId` the
+    /// device copy it came from, if any.
+    func send(_ message: OutgoingMessage, replacingDraft draftId: String?, pending pendingId: UUID?) async throws {
+        guard let service else { throw NotConnected() }
+        let replaced = serverDraftId(draftId, pending: pendingId)
+        do {
+            try await service.send(message, replacingDraft: replaced)
+        } catch MailError.notSubmitted(let reason, let saved?) {
+            // Saved to Drafts but not sent: that copy is the one to replace
+            // from now on.
+            settleDeviceCopy(pendingId, replaced: replaced, now: saved)
+            throw MailError.notSubmitted(reason: reason, draftId: saved)
+        }
+        settleDeviceCopy(pendingId, replaced: replaced, now: nil)
+        Feedback.success()
+        threadCache.removeAll()
+        Task { await refreshAll() }
+    }
+
+    // MARK: Drafts
+
+    /// Leaving the composer: the draft goes to the device first, then to
+    /// the server, so nothing typed is lost when the server is out of reach.
+    func keepDraft(_ message: OutgoingMessage, replacing draftId: String?, pending pendingId: UUID?) {
+        let draft = PendingDraft(
+            id: pendingId ?? UUID(), message: message, replacing: serverDraftId(draftId, pending: pendingId))
+        pendingDrafts.removeAll { $0.id == draft.id }
+        pendingDrafts.append(draft)
+        persistDrafts()
+        Task { await flushDrafts(announce: true) }
+    }
+
+    /// The server draft a composer replaces: the one it opened, unless its
+    /// device copy has been saved to the server since.
+    func serverDraftId(_ draftId: String?, pending pendingId: UUID?) -> String? {
+        pendingId.flatMap { uploadedDrafts[$0] } ?? draftId
+    }
+
+    /// The composer's message reached the server, sent or saved as `newer`:
+    /// its device copy is out of date, and so is a copy of that saved while
+    /// the message was on its way.
+    private func settleDeviceCopy(_ pendingId: UUID?, replaced: String?, now newer: String?) {
+        guard let pendingId else { return }
+        discardPendingDraft(pendingId)
+        if let uploaded = uploadedDrafts[pendingId], uploaded != replaced, let service {
+            Task { try? await service.destroy([uploaded]) }
+        }
+        uploadedDrafts[pendingId] = newer
+    }
+
+    /// Drops a draft kept on the device: it was sent, or emptied.
+    func discardPendingDraft(_ id: UUID?) {
+        guard let id, pendingDrafts.contains(where: { $0.id == id }) else { return }
+        pendingDrafts.removeAll { $0.id == id }
+        persistDrafts()
+    }
+
+    /// Saves the drafts kept on the device to the server, oldest first.
+    func flushDrafts(announce: Bool) async {
+        guard !pendingDrafts.isEmpty else { return }
+        guard !isFlushingDrafts else {
+            // The pass under way goes round once more when it is done.
+            flushAgain = true
+            announceAgain = announceAgain || announce
+            return
+        }
+        guard let service else {
+            if announce { toast = Toast(message: Self.keptOnDevice) }
+            return
+        }
+        isFlushingDrafts = true
+        defer { isFlushingDrafts = false }
+        var announce = announce
+        var saved = false
+        var refused: Error?
+        repeat {
+            flushAgain = false
+            announce = announce || announceAgain
+            announceAgain = false
+            for draft in pendingDrafts {
+                let serverId: String
+                do {
+                    serverId = try await service.saveDraft(draft.message, replacing: draft.replacing)
+                } catch JMAPError.unauthorized {
+                    needsSignIn = true
+                    return
+                } catch let error as MailError {
+                    // Refused for good: it stays on the device, where it can be
+                    // opened and copied. The others still go.
+                    refused = error
+                    continue
+                } catch {
+                    if announce || announceAgain { toast = Toast(message: Self.keptOnDevice) }
+                    return
+                }
+                guard let index = pendingDrafts.firstIndex(where: { $0.id == draft.id }) else {
+                    // Sent or emptied while this copy was on its way: not wanted.
+                    try? await service.destroy([serverId])
+                    continue
+                }
+                uploadedDrafts[draft.id] = serverId
+                saved = true
+                if pendingDrafts[index] == draft {
+                    pendingDrafts.remove(at: index)
+                } else {
+                    // Edited again while saving: the newer copy replaces this one.
+                    pendingDrafts[index].replacing = serverId
+                }
+                persistDrafts()
+            }
+        } while flushAgain
+        if let refused {
+            if announce { show(refused) }
+        } else if announce, saved {
+            toast = Toast(message: "已存为草稿")
+        }
+        if saved, let drafts = mailbox(role: .drafts)?.id, visible.contains(drafts) {
+            await refreshList(drafts)
+        }
+    }
+
+    private static let keptOnDevice = "没连上服务器，草稿先存在这台设备上，连上后会自动存进草稿箱"
+
+    private func persistDrafts() {
+        do {
+            try outbox.save(pendingDrafts)
+        } catch {
+            Feedback.warning()
+            toast = Toast(message: "草稿没能存到这台设备上：\(error.localizedDescription)")
+        }
+    }
+
+    // MARK: Helpers
+
+    /// Changes go straight to the server; offline (cached rows, no session)
+    /// they would only show here and vanish on the next refresh.
+    private func canChange() -> Bool {
+        guard service == nil else { return true }
+        show(NotConnected())
+        return false
+    }
+
+    private func perform(failure: String?, _ work: @escaping (MailService) async throws -> Void) {
+        guard let service else { return }
+        Task {
+            do {
+                try await work(service)
+                await refreshMailboxes()
+            } catch {
+                if failure != nil { show(error) }
+                for id in visible { await refreshList(id) }
+            }
+        }
+    }
+
+    private func updateRows(threadId: String, _ change: (inout Email) -> Void) {
+        for (mailboxId, var page) in pages {
+            var changed = false
+            for index in page.emails.indices where page.emails[index].threadId == threadId {
+                change(&page.emails[index])
+                changed = true
+            }
+            if changed { pages[mailboxId] = page }
+        }
+    }
+
+    /// Takes a row out of a list and returns how to put it back.
+    private func removeRow(_ email: Email, from mailboxId: String) -> @MainActor () -> Void {
+        guard var page = pages[mailboxId], let index = page.emails.firstIndex(where: { $0.id == email.id }) else {
+            return {}
+        }
+        let removed = page.emails.remove(at: index)
+        page.total = page.total.map { max($0 - 1, 0) }
+        pages[mailboxId] = page
+        return { [weak self] in
+            guard let self, var page = self.pages[mailboxId], !page.emails.contains(where: { $0.id == removed.id })
+            else { return }
+            page.emails.insert(removed, at: min(index, page.emails.count))
+            page.total = page.total.map { $0 + 1 }
+            self.pages[mailboxId] = page
+        }
+    }
+
+    private func adjustUnread(_ mailboxId: String?, by delta: Int) {
+        guard let mailboxId, let index = mailboxes.firstIndex(where: { $0.id == mailboxId }) else { return }
+        mailboxes[index].unreadEmails = max(0, mailboxes[index].unreadEmails + delta)
+        nodes = MailboxTree.nodes(mailboxes)
+    }
+
+    func show(_ error: Error) {
+        if case JMAPError.unauthorized = error {
+            needsSignIn = true
+            return
+        }
+        Feedback.warning()
+        toast = Toast(message: error.localizedDescription)
+    }
+
+    /// Background work fails quietly: the status line says so, no toast.
+    private func handleBackground(_ error: Error) {
+        if case JMAPError.unauthorized = error {
+            needsSignIn = true
+        } else {
+            connectionError = error.localizedDescription
+        }
+    }
+
+    private func persist() {
+        cache.save(MailSnapshot(mailboxes: mailboxes, pages: pages, savedAt: lastSync ?? Date()))
+    }
+}

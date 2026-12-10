@@ -1,0 +1,25 @@
+{
+  "methodResponses": [
+    [
+      "Email/changes",
+      {
+        "accountId": "d333333",
+        "created": [
+          "eaaaaab",
+          "eaaaaac",
+          "maaaaad",
+          "qaaaaae",
+          "uaaaaaf"
+        ],
+        "destroyed": [],
+        "hasMoreChanges": false,
+        "newState": "saq",
+        "oldState": "n",
+        "updated": [],
+        "updatedProperties": null
+      },
+      "c"
+    ]
+  ],
+  "sessionState": "12a06551"
+}
