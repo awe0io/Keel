@@ -331,13 +331,23 @@ struct AdminListView: View {
         guard let view else { return }
         do {
             try await model.service.destroy(view.objectName, ids: targets)
-            for id in targets { model.unsaved[UnsavedAdminEdit.key(viewName, id)] = nil }
             ids.removeAll { targets.contains($0) }
             if let current = total { total = max(0, current - targets.count) }
             Feedback.success()
+            await forget(targets)
         } catch {
             Feedback.warning()
             self.error = error.localizedDescription
+        }
+    }
+
+    /// Deleted items are not listed as unsaved, even when a save of one
+    /// was still on its way (and fails now that the item is gone).
+    private func forget(_ deleted: [String]) async {
+        for id in deleted {
+            let key = UnsavedAdminEdit.key(viewName, id)
+            await model.writes[key]?.value
+            model.unsaved[key] = nil
         }
     }
 
@@ -360,7 +370,7 @@ struct AdminListView: View {
             switch action.kind {
             case .delete:
                 try await model.service.destroy(view.objectName, ids: all)
-                for id in all { model.unsaved[UnsavedAdminEdit.key(viewName, id)] = nil }
+                await forget(all)
             case .setProperty: try await model.service.update(view.objectName, ids: all, action.properties)
             default: return
             }

@@ -92,10 +92,9 @@ struct AdminFormView: View {
     @State private var saveError: String?
     @State private var saveTask: Task<Void, Never>?
     @State private var isSaving = false
-    /// A save that renumbers a list is on its way; lists wait for it.
-    @State private var renumbering = false
-    /// Saved, but the server's new numbering could not be read: nothing
-    /// more is sent until the item is read again.
+    /// Saved, but the server's copy could not be read back (its new list
+    /// numbers, a secret it made): nothing more is sent until the item is
+    /// read again.
     @State private var needsReload = false
     @State private var confirmsDelete = false
     @Environment(\.dismiss) private var dismiss
@@ -138,6 +137,8 @@ struct AdminFormView: View {
                     StatusCard(color: .red, title: needsReload ? "需要重新读取" : "没能存到服务器", detail: saveError)
                     if needsReload {
                         Button("重新读取") { Task { await reload() } }
+                    } else if canUpdate && !isSaving && draft?.isChanged == true {
+                        Button("再存一次") { flush() }
                     }
                 }
                 .listRowBackground(Color.red.opacity(0.12))
@@ -172,7 +173,6 @@ struct AdminFormView: View {
         .onAppear { scheduleSave() }
         .onDisappear { flush() }
         .environment(\.adminSaveNow, AdminSaveNow { flush() })
-        .environment(\.adminRenumbering, renumbering)
         .confirmationDialog("删除后不能恢复。", isPresented: $confirmsDelete, titleVisibility: .visible) {
             Button("删除“\(title)”", role: .destructive) { Task { await delete() } }
         }
@@ -238,13 +238,9 @@ struct AdminFormView: View {
     private func startSaving() {
         guard !isSaving else { return }
         isSaving = true
-        if let draft, AdminDraft.willRenumber(draft.current) { renumbering = true }
         let previous = model.writes[unsavedKey]
         model.writes[unsavedKey] = Task {
-            defer {
-                isSaving = false
-                renumbering = false
-            }
+            defer { isSaving = false }
             await previous?.value
             await save()
         }
@@ -253,12 +249,9 @@ struct AdminFormView: View {
     private func save() async {
         while let view, let draft, draft.isChanged, !needsReload {
             let sent = draft.current
-            let renumbers = AdminDraft.willRenumber(sent)
-            if renumbers { renumbering = true }
             do {
                 try await model.service.update(view.objectName, id: id, draft.patch)
             } catch {
-                renumbering = false
                 Feedback.warning()
                 saveError = error.localizedDescription
                 // Kept by the model, so closing this page does not lose
@@ -272,21 +265,26 @@ struct AdminFormView: View {
             saveError = nil
             model.unsaved[unsavedKey] = nil
             // Take the server's copy (with what it filled in), keeping
-            // edits made meanwhile. A save that renumbered a list kept the
-            // lists locked, so those edits do not depend on old numbers.
+            // edits made meanwhile. A list with an item removed stayed
+            // locked until now, so those edits do not depend on old numbers.
             do {
                 let fresh = try await model.service.get(view.objectName, id: id).objectValue ?? [:]
                 self.draft?.rebase(sent: sent, onto: fresh)
             } catch {
+                // What the server now has is unknown: lists it numbered
+                // afresh, secrets it made (which a later patch of the whole
+                // list would overwrite). Nothing more goes until it is read.
                 self.draft?.original = sent.objectValue ?? [:]
-                if renumbers {
-                    // The new numbering is unknown: a further patch could
-                    // point at the wrong list item.
-                    needsReload = true
-                    saveError = "已保存，但没能读回服务器重新编号后的列表：\(error.localizedDescription)"
+                needsReload = true
+                let message = "已保存，但没能读回服务器上的最新内容：\(error.localizedDescription)"
+                saveError = message
+                // Edits made while this save was out are kept, and go
+                // again on top of what the reload brings.
+                if let latest = self.draft, latest.isChanged {
+                    model.unsaved[unsavedKey] = UnsavedAdminEdit(
+                        viewName: viewName, id: id, title: title, draft: latest, error: message)
                 }
             }
-            renumbering = false
         }
     }
 

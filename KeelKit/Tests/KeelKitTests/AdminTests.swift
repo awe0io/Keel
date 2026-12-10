@@ -180,11 +180,14 @@ struct AdminValueTests {
 
     @Test func knowsWhenASaveRenumbersAList() {
         let three: JSONValue = ["0": "a", "1": "b", "2": "c"]
-        #expect(!AdminDraft.willRenumber(["list": three]))
-        #expect(AdminDraft.willRenumber(["list": three.removingListItems(atOffsets: [0])]))
-        #expect(!AdminDraft.willRenumber(["list": three.removingListItems(atOffsets: [2])]))
-        #expect(!AdminDraft.willRenumber(["list": three.appendingListItem("d")]))
-        #expect(AdminDraft.willRenumber(["outer": ["inner": ["0": "a", "2": "c"]]]))
+        #expect(!AdminDraft.willRenumber(three))
+        #expect(AdminDraft.willRenumber(three.removingListItems(atOffsets: [0])))
+        #expect(AdminDraft.willRenumber(three.removingListItems(atOffsets: [1])))
+        // The last item goes without moving any other.
+        #expect(!AdminDraft.willRenumber(three.removingListItems(atOffsets: [2])))
+        #expect(!AdminDraft.willRenumber(three.appendingListItem("d")))
+        // Only the list's own keys: not a gapped list inside an item.
+        #expect(!AdminDraft.willRenumber(["0": ["inner": ["0": "a", "2": "c"]]]))
     }
 
     @Test func choosesAccountsFromTheirViews() throws {

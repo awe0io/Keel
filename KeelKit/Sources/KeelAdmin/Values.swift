@@ -307,9 +307,10 @@ public struct AdminDraft: Sendable, Equatable {
 
     /// After `sent` was saved and the server's copy `fresh` read back:
     /// `fresh` becomes the starting point, and edits made since `sent` are
-    /// kept on top of it. List keys must not have moved meanwhile: a save
-    /// that renumbers a list (`willRenumber`) locks editing until it is
-    /// read back, so there are no edits to carry across new numbers.
+    /// kept on top of it. List keys must not have moved meanwhile: a list
+    /// waiting to be numbered afresh (`willRenumber`) cannot be edited
+    /// until it is read back, so there are no edits to carry across.
+    /// Without a read-back the form stops until the item is read again.
     public mutating func rebase(sent: JSONValue, onto fresh: [String: JSONValue]) {
         current = Self.carry(current, sent: sent, fresh: .object(fresh))
         original = fresh
@@ -337,19 +338,14 @@ public struct AdminDraft: Sendable, Equatable {
         return .object(result)
     }
 
-    /// Whether saving `value` makes Stalwart number a list afresh: one has
-    /// gaps in its keys (`{"1": b, "2": c}` after removing item 0).
-    public static func willRenumber(_ value: JSONValue) -> Bool {
-        switch value {
-        case .object(let object):
-            let numbers = object.keys.compactMap { Int($0) }.sorted()
-            if !numbers.isEmpty, numbers.count == object.count, numbers != Array(0..<numbers.count) { return true }
-            return object.values.contains(where: willRenumber)
-        case .array(let items):
-            return items.contains(where: willRenumber)
-        default:
-            return false
-        }
+    /// Whether saving this list makes Stalwart number it afresh: its keys
+    /// have a gap (`{"1": b, "2": c}` after removing item 0). Only this
+    /// list's own keys count: a list inside one of its items is numbered
+    /// on its own, and maps are never renumbered.
+    public static func willRenumber(_ list: JSONValue) -> Bool {
+        guard case .object(let object) = list else { return false }
+        let numbers = object.keys.compactMap { Int($0) }.sorted()
+        return !numbers.isEmpty && numbers.count == object.count && numbers != Array(0..<numbers.count)
     }
 
     /// Takes what the server now has as the new starting point.

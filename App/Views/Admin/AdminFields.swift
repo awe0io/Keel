@@ -17,10 +17,6 @@ private struct AdminSaveNowKey: EnvironmentKey {
     static let defaultValue = AdminSaveNow()
 }
 
-private struct AdminRenumberingKey: EnvironmentKey {
-    static let defaultValue = false
-}
-
 extension EnvironmentValues {
     /// Inside the form for a new item: nested immutable fields can be set.
     var adminCreating: Bool {
@@ -31,13 +27,6 @@ extension EnvironmentValues {
     var adminSaveNow: AdminSaveNow {
         get { self[AdminSaveNowKey.self] }
         set { self[AdminSaveNowKey.self] = newValue }
-    }
-
-    /// A save that renumbers a list is on its way: lists wait for the
-    /// server's new numbers before they can be changed again.
-    var adminRenumbering: Bool {
-        get { self[AdminRenumberingKey.self] }
-        set { self[AdminRenumberingKey.self] = newValue }
     }
 }
 
@@ -761,7 +750,12 @@ struct AdminObjectListEditor: View {
     let editable: Bool
     let maxItems: Int?
     @Environment(\.adminSaveNow) private var saveNow
-    @Environment(\.adminRenumbering) private var renumbering
+
+    /// An item was removed and the server has not numbered the rest
+    /// afresh yet (its keys have a gap until the save is read back). Read
+    /// from the list itself, so it holds from the moment of the removal,
+    /// through a save that fails, and when an unsaved removal is reopened.
+    private var renumbering: Bool { AdminDraft.willRenumber(value) }
 
     /// Changes wait while the server numbers the items afresh.
     private var canChange: Bool { editable && !renumbering }
@@ -770,21 +764,13 @@ struct AdminObjectListEditor: View {
         let items = value.listItems
         let keys = value.listKeys
         List {
-            ForEach(Array(keys.enumerated()), id: \.element) { index, key in
-                NavigationLink {
-                    // By key, not position: an item keeps its key (and its
-                    // secret) when others are removed.
-                    AdminObjectEditor(
-                        model: model, objectName: objectName, title: "第 \(index + 1) 项", value: $value.entry(key),
-                        editable: editable, nullable: false)
-                } label: {
-                    Text(describe(items[index], index: index)).lineLimit(2)
+            Section {
+                rows(items: items, keys: keys)
+            } footer: {
+                if renumbering {
+                    Text("删掉的项还没存到服务器。存好之前，这个列表先不能改。")
                 }
-                // Opening an item binds its key, which is about to change.
-                .disabled(renumbering)
             }
-            .onDelete(perform: canChange ? remove : nil)
-            .onMove(perform: canMove && !renumbering ? move : nil)
         }
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
@@ -812,6 +798,24 @@ struct AdminObjectListEditor: View {
                     description: Text(editable ? "点右上角的“+”添加。" : ""))
             }
         }
+    }
+
+    private func rows(items: [JSONValue], keys: [String]) -> some View {
+        ForEach(Array(keys.enumerated()), id: \.element) { index, key in
+            NavigationLink {
+                // By key, not position: an item keeps its key (and its
+                // secret) when others are removed.
+                AdminObjectEditor(
+                    model: model, objectName: objectName, title: "第 \(index + 1) 项", value: $value.entry(key),
+                    editable: editable, nullable: false)
+            } label: {
+                Text(describe(items[index], index: index)).lineLimit(2)
+            }
+            // Opening an item binds its key, which is about to change.
+            .disabled(renumbering)
+        }
+        .onDelete(perform: canChange ? remove : nil)
+        .onMove(perform: canChange && canMove ? move : nil)
     }
 
     /// The type, then the first filled-in field.
@@ -842,8 +846,9 @@ struct AdminObjectListEditor: View {
         value = value.appendingListItem(schema.newObject(objectName, type: nil))
     }
 
-    /// Saved at once: the server then numbers what is left afresh, and
-    /// the list waits for that before anything else changes in it.
+    /// Saved at once (or, if the form cannot be reached, on its usual
+    /// pause): the server then numbers what is left afresh, and the list
+    /// waits for that before anything else changes in it.
     private func remove(_ offsets: IndexSet) {
         value = value.removingListItems(atOffsets: offsets)
         saveNow()
