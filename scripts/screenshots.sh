@@ -64,6 +64,11 @@ try:
         for item in test.get("attachments", []):
             name = item.get("suggestedHumanReadableName") or item["exportedFileName"]
             name = re.sub(r"_\d+_[0-9A-Fa-f-]{36}(?=\.\w+$)", "", name)
+            # Only the screens the test names; XCTest adds its own debug
+            # descriptions and failure shots.
+            if not re.match(r"(iphone|ipad)-.*\.(png|jpe?g|heic)$", name, re.I):
+                continue
+            name = re.sub(r'[\\/:*?"<>|\r\n]', "-", name)
             shutil.copy(os.path.join(raw, item["exportedFileName"]), os.path.join(out, name))
             copied += 1
 except (OSError, KeyError, TypeError, ValueError) as error:
