@@ -196,3 +196,33 @@ struct JSONValueTests {
         #expect(JMAPCoding.parseDate("2026-12-10T15:30:00+08:00") == JMAPCoding.parseDate("2026-12-10T07:30:00Z"))
     }
 }
+
+@Suite("Cancellation")
+struct CancellationTests {
+    func client(failingWith error: URLError) -> JMAPClient {
+        JMAPClient(
+            sessionURL: fixtureSessionURL, authenticator: BasicAuthenticator(username: "u", password: "p"),
+            transport: MockTransport { _ in throw error })
+    }
+
+    @Test func droppedRequestIsNotAConnectionProblem() async {
+        do {
+            _ = try await client(failingWith: URLError(.cancelled)).fetchSession()
+            Issue.record("expected an error")
+        } catch {
+            #expect(error as? JMAPError == .cancelled)
+            #expect(error.isCancellation)
+        }
+        #expect(CancellationError().isCancellation)
+    }
+
+    @Test func realFailuresStillCount() async {
+        do {
+            _ = try await client(failingWith: URLError(.timedOut)).fetchSession()
+            Issue.record("expected an error")
+        } catch {
+            #expect(error as? JMAPError == .transport("服务器没有响应"))
+            #expect(!error.isCancellation)
+        }
+    }
+}

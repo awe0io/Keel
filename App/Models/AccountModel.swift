@@ -166,6 +166,10 @@ final class AccountModel {
             } catch JMAPError.unauthorized {
                 // Final: retrying wrong credentials gets the address banned.
                 needsSignIn = true
+            } catch let error where error.isCancellation {
+                // Nothing failed. Stopped on purpose (the account went
+                // away): that's it. Dropped some other way: try again.
+                if !Task.isCancelled { scheduleReconnect() }
             } catch {
                 connectionError = error.localizedDescription
                 scheduleReconnect()
@@ -808,6 +812,7 @@ final class AccountModel {
     }
 
     func show(_ error: Error) {
+        guard !error.isCancellation else { return }
         if case JMAPError.unauthorized = error {
             needsSignIn = true
             return
@@ -817,7 +822,10 @@ final class AccountModel {
     }
 
     /// Background work fails quietly: the status line says so, no toast.
+    /// Cancelled work (the screen that asked went away, a pull to refresh
+    /// was interrupted) is not a connection problem and says nothing.
     private func handleBackground(_ error: Error) {
+        guard !error.isCancellation else { return }
         if case JMAPError.unauthorized = error {
             needsSignIn = true
         } else {

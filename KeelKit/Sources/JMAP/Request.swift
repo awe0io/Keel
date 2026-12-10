@@ -158,6 +158,9 @@ public enum JMAPError: Error, Sendable, Equatable {
     case decoding(String)
     case invalidSession(String)
     case transport(String)
+    /// The request was dropped on our side: whoever waited for it went
+    /// away (left the screen, a refresh was interrupted). Not a failure.
+    case cancelled
 }
 
 extension JMAPError: LocalizedError {
@@ -177,6 +180,21 @@ extension JMAPError: LocalizedError {
             return detail
         case .transport(let detail):
             return detail
+        case .cancelled:
+            return "已取消"
+        }
+    }
+}
+
+extension Error {
+    /// Stopped because nobody waits for the answer any more, not because
+    /// the server or the network failed. Nothing to tell the user.
+    public var isCancellation: Bool {
+        switch self {
+        case is CancellationError: return true
+        case JMAPError.cancelled: return true
+        case let error as URLError: return error.code == .cancelled
+        default: return false
         }
     }
 }
