@@ -362,8 +362,10 @@ public struct AdminDraft: Sendable, Equatable {
         return draft
     }
 
+    /// Numbered from 0 without a gap, as the server sends lists; a map or
+    /// a set whose keys are numbers (chat ids) is not.
     private static func isList(_ object: [String: JSONValue]) -> Bool {
-        !object.isEmpty && object.keys.allSatisfy { Int($0) != nil }
+        !object.isEmpty && Set(object.keys) == Set((0..<object.count).map(String.init))
     }
 
     static func removesItems(from before: JSONValue, in after: JSONValue) -> Bool {

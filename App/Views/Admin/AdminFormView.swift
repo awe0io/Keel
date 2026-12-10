@@ -98,6 +98,8 @@ struct AdminFormView: View {
     /// numbers, a secret it made): nothing more is sent until the item is
     /// read again.
     @State private var needsReload = false
+    /// What stopped it was a removal the server may or may not have made.
+    @State private var removalUnknown = false
     @State private var confirmsDelete = false
     @Environment(\.dismiss) private var dismiss
 
@@ -221,8 +223,24 @@ struct AdminFormView: View {
 
     private var unsavedKey: String { UnsavedAdminEdit.key(viewName, id) }
 
+    /// The edits, kept for after the item is read again. A removal the
+    /// server may already have made is left out (the lists stay as they
+    /// were), so it cannot go twice; a removal made since the last save
+    /// went out is kept.
+    private func keepForReload() {
+        guard var kept = draft else { return }
+        if removalUnknown { kept = kept.keepingListsAsTheyWere() }
+        guard kept.isChanged else {
+            model.unsaved[unsavedKey] = nil
+            return
+        }
+        model.unsaved[unsavedKey] = UnsavedAdminEdit(
+            viewName: viewName, id: id, title: title, draft: kept, error: saveError ?? "")
+    }
+
     private func reload() async {
         needsReload = false
+        removalUnknown = false
         saveError = nil
         draft = nil
         await load()
@@ -237,13 +255,11 @@ struct AdminFormView: View {
             // Changed back to what the server has: nothing is left unsaved.
             model.unsaved[unsavedKey] = nil
             if !needsReload { saveError = nil }
-        } else if needsReload, let draft {
+        } else if needsReload {
             // Nothing goes until the item is read again (a field that was
             // being edited commits as it turns read-only): kept, so the
-            // reload carries it. Not a removal whose fate is unknown.
-            model.unsaved[unsavedKey] = UnsavedAdminEdit(
-                viewName: viewName, id: id, title: title, draft: draft.keepingListsAsTheyWere(),
-                error: saveError ?? "")
+            // reload carries it.
+            keepForReload()
         }
         guard canUpdate, !needsReload, draft?.isChanged == true else { return }
         saveTask = Task {
@@ -287,12 +303,9 @@ struct AdminFormView: View {
                     // again after that, the removal is redone by hand.
                     let message = "没能确认删除有没有存上（\(error.localizedDescription)）。重新读取后看看列表，需要的话再删一次。"
                     needsReload = true
+                    removalUnknown = true
                     saveError = message
-                    if let latest = self.draft {
-                        model.unsaved[unsavedKey] = UnsavedAdminEdit(
-                            viewName: viewName, id: id, title: title, draft: latest.keepingListsAsTheyWere(),
-                            error: message)
-                    }
+                    keepForReload()
                     return
                 }
                 saveError = error.localizedDescription
@@ -318,14 +331,10 @@ struct AdminFormView: View {
                 // list would overwrite). Nothing more goes until it is read.
                 self.draft?.original = sent.objectValue ?? [:]
                 needsReload = true
-                let message = "已保存，但没能读回服务器上的最新内容：\(error.localizedDescription)"
-                saveError = message
+                saveError = "已保存，但没能读回服务器上的最新内容：\(error.localizedDescription)"
                 // Edits made while this save was out are kept, and go
                 // again on top of what the reload brings.
-                if let latest = self.draft, latest.isChanged {
-                    model.unsaved[unsavedKey] = UnsavedAdminEdit(
-                        viewName: viewName, id: id, title: title, draft: latest, error: message)
-                }
+                keepForReload()
             }
         }
     }
@@ -514,6 +523,9 @@ struct AdminCreateForm: View {
         // Closed mid-request, a key would be made with its one-time
         // secret shown to no one.
         .interactiveDismissDisabled(isWorking)
+        // Pushed from the list of types (or as an action): no going back
+        // either.
+        .navigationBarBackButtonHidden(isWorking)
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
     }

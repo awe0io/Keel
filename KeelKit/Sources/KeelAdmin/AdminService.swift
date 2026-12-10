@@ -29,8 +29,13 @@ public enum AdminError: Error, LocalizedError, Equatable {
         case is AdminError: return true
         case let error as JMAPError:
             switch error {
-            case .unauthorized, .method: return true
-            case .http(let status, _): return (400..<500).contains(status)
+            case .unauthorized: return true
+            // The server's own failures (RFC 8620 §3.6.2) may come after
+            // some of the request was applied.
+            case .method(let error):
+                return !["serverFail", "serverPartialFail", "serverUnavailable"].contains(error.type)
+            // 408: the request may still have been under way.
+            case .http(let status, _): return (400..<500).contains(status) && status != 408
             default: return false
             }
         default: return false

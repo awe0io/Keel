@@ -203,7 +203,14 @@ struct AdminValueTests {
         var added = AdminDraft(["credentials": three])
         added.current = ["credentials": three.appendingListItem(["name": "d"])]
         #expect(!added.removesListItems)
+        // A map or set with numbers for keys is not a list.
+        var chats = AdminDraft(["chatIds": ["-1001": true, "-1002": true]])
+        chats.current = ["chatIds": ["-1001": true]]
+        #expect(!chats.removesListItems)
         // Only a refusal means nothing was applied.
+        #expect(!AdminError.isRefusal(JMAPError.method(MethodError(type: "serverPartialFail"))))
+        #expect(AdminError.isRefusal(JMAPError.method(MethodError(type: "invalidArguments"))))
+        #expect(!AdminError.isRefusal(JMAPError.http(status: 408, problem: nil)))
         #expect(AdminError.isRefusal(AdminError.rejected(SetError(type: "invalidPatch"))))
         #expect(AdminError.isRefusal(JMAPError.http(status: 400, problem: nil)))
         #expect(!AdminError.isRefusal(JMAPError.transport("The network connection was lost.")))
