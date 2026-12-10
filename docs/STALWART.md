@@ -1,0 +1,79 @@
+# Stalwart 接口笔记
+
+针对 Stalwart 1.2.x 实测和文档整理。改协议相关代码前先看；发现新的行为，补在对应小节里，写清版本。
+
+## 会话
+
+- 会话资源在 `/jmap/session`。`/.well-known/jmap` 返回 `307` 跳到 `/jmap/session`。客户端先试 `/jmap/session`，失败再试 `/.well-known/jmap`。
+- 会话里的地址都是**相对路径**，要按会话地址解析：
+  - `apiUrl`: `/jmap/`
+  - `downloadUrl`: `/jmap/download/{accountId}/{blobId}/{name}?accept={type}`
+  - `uploadUrl`: `/jmap/upload/{accountId}/`
+  - `eventSourceUrl`: `/jmap/eventsource/?types={types}&closeafter={closeafter}&ping={ping}`
+  - WebSocket（`urn:ietf:params:jmap:websocket`）的 `url` 在恢复模式下是 `ws/jmap/ws`，既不是绝对地址也不以 `/` 开头，暂时不用 WebSocket。
+- `urn:ietf:params:jmap:sieve` 的 `implementation` 带服务器版本，例如 `"Stalwart v1.0.0"`，可以用来显示服务器信息。
+- 能力按权限和 OAuth scope 过滤：没权限的能力不会出现在会话里，代码要按会话里实际有的能力决定显示哪些功能。
+
+## 限额（默认值，以会话里 `urn:ietf:params:jmap:core` 为准）
+
+| 项 | 默认 |
+| --- | --- |
+| `maxCallsInRequest` | 16 |
+| `maxObjectsInGet` | 500 |
+| `maxObjectsInSet` | 500 |
+| `maxConcurrentRequests` | 4（每个账号） |
+| `maxSizeRequest` | 10 MB |
+| `maxSizeUpload` | 50 MB |
+
+## 登录
+
+### 应用密码（HTTP Basic）
+
+- JMAP 接受 Basic：用户名是账号名（通常也能用邮箱地址），密码是账号密码或应用密码。开了两步验证的账号只能用应用密码。
+- Bearer 只在 TLS 上被接受；Basic 在明文 HTTP 上也能用（只在本地开发服务器上这样用）。
+
+### OAuth
+
+- 元数据：`/.well-known/oauth-authorization-server`（也有 `/.well-known/openid-configuration`）。
+- 端点：授权 `/login`，令牌 `/auth/token`，设备码 `/auth/device`，注册 `/auth/register`，撤销 `/auth/revoke`。
+- **动态注册**：匿名 `POST /auth/register`，服务器不存任何东西，注册信息编码在返回的 `client_id`（`swc1.` 开头）里。每台服务器注册一次，把 `client_id` 存下来复用即可。
+- **回调地址规则**：公共客户端只能用回环地址（`http://127.0.0.1/<path>`）或**带点的私有 scheme**。`keel://oauth` 会被拒（`invalid_redirect_uri`），Keel 用 `one.darker.keel:/oauth/callback`。
+- PKCE 只支持 `S256`，公共客户端必须带。
+- scope：邮件用 `urn:ietf:params:oauth:scope:mail`，加 `openid`。通讯录、日历以后再加 `…:contacts`、`…:calendars`。`offline_access` 可带可不带，刷新令牌总会给。
+- 令牌：访问令牌默认 1 小时；刷新令牌默认 30 天**空闲**过期，每次刷新都换新的。**重复使用旧的刷新令牌会让整个授权作废**（`invalid_grant`），所以刷新必须串行，新令牌先存进钥匙串再用。
+- 授权响应带 `iss` 参数（`authorization_response_iss_parameter_supported: true`），要校验。
+
+## 邮箱
+
+- 新账号默认有：Inbox（`inbox`）、Drafts（`drafts`）、Junk Mail（`junk`）、Sent Items（`sent`）、Deleted Items（`trash`）。**没有归档邮箱**，第一次归档时创建一个 `role: "archive"` 的 Archive。
+- 所有默认邮箱的 `sortOrder` 都是 0，排序要按 role 自己排。
+- `Identity/get` 可能是空的（例如没有邮箱地址的账号）。发信前没有身份时，用账号的邮箱地址 `Identity/set` 建一个。
+
+## 垃圾邮件训练
+
+Stalwart 根据客户端的操作自动训练，不需要额外接口：
+
+- **记为垃圾**：移进 Junk，或加 `$junk`。
+- **记为正常**：从 Junk 移出（移到 Trash 除外），或加 `$notjunk`、去掉 `$junk`。
+- 删除、移到 Trash 不产生样本。
+
+Keel 的“标记为垃圾邮件”= 移进 Junk 并加 `$junk`；“不是垃圾邮件”= 移回收件箱、加 `$notjunk`、去掉 `$junk`。
+
+## 推送
+
+- EventSource：`types=*&closeafter=no&ping=60`（`ping` 最小 30）。事件 `state` 的 data 是 `StateChange`；还有 `ping` 事件。
+- PushSubscription（RFC 8620）的推送地址必须是公网 https，并且要验证。APNs 不是 Web Push 端点，后台推送需要一个中转服务，暂不做；前台用 EventSource，后台靠后台刷新。
+- `maxSubscriptions` 默认 15，`maxPushSize` 默认 4 KiB。
+
+## 管理接口
+
+- 能力 `urn:stalwart:jmap`，方法名 `x:<对象>/get|set|query`，例如 `x:AppPassword/get`、`x:AppPassword/set`、`x:SpamTrainingSample/query`。
+- 普通用户能用哪些对象还没核实，做“应用密码管理”等功能前先在临时服务器上试。
+
+## 本地临时服务器
+
+`scripts/dev-stalwart.sh start` 用恢复模式起一个 Stalwart：
+
+- 只配置数据存储（`{"@type":"RocksDb","path":…}`），环境变量 `STALWART_RECOVERY_MODE=true`、`STALWART_RECOVERY_MODE_PORT`、`STALWART_RECOVERY_MODE_BIND`、`STALWART_RECOVERY_ADMIN=user:pass`。
+- 只开一个明文 HTTP 端口，JMAP、OAuth 元数据、动态注册都能用；没有 SMTP，所以 `EmailSubmission` 发不出去，发信只能测到建草稿。
+- `admin` 账号没有邮箱地址，`Identity/get` 为空。

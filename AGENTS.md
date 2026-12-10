@@ -1,0 +1,41 @@
+# Keel
+
+专门适配 Stalwart 邮件服务器的 iOS 邮件客户端：原生 SwiftUI，只走 JMAP。Claude Code、Codex、Antigravity 都读这份。
+
+## 产品定位
+
+- 只服务 Stalwart（1.x）。不做 IMAP、不做通用邮箱客户端。Stalwart 有的能力尽量用上：JMAP 推送、OAuth 动态注册、垃圾邮件训练、配额、休假回复、Sieve 规则、应用密码。
+- 中文优先。界面先读 `docs/DESIGN.md`，它优先于全局的 `~/.claude/skills/ui-design/SKILL.md`，两者冲突先指出来。
+- 最低 iOS 18。iOS 26 上悬浮控件用液态玻璃，低版本退回 `ultraThinMaterial`。
+
+## 先看
+
+- `docs/STALWART.md`：Stalwart 的接口细节和坑（会话地址、相对 URL、OAuth 回调规则、默认邮箱、垃圾邮件训练、限额）。改协议相关代码前先看，新发现的坑补进去。
+- `docs/ARCHITECTURE.md`：分层、数据流、同步策略。
+
+## 目录
+
+- `App/`：iOS 应用（SwiftUI）。工程由 `project.yml` 用 XcodeGen 生成，`.xcodeproj` 不进仓库。
+- `KeelKit/`：Swift Package，逻辑尽量放这里，方便测试。
+  - `JMAP`：协议层。会话、请求和回引、标准方法、RFC 8621 模型、EventSource 解析。不依赖 UIKit。
+  - `KeelCore`：找服务器、登录（应用密码 / OAuth）、钥匙串、本地缓存、同步、邮件操作、HTML 正文处理。
+  - `Tests/JMAPTests/Fixtures/`：从真实 Stalwart 抓下来的响应，解码测试用它，不要手写假数据。
+  - `Tests/IntegrationTests/`：连真实 Stalwart 跑的测试，没设 `KEEL_STALWART_URL` 时自动跳过。
+- `scripts/dev-stalwart.sh`：在本机起一个临时 Stalwart（恢复模式，`127.0.0.1:18890`，账号 `admin` / `keel-dev-pass`，数据每次清空）。CI 和本地抓数据都用它。
+- `scripts/capture-fixtures.py`：往临时 Stalwart 里灌测试邮件，再把真实响应写进 Fixtures。
+
+## 构建和测试
+
+- 这台 Linux 服务器跑不了 Xcode 和 Swift。本地能做的：`scripts/dev-stalwart.sh start` 起临时服务器，`python3 scripts/capture-fixtures.py` 更新测试数据，用 `curl` 核实协议行为。
+- 本机可能跑着用户自己的线上 Stalwart。临时实例只用 18890 端口和自己的数据目录，别碰别的 Stalwart 进程和端口。
+- Swift 全在 GitHub Actions 的 macOS 上跑（`.github/workflows/ios.yml`）：
+  - `KeelKit`：`swift test`，CI 先用 `dev-stalwart.sh` 起一个真实 Stalwart，集成测试连它。
+  - App：XcodeGen 生成工程，给模拟器编译。
+- macOS runner 常排队：一步没跑就以 cancelled 结束是没分到机器，`gh run rerun <id> --failed`。同一分支推了新提交，旧的那轮会被自动取消。
+
+## 合并和发版
+
+- squash 合并。CI 绿、Codex 审查意见处理完就合，不用问用户；合并后删分支。
+- 合到 main 且改到 `App/`、`KeelKit/`、`project.yml`、`VERSION` 时自动打免签 IPA，发 GitHub Release。版本号是 `VERSION` 里的主次版本加 CI 运行编号（例如 `0.1.23`），要升主次版本就改 `VERSION`。
+- 免签 IPA 需要自签安装（AltStore / SideStore，或用自己的证书重签）。
+- Release 一出来就把版本号和下载链接发给用户。

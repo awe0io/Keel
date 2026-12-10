@@ -1,0 +1,29 @@
+# 架构
+
+## 分层
+
+```
+App (SwiftUI)          界面、导航、ASWebAuthenticationSession、网页视图
+  │
+KeelCore               账号、登录、钥匙串、缓存、同步、邮件操作、正文处理
+  │
+JMAP                   会话、请求 / 回引、标准方法、RFC 8621 模型、EventSource
+```
+
+- `JMAP` 只依赖 Foundation，不知道“应用”是什么。新协议能力（Sieve、配额、Stalwart 管理接口）先在这里加类型。
+- `KeelCore` 不依赖 SwiftUI。界面要的状态由 App 里的 `@Observable` 模型从 `KeelCore` 取。
+- App 只做展示和交互，业务逻辑往下放，方便在 CI 上用 `swift test` 测。
+
+## 数据流
+
+1. 登录：`ServerDiscovery` 从邮箱推断服务器 → 拿会话 → 账号信息存 `AccountStore`，凭据（应用密码或 OAuth 令牌）存钥匙串。
+2. 启动：先读本地缓存（邮箱列表、每个邮箱第一页邮件），界面立刻有内容；再按 JMAP 状态增量同步。
+3. 同步：
+   - 邮箱：`Mailbox/get`（首次）或 `Mailbox/changes`（之后）。
+   - 邮件列表：`Email/query`（`collapseThreads`、按 `receivedAt` 倒序、分页）+ `Email/get`（回引 `#ids`）+ `Thread/get`（数线程）。
+   - 状态变化：EventSource 推来 `StateChange` 后，对变化的类型做 `*/changes`，刷新当前看着的列表。
+4. 操作：先改本地状态、界面立即变化，再发 `Email/set`；失败回滚并在顶部提示。删除、归档、移动给撤销。
+
+## 缓存
+
+第一版用 JSON 文件（Application Support 下按账号分目录），只存邮箱列表和每个邮箱最近一页邮件摘要。正文按需取，内存里缓存。以后需要离线全文或全文搜索再换 SQLite。
