@@ -144,6 +144,7 @@ struct AdminTextField: View {
     @Binding var value: JSONValue
     @State private var text = ""
     @FocusState private var focused: Bool
+    @Environment(\.adminCreating) private var creating
 
     private var keyboard: UIKeyboardType {
         switch format {
@@ -175,6 +176,9 @@ struct AdminTextField: View {
         .onChange(of: focused) { _, isFocused in
             if !isFocused { commit() }
         }
+        // A new item is sent with whatever is typed when 添加 is tapped,
+        // even if the field still has the keyboard.
+        .onChange(of: text) { if creating { commit() } }
         .onChange(of: value) { _, newValue in
             if !focused { text = shown(newValue) }
         }
@@ -291,7 +295,11 @@ struct AdminNumberField: View {
     @Binding var value: JSONValue
     @State private var text = ""
     @State private var unit = ValueUnit(label: "", factor: 1)
+    /// What `show` put in the field, to tell the user's changes from it.
+    @State private var shownText = ""
+    @State private var shownUnit = ValueUnit(label: "", factor: 1)
     @FocusState private var focused: Bool
+    @Environment(\.adminCreating) private var creating
 
     private var units: [ValueUnit] {
         switch format {
@@ -326,6 +334,7 @@ struct AdminNumberField: View {
             if !isFocused { commit() }
         }
         .onChange(of: unit) { commit() }
+        .onChange(of: text) { if creating { commit() } }
         .onChange(of: value) { _, newValue in
             if !focused { show(newValue) }
         }
@@ -333,6 +342,10 @@ struct AdminNumberField: View {
     }
 
     private func show(_ value: JSONValue) {
+        defer {
+            shownText = text
+            shownUnit = unit
+        }
         guard let number = value.doubleValue else {
             text = ""
             if !units.isEmpty && !units.contains(unit) { unit = units[units.count > 1 ? 1 : 0] }
@@ -346,7 +359,10 @@ struct AdminNumberField: View {
         }
     }
 
+    /// Only what the user changed goes back: opening and leaving a page
+    /// never rewrites a value.
     private func commit() {
+        guard text != shownText || unit != shownUnit else { return }
         let trimmed = text.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: ".")
         let next: JSONValue
         if trimmed.isEmpty {
@@ -442,13 +458,17 @@ struct AdminObjectPicker: View {
 
     @State private var ids: [String] = []
     @State private var items: [String: JSONValue] = [:]
+    @State private var total: Int?
     @State private var search = ""
     @State private var error: String?
     @State private var loaded = false
+    @State private var isLoading = false
     @State private var typedId = ""
     @Environment(\.dismiss) private var dismiss
 
     private var view: ResolvedView? { model.schema?.resolve(viewName) }
+    private var list: ListSpec? { model.schema?.list(for: viewName) }
+    private static let pageSize = 100
 
     private var chosen: Set<String> {
         multiple ? Set(selection.setMembers) : Set([selection.stringValue].compactMap { $0 })
@@ -491,6 +511,17 @@ struct AdminObjectPicker: View {
                 }
                 .disabled(!editable)
             }
+            if let total, ids.count < total {
+                Button {
+                    Task { await load(more: true) }
+                } label: {
+                    HStack {
+                        Text("再显示 \(min(Self.pageSize, total - ids.count)) 项")
+                        Spacer()
+                        if isLoading { ProgressView() }
+                    }
+                }
+            }
             // Chosen ids that this page does not list (yet).
             ForEach(chosen.filter { items[$0] == nil }.sorted(), id: \.self) { id in
                 Button {
@@ -503,7 +534,7 @@ struct AdminObjectPicker: View {
         }
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
-        .searchable(text: $search, prompt: "搜索")
+        .modifier(SearchIf(enabled: list?.searchField != nil, text: $search))
         .onSubmit(of: .search) { Task { await load() } }
         .onChange(of: search) { _, text in
             if text.isEmpty { Task { await load() } }
@@ -539,20 +570,30 @@ struct AdminObjectPicker: View {
         }
     }
 
-    private func load() async {
-        guard let view, let list = model.schema?.list(for: viewName) else {
+    private func load(more: Bool = false) async {
+        guard let view, let list else {
             loaded = true
             return
         }
+        guard !isLoading else { return }
+        isLoading = true
+        defer { isLoading = false }
         var filter = list.filtersStatic
-        if !search.isEmpty { filter["text"] = .string(search) }
+        if !search.isEmpty, let field = list.searchField { filter[field] = .string(search) }
         var properties = list.columns.map(\.name)
         if let label = list.labelProperty { properties.append(label) }
         do {
             let page = try await model.service.page(
-                view.objectName, filter: filter, limit: 200, properties: Array(Set(properties)))
-            ids = page.ids
-            items = page.items
+                view.objectName, filter: filter, position: more ? ids.count : 0, limit: Self.pageSize,
+                properties: Array(Set(properties)))
+            if more {
+                ids += page.ids.filter { items[$0] == nil }
+                items.merge(page.items) { _, new in new }
+            } else {
+                ids = page.ids
+                items = page.items
+            }
+            total = page.total
             for (id, item) in page.items {
                 model.remember(viewName, id: id, label: AdminItemRow.title(for: item, model: model, viewName: viewName))
             }
@@ -679,18 +720,21 @@ struct AdminObjectListEditor: View {
 
     var body: some View {
         let items = value.listItems
+        let keys = value.listKeys
         List {
-            ForEach(items.indices, id: \.self) { index in
+            ForEach(Array(keys.enumerated()), id: \.element) { index, key in
                 NavigationLink {
+                    // By key, not position: an item keeps its key (and its
+                    // secret) when others are removed.
                     AdminObjectEditor(
-                        model: model, objectName: objectName, title: "第 \(index + 1) 项", value: $value.element(index),
+                        model: model, objectName: objectName, title: "第 \(index + 1) 项", value: $value.member(key),
                         editable: editable, nullable: false)
                 } label: {
                     Text(describe(items[index], index: index)).lineLimit(2)
                 }
             }
             .onDelete(perform: editable ? remove : nil)
-            .onMove(perform: editable ? move : nil)
+            .onMove(perform: canMove ? move : nil)
         }
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
@@ -736,15 +780,17 @@ struct AdminObjectListEditor: View {
         return parts.isEmpty ? "第 \(index + 1) 项" : parts.joined(separator: " · ")
     }
 
+    /// Reordering renumbers every item, so the list is sent whole. With
+    /// secrets in it that would send `****`; such lists keep their order.
+    private var canMove: Bool { editable && !AdminDraft.containsMask(value) }
+
     private func add() {
         guard let schema = model.schema else { return }
-        value = .list(value.listItems + [schema.newObject(objectName, type: nil)])
+        value = value.appendingListItem(schema.newObject(objectName, type: nil))
     }
 
     private func remove(_ offsets: IndexSet) {
-        var items = value.listItems
-        items.remove(atOffsets: offsets)
-        value = .list(items)
+        value = value.removingListItems(atOffsets: offsets)
     }
 
     private func move(_ source: IndexSet, _ destination: Int) {

@@ -354,6 +354,15 @@ public struct FormField: Decodable, Sendable, Identifiable, Equatable {
     }
 }
 
+extension ListSpec {
+    /// The filter a search box fills in: `text` where the list has it,
+    /// otherwise its first text filter (`name`, `address`, `description`…).
+    public var searchField: String? {
+        let texts = filters.filter { $0.kind == .text }
+        return texts.first { $0.field == "text" }?.field ?? texts.first?.field
+    }
+}
+
 public struct ListSpec: Decodable, Sendable {
     public var title: String
     public var subtitle: String?

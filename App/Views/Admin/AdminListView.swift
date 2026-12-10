@@ -39,7 +39,7 @@ struct AdminListView: View {
     private var baseFilter: [String: JSONValue] {
         (list?.filtersStatic ?? [:]).merging(filter) { _, extra in extra }
     }
-    private var canSearch: Bool { list?.filters.contains { $0.field == "text" } ?? false }
+    private var canSearch: Bool { list?.searchField != nil }
 
     private func can(_ operation: AdminOperation) -> Bool {
         guard let view, let access = model.access else { return false }
@@ -124,6 +124,7 @@ struct AdminListView: View {
     private func row(id: String, item: JSONValue) -> some View {
         NavigationLink {
             AdminFormView(model: model, viewName: viewName, title: rowTitle(id), mode: .existing(id))
+                .onDisappear { Task { await refresh(id) } }
         } label: {
             AdminItemRow(model: model, viewName: viewName, item: item)
         }
@@ -246,7 +247,7 @@ struct AdminListView: View {
             loaded = true
         }
         var filter = baseFilter
-        if !search.isEmpty { filter["text"] = .string(search) }
+        if !search.isEmpty, let field = list?.searchField { filter[field] = .string(search) }
         do {
             let page = try await model.service.page(
                 view.objectName, filter: filter, position: reset ? 0 : ids.count, limit: 50,
@@ -263,6 +264,23 @@ struct AdminListView: View {
             await lookUpLabels(page.ordered)
         } catch {
             self.error = error.localizedDescription
+        }
+    }
+
+    /// After an item's page closes: show what changed there, or drop the
+    /// row if it was deleted.
+    private func refresh(_ id: String) async {
+        guard let view, ids.contains(id) else { return }
+        // If this fails the row keeps what it showed; pulling down reloads.
+        guard let found = try? await model.service.get(
+            view.objectName, ids: [id], properties: properties.isEmpty ? nil : properties)
+        else { return }
+        if let item = found.first {
+            items[id] = item
+        } else {
+            ids.removeAll { $0 == id }
+            items[id] = nil
+            if let current = total { total = max(0, current - 1) }
         }
     }
 
@@ -320,7 +338,7 @@ struct AdminListView: View {
         guard let view else { return }
         do {
             var filter = baseFilter
-            if !search.isEmpty { filter["text"] = .string(search) }
+            if !search.isEmpty, let field = list?.searchField { filter[field] = .string(search) }
             let all = try await model.service.allIds(view.objectName, filter: filter)
             switch action.kind {
             case .delete: try await model.service.destroy(view.objectName, ids: all)
@@ -337,7 +355,7 @@ struct AdminListView: View {
 }
 
 /// `.searchable` only where the list has a text filter.
-private struct SearchIf: ViewModifier {
+struct SearchIf: ViewModifier {
     let enabled: Bool
     @Binding var text: String
 

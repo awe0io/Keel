@@ -184,36 +184,54 @@ struct AdminFormView: View {
         }
     }
 
+    /// Saves after a short pause. Only the pause is cancelled, never a
+    /// write already sent: a patch the server applied must not go twice
+    /// (removing list item 0 twice removes two items).
     private func scheduleSave() {
         saveTask?.cancel()
         guard canUpdate, draft?.isChanged == true else { return }
         saveTask = Task {
             try? await Task.sleep(for: .milliseconds(800))
             guard !Task.isCancelled else { return }
-            await save()
+            startSaving()
         }
     }
 
     private func flush() {
         saveTask?.cancel()
         guard canUpdate, draft?.isChanged == true else { return }
-        Task { await save() }
+        startSaving()
+    }
+
+    /// One write at a time; what changed meanwhile goes right after.
+    private func startSaving() {
+        guard !isSaving else { return }
+        isSaving = true
+        Task {
+            defer { isSaving = false }
+            await save()
+        }
     }
 
     private func save() async {
-        guard let view, let draft, draft.isChanged, !isSaving else { return }
-        let sent = draft.current
-        let patch = draft.patch
-        isSaving = true
-        defer { isSaving = false }
-        do {
-            try await model.service.update(view.objectName, id: id, patch)
-            self.draft?.original = sent.objectValue ?? [:]
+        while let view, let draft, draft.isChanged {
+            let sent = draft.current
+            do {
+                try await model.service.update(view.objectName, id: id, draft.patch)
+            } catch {
+                Feedback.warning()
+                saveError = error.localizedDescription
+                return
+            }
             saveError = nil
-            if self.draft?.isChanged == true { scheduleSave() }
-        } catch {
-            Feedback.warning()
-            saveError = error.localizedDescription
+            // Stalwart numbers list items afresh after every change. Take
+            // its copy, so the next patch points at the right items.
+            let fresh = try? await model.service.get(view.objectName, id: id).objectValue
+            if let fresh, self.draft?.current == sent {
+                self.draft = AdminDraft(fresh)
+            } else {
+                self.draft?.original = sent.objectValue ?? [:]
+            }
         }
     }
 

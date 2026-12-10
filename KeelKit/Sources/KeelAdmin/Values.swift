@@ -11,12 +11,45 @@ extension JSONValue {
     /// plain array.
     public var listItems: [JSONValue] {
         switch self {
+        case .array(let items): return items
+        case .object(let object): return listKeys.compactMap { object[$0] }
+        default: return []
+        }
+    }
+
+    /// The keys of a `{"0": a, "2": b}` list, in order. Stalwart keeps an
+    /// item's key when others are removed, and so does Keel: a patch can
+    /// then say which item changed, and a masked secret stays with its own.
+    public var listKeys: [String] {
+        switch self {
+        case .array(let items): return items.indices.map(String.init)
+        case .object(let object): return object.keys.sorted { (Int($0) ?? .max, $0) < (Int($1) ?? .max, $1) }
+        default: return []
+        }
+    }
+
+    /// Without the items at these positions; the others keep their keys.
+    public func removingListItems(atOffsets offsets: IndexSet) -> JSONValue {
+        let keys = listKeys
+        var object = listObject
+        for offset in offsets where offset < keys.count { object[keys[offset]] = nil }
+        return .object(object)
+    }
+
+    /// With one more item at the end, under the next free key.
+    public func appendingListItem(_ item: JSONValue) -> JSONValue {
+        var object = listObject
+        let next = (listKeys.compactMap { Int($0) }.max() ?? -1) + 1
+        object[String(next)] = item
+        return .object(object)
+    }
+
+    private var listObject: [String: JSONValue] {
+        switch self {
         case .array(let items):
-            return items
-        case .object(let object):
-            return object.sorted { (Int($0.key) ?? .max, $0.key) < (Int($1.key) ?? .max, $1.key) }.map(\.value)
-        default:
-            return []
+            return Dictionary(uniqueKeysWithValues: items.enumerated().map { (String($0.offset), $0.element) })
+        case .object(let object): return object
+        default: return [:]
         }
     }
 
@@ -84,9 +117,11 @@ public struct ValueUnit: Sendable, Hashable, Identifiable {
 }
 
 public enum AdminFormat {
+    /// Whole numbers without a decimal point; others in the shortest form
+    /// that reads back as the same number, so editing never rounds.
     public static func number(_ value: Double) -> String {
         if value.rounded() == value, abs(value) < 1e15 { return String(Int(value)) }
-        return String(format: "%g", value)
+        return String(value)
     }
 
     /// `90000` → `1.5 分钟`, `3600000` → `1 小时`.
@@ -260,7 +295,8 @@ public struct AdminDraft: Sendable, Equatable {
         return value.filter { !Self.containsMask($0.value) }
     }
 
-    static func containsMask(_ value: JSONValue) -> Bool {
+    /// Whether a value holds a secret the server only shows as `****`.
+    public static func containsMask(_ value: JSONValue) -> Bool {
         switch value {
         case .string(let text): return text == maskedSecret
         case .array(let items): return items.contains(where: containsMask)

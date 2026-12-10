@@ -128,6 +128,39 @@ struct AdminAccessTests {
 
 @Suite("Admin values")
 struct AdminValueTests {
+    @Test func keepsSecretsWithTheirListItems() {
+        let credentials: JSONValue = [
+            "0": ["@type": "AppPassword", "description": "phone", "secret": "****"],
+            "1": ["@type": "AppPassword", "description": "laptop", "secret": "****"],
+            "2": ["@type": "ApiKey", "description": "ci", "secret": "****"],
+        ]
+        var draft = AdminDraft(["credentials": credentials])
+        // Removing one leaves the others under their keys: only it goes.
+        let removed = credentials.removingListItems(atOffsets: [0])
+        #expect(removed.listKeys == ["1", "2"])
+        draft.current = ["credentials": removed]
+        #expect(draft.patch == ["credentials/0": .null])
+        // A new one takes the next key and is sent whole.
+        let added = credentials.appendingListItem(["@type": "AppPassword", "description": "tablet"])
+        #expect(added.listKeys == ["0", "1", "2", "3"])
+        draft.current = ["credentials": added]
+        #expect(draft.patch == ["credentials/3": ["@type": "AppPassword", "description": "tablet"]])
+        // Keys sort as numbers.
+        let long = JSONValue.object(["10": "k", "2": "c", "0": "a"])
+        #expect(long.listKeys == ["0", "2", "10"])
+        #expect(long.listItems == ["a", "c", "k"])
+    }
+
+    @Test func showsNumbersWithoutRounding() {
+        #expect(AdminFormat.number(0.123456789) == "0.123456789")
+        #expect(AdminFormat.number(42) == "42")
+        #expect(Double(AdminFormat.number(1.0 / 3.0)) == 1.0 / 3.0)
+    }
+
+    @Test func searchesWithTheFilterTheListHas() throws {
+        #expect(schema.list(for: "x:Domain")?.searchField == "text")
+        #expect(schema.list(for: "x:Role")?.searchField == "description")
+    }
     @Test func readsStalwartLists() {
         let list: JSONValue = ["10": "k", "2": "c", "0": "a", "1": "b"]
         #expect(list.listItems == ["a", "b", "c", "k"])
