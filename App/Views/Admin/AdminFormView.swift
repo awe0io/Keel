@@ -139,6 +139,9 @@ struct AdminFormView: View {
                         Button("重新读取") { Task { await reload() } }
                     } else if canUpdate && !isSaving && draft?.isChanged == true {
                         Button("再存一次") { flush() }
+                        // A change the server keeps refusing (a list below
+                        // its minimum) must not leave the form stuck.
+                        Button("放弃修改", role: .destructive) { discard() }
                     }
                 }
                 .listRowBackground(Color.red.opacity(0.12))
@@ -193,7 +196,12 @@ struct AdminFormView: View {
                 // of what it has now; they go again.
                 loaded.current = unsaved.draft.current
                 loaded.rebase(sent: .object(unsaved.draft.original), onto: item.objectValue ?? [:])
-                saveError = unsaved.error
+                if loaded.isChanged {
+                    saveError = unsaved.error
+                } else {
+                    // The server has it all already.
+                    model.unsaved[unsavedKey] = nil
+                }
             }
             draft = loaded
             error = nil
@@ -216,8 +224,17 @@ struct AdminFormView: View {
     /// (removing list item 0 twice removes two items).
     private func scheduleSave() {
         saveTask?.cancel()
-        // Changed back to what the server has: nothing is left unsaved.
-        if draft?.isChanged == false { model.unsaved[unsavedKey] = nil }
+        if draft?.isChanged == false {
+            // Changed back to what the server has: nothing is left unsaved.
+            model.unsaved[unsavedKey] = nil
+            if !needsReload { saveError = nil }
+        } else if needsReload, let draft {
+            // Nothing goes until the item is read again (a field that was
+            // being edited commits as it turns read-only): kept, so the
+            // reload carries it.
+            model.unsaved[unsavedKey] = UnsavedAdminEdit(
+                viewName: viewName, id: id, title: title, draft: draft, error: saveError ?? "")
+        }
         guard canUpdate, !needsReload, draft?.isChanged == true else { return }
         saveTask = Task {
             try? await Task.sleep(for: .milliseconds(800))
@@ -286,6 +303,15 @@ struct AdminFormView: View {
                 }
             }
         }
+    }
+
+    /// Back to what the server has.
+    private func discard() {
+        saveTask?.cancel()
+        guard let original = draft?.original else { return }
+        draft?.current = .object(original)
+        model.unsaved[unsavedKey] = nil
+        saveError = nil
     }
 
     private func delete() async {

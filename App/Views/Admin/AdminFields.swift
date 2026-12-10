@@ -750,12 +750,15 @@ struct AdminObjectListEditor: View {
     let editable: Bool
     let maxItems: Int?
     @Environment(\.adminSaveNow) private var saveNow
+    @Environment(\.adminCreating) private var creating
 
     /// An item was removed and the server has not numbered the rest
     /// afresh yet (its keys have a gap until the save is read back). Read
     /// from the list itself, so it holds from the moment of the removal,
     /// through a save that fails, and when an unsaved removal is reopened.
-    private var renumbering: Bool { AdminDraft.willRenumber(value) }
+    /// The server always sends lists numbered from 0, so a gap is ours.
+    /// A new item is sent whole: its lists are renumbered here instead.
+    private var renumbering: Bool { !creating && AdminDraft.willRenumber(value) }
 
     /// Changes wait while the server numbers the items afresh.
     private var canChange: Bool { editable && !renumbering }
@@ -768,16 +771,13 @@ struct AdminObjectListEditor: View {
                 rows(items: items, keys: keys)
             } footer: {
                 if renumbering {
-                    Text("删掉的项还没存到服务器。存好之前，这个列表先不能改。")
+                    Text("删掉的项还没存到服务器，存好前这个列表先不能改。没存上的话，回上一页再存一次或放弃修改。")
                 }
             }
         }
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            if renumbering {
-                ToolbarItem(placement: .topBarTrailing) { ProgressView() }
-            }
             if canChange && !items.isEmpty {
                 ToolbarItem(placement: .topBarTrailing) { EditButton() }
             }
@@ -848,8 +848,15 @@ struct AdminObjectListEditor: View {
 
     /// Saved at once (or, if the form cannot be reached, on its usual
     /// pause): the server then numbers what is left afresh, and the list
-    /// waits for that before anything else changes in it.
+    /// waits for that before anything else changes in it. A new item has
+    /// nothing on the server yet, so its list just closes up.
     private func remove(_ offsets: IndexSet) {
+        if creating {
+            var items = value.listItems
+            items.remove(atOffsets: offsets)
+            value = .list(items)
+            return
+        }
         value = value.removingListItems(atOffsets: offsets)
         saveNow()
     }
