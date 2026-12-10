@@ -157,6 +157,23 @@ public struct AdminAccess: Sendable {
         "x:AccountPassword", "x:AccountSettings", "x:ApiKey", "x:AppPassword", "x:OAuthGrant", "x:Passkey",
     ]
 
+    /// Settings that can cut clients, Keel included, off from the server:
+    /// listeners and network, HTTP, JMAP limits, TLS certificates, sign-in,
+    /// where the data lives, clustering and automatic IP bans. A wrong value
+    /// there has to be fixed from somewhere that can still connect, so Keel
+    /// leaves them to the web admin. The block and allow lists stay, so a
+    /// banned address can be let back in from the phone.
+    public static let webOnly: Set<String> = [
+        "x:SystemSettings/NetworkSettings", "x:NetworkListener", "x:SystemSettings/NetworkServices",
+        "x:Http", "x:Http/HttpSecurity",
+        "x:Jmap/JmapLimits", "x:Jmap/JmapPush", "x:Jmap/JmapWebsocket",
+        "x:DataStore", "x:BlobStore", "x:InMemoryStore",
+        "x:Authentication", "x:Directory", "x:OidcProvider",
+        "x:Certificate", "x:AcmeProvider",
+        "x:Coordinator", "x:ClusterRole",
+        "x:Security",
+    ]
+
     /// Every permission the server defines.
     private let defined: Set<String>
 
@@ -179,9 +196,10 @@ public struct AdminAccess: Sendable {
     }
 
     /// Whether a link shows up. Keel draws management objects the account
-    /// may read; standard JMAP objects and custom components only if Keel
-    /// has a screen for them (`native`).
+    /// may read, except the `webOnly` ones; standard JMAP objects and custom
+    /// components only if Keel has a screen for them (`native`).
     public func isVisible(_ viewName: String, native: Set<String> = []) -> Bool {
+        if Self.webOnly.contains(viewName) { return false }
         // Standard JMAP objects (Mailbox, Calendar, SieveScript…) use their
         // own capabilities and methods; only Keel's own screens show them.
         guard viewName.hasPrefix("x:"), let view = schema.resolve(viewName) else {

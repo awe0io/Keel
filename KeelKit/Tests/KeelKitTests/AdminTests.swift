@@ -96,6 +96,22 @@ struct AdminAccessTests {
         let settings = try #require(schema.resolve("x:SystemSettings"))
         #expect(access.can(.update, settings))
         #expect(!access.can(.destroy, settings))
+        // What can cut the phone off from the server stays in the web admin;
+        // the ban lists stay so an address can be let back in.
+        #expect(!access.isVisible("x:NetworkListener"))
+        #expect(!access.isVisible("x:Http/HttpSecurity"))
+        #expect(!access.isVisible("x:Certificate"))
+        #expect(access.isVisible("x:BlockedIp"))
+        #expect(access.isVisible("x:Imap"))
+        // Their groups go when nothing is left in them.
+        let tree = try #require(trees.first { $0.name == "Settings" })
+        #expect(!tree.items.map(\.name).contains("Authentication"))
+    }
+
+    @Test func leavesOnlyRealObjectsToTheWebAdmin() {
+        for name in AdminAccess.webOnly {
+            #expect(schema.resolve(name) != nil, "\(name)")
+        }
     }
 
     @Test func showsUsersOnlyTheirAccount() throws {

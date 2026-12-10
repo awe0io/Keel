@@ -51,9 +51,15 @@ private struct AdminHomeView: View {
                         description: Text("这个账号在服务器上没有管理权限。"))
                 }
                 ForEach(layouts, id: \.name) { layout in
-                    Section(AdminText.zh(layout.name)) {
+                    Section {
                         ForEach(Array(layout.items.enumerated()), id: \.offset) { _, item in
                             AdminNavigationRow(model: model, item: item, showsIcon: true)
+                        }
+                    } header: {
+                        Text(AdminText.zh(layout.name))
+                    } footer: {
+                        if layout.name == "Settings" {
+                            Text("监听端口、HTTP、TLS 证书、登录方式、数据存储、自动封禁这类改错就会连不上服务器的设置不在这里，要改请用 Stalwart 网页后台。")
                         }
                     }
                 }
@@ -148,6 +154,12 @@ struct AdminPageView: View {
             RulesView(account: model.account, service: model.mail)
         } else if viewName == "x:AppPassword" {
             AppPasswordsView(service: model.mail)
+        } else if AdminAccess.webOnly.contains(viewName) {
+            ContentUnavailableView(
+                "这项设置请在网页后台改", systemImage: "network.slash",
+                description: Text("改错了会连不上服务器，到时候手机上就改不回来了。"))
+                .navigationTitle(title)
+                .navigationBarTitleDisplayMode(.inline)
         } else if let access = model.access, let view = access.schema.resolve(viewName) {
             switch view.kind {
             case .singleton:
