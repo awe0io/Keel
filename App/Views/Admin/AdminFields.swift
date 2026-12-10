@@ -369,11 +369,25 @@ struct AdminNumberField: View {
             next = nullable ? .null : value
         } else if let number = Double(trimmed) {
             let scaled = units.isEmpty ? number : number * unit.factor
-            next = format == .float ? .double(scaled) : .int(Int(scaled.rounded()))
+            if !scaled.isFinite {
+                next = value
+            } else if format == .float {
+                next = .double(scaled)
+            } else if let whole = Int(exactly: scaled.rounded()) {
+                next = .int(whole)
+            } else {
+                // Too large for a whole number: keep what was there.
+                next = value
+            }
         } else {
             next = value
         }
-        if next != value { value = next }
+        if next != value {
+            value = next
+        } else if !focused && (text != shownText || unit != shownUnit) {
+            // Not a number it can take: show the value again.
+            show(value)
+        }
     }
 }
 
@@ -727,7 +741,7 @@ struct AdminObjectListEditor: View {
                     // By key, not position: an item keeps its key (and its
                     // secret) when others are removed.
                     AdminObjectEditor(
-                        model: model, objectName: objectName, title: "第 \(index + 1) 项", value: $value.member(key),
+                        model: model, objectName: objectName, title: "第 \(index + 1) 项", value: $value.entry(key),
                         editable: editable, nullable: false)
                 } label: {
                     Text(describe(items[index], index: index)).lineLimit(2)
@@ -926,7 +940,7 @@ struct AdminMapEditor: View {
             ForEach(keys, id: \.self) { key in
                 AdminFieldRow(
                     model: model, formField: FormField(name: key, label: keyText(key)),
-                    field: Field(type: valueType), value: $value.member(key), editable: editable)
+                    field: Field(type: valueType), value: $value.entry(key), editable: editable)
             }
             .onDelete(perform: editable ? remove : nil)
         }

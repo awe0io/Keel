@@ -15,18 +15,16 @@ extension Binding where Value == JSONValue {
             })
     }
 
-    /// One item of a `{"0": …, "1": …}` list.
-    func element(_ index: Int) -> Binding<JSONValue> {
+    /// One entry of a list or map. Writes to an entry that is gone are
+    /// dropped: a field's last commit as it leaves the screen must not
+    /// bring back an entry that was just deleted.
+    func entry(_ key: String) -> Binding<JSONValue> {
         Binding(
-            get: {
-                let items = wrappedValue.listItems
-                return index < items.count ? items[index] : .null
-            },
+            get: { wrappedValue[key] ?? .null },
             set: { newValue in
-                var items = wrappedValue.listItems
-                guard index < items.count else { return }
-                items[index] = newValue
-                wrappedValue = .list(items)
+                guard var object = wrappedValue.objectValue, object[key] != nil else { return }
+                object[key] = newValue
+                wrappedValue = .object(object)
             })
     }
 }
