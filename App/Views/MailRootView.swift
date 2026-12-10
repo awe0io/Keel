@@ -130,7 +130,7 @@ struct MailboxListView: View {
             }
         }
         .navigationTitle("邮箱")
-        .refreshable { await account.refreshMailboxes() }
+        .refreshable { await account.pullToRefresh() }
         .sheet(isPresented: $reauthenticating) {
             SignInView(existing: account.config)
         }

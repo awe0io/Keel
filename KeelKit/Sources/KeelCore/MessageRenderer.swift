@@ -126,6 +126,8 @@ public enum MessageRenderer {
     static func containsRemoteContent(_ html: String) -> Bool {
         let patterns = [
             "(src|background|poster)\\s*=\\s*[\"']?\\s*(https?:)?//",
+            // Any candidate in a srcset list (img, picture > source).
+            "srcset\\s*=\\s*[\"']?(?:[^\"'>]*,)?\\s*(https?:)?//",
             "url\\(\\s*[\"']?\\s*(https?:)?//",
             "<link\\b[^>]*href\\s*=\\s*[\"']?\\s*(https?:)?//",
             "@import",

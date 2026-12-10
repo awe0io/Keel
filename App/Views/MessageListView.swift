@@ -80,7 +80,7 @@ struct MessageListView: View {
             isSearching = false
         }
         .refreshable {
-            if results != nil { await search() } else { await account.refreshList(mailboxId) }
+            if results != nil { await search() } else { await account.pullToRefresh(mailboxId) }
         }
         .task {
             account.beginShowing(mailboxId)
@@ -177,10 +177,10 @@ struct MessageListView: View {
         defer { isSearchingMore = false }
         do {
             let next = try await account.search(searchedText, position: current.position + current.emails.count)
-            // Cleared, or a new search replaced these meanwhile.
-            guard generation == searchGeneration, results == current else { return }
-            var merged = current
-            let known = Set(current.emails.map(\.id))
+            // Cleared, or a new search replaced these meanwhile. Merged into
+            // the results as they are now: a flag set meanwhile stays.
+            guard generation == searchGeneration, var merged = results else { return }
+            let known = Set(merged.emails.map(\.id))
             merged.emails += next.emails.filter { !known.contains($0.id) }
             merged.threadCounts.merge(next.threadCounts) { _, new in new }
             merged.total = next.total
@@ -229,6 +229,25 @@ struct MessageListView: View {
         }
     }
 
+    /// Search results are this view's own copy, so changes go there too.
+    private func updateResults(threadId: String, _ change: (inout Email) -> Void) {
+        guard var current = results else { return }
+        for index in current.emails.indices where current.emails[index].threadId == threadId {
+            change(&current.emails[index])
+        }
+        results = current
+    }
+
+    private func setSeen(_ seen: Bool, _ email: Email) {
+        account.setSeen(seen, threadOf: email, in: context(email))
+        updateResults(threadId: email.threadId) { $0.keywords[Keyword.seen] = seen ? true : nil }
+    }
+
+    private func setFlagged(_ flagged: Bool, _ email: Email) {
+        account.setFlagged(flagged, email)
+        updateResults(threadId: email.threadId) { $0.keywords[Keyword.flagged] = flagged ? true : nil }
+    }
+
     private func afterAction() {
         if results != nil { Task { await search() } }
     }
@@ -236,13 +255,13 @@ struct MessageListView: View {
     @ViewBuilder
     private func leadingActions(_ email: Email) -> some View {
         Button {
-            account.setSeen(!email.isSeen, threadOf: email, in: context(email))
+            setSeen(!email.isSeen, email)
         } label: {
             Label(email.isSeen ? "未读" : "已读", systemImage: email.isSeen ? "envelope.badge" : "envelope.open")
         }
         .tint(.blue)
         Button {
-            account.setFlagged(!email.isFlagged, email)
+            setFlagged(!email.isFlagged, email)
         } label: {
             Label(email.isFlagged ? "取消旗标" : "旗标", systemImage: email.isFlagged ? "flag.slash" : "flag")
         }
@@ -275,12 +294,12 @@ struct MessageListView: View {
         let source = context(email)
         let role = account.mailbox(id: source)?.role
         Button {
-            account.setSeen(!email.isSeen, threadOf: email, in: source)
+            setSeen(!email.isSeen, email)
         } label: {
             Label(email.isSeen ? "标为未读" : "标为已读", systemImage: email.isSeen ? "envelope.badge" : "envelope.open")
         }
         Button {
-            account.setFlagged(!email.isFlagged, email)
+            setFlagged(!email.isFlagged, email)
         } label: {
             Label(email.isFlagged ? "取消旗标" : "加旗标", systemImage: "flag")
         }

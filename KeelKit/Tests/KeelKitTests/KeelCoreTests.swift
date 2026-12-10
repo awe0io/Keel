@@ -59,6 +59,14 @@ struct MessageRendererTests {
         #expect(rendered.html.contains("Your invoice is attached."))
     }
 
+    @Test func noticesRemoteImagesInSrcset() {
+        #expect(MessageRenderer.containsRemoteContent(#"<img srcset="https://cdn.example/a.png 2x">"#))
+        #expect(
+            MessageRenderer.containsRemoteContent(
+                #"<picture><source srcset="keel-blob://blob/x 1x, //cdn.example/b.png 2x"></picture>"#))
+        #expect(!MessageRenderer.containsRemoteContent(#"<img srcset="keel-blob://blob/x?type=image/png 1x">"#))
+    }
+
     @Test func turnsPlainTextIntoSafeHTML() {
         let html = MessageRenderer.plainTextToHTML("Hi <b>&\nsee https://stalw.art/docs.\n> quoted\n>> deeper\nback")
         #expect(html.contains("Hi &lt;b&gt;&amp;"))

@@ -61,6 +61,9 @@ final class AccountModel {
     private var threadCache: [String: [Email]] = [:]
     private var pushTask: Task<Void, Never>?
     private var connectTask: Task<Void, Never>?
+    /// The next try after connecting failed (offline at launch, server away).
+    private var reconnectTask: Task<Void, Never>?
+    private var reconnectDelay: Double = 2
     private var refreshTask: Task<Void, Never>?
     private var undoTimer: Task<Void, Never>?
     private var isActive = false
@@ -105,7 +108,7 @@ final class AccountModel {
         let anyActive = !activeScenes.isEmpty
         guard anyActive != isActive else { return }
         isActive = anyActive
-        if active {
+        if anyActive {
             if service == nil {
                 connect()
             } else {
@@ -115,11 +118,15 @@ final class AccountModel {
         } else {
             pushTask?.cancel()
             pushTask = nil
+            reconnectTask?.cancel()
+            reconnectTask = nil
         }
     }
 
     func connect() {
         guard connectTask == nil else { return }
+        reconnectTask?.cancel()
+        reconnectTask = nil
         connectTask = Task {
             defer { connectTask = nil }
             do {
@@ -127,15 +134,48 @@ final class AccountModel {
                 self.service = service
                 connectionError = nil
                 needsSignIn = false
+                reconnectDelay = 2
                 await refreshAll()
                 if isActive { startPush() }
                 identities = (try? await service.identities()) ?? []
                 quotas = (try? await service.quotas()) ?? []
             } catch JMAPError.unauthorized {
+                // Final: retrying wrong credentials gets the address banned.
                 needsSignIn = true
             } catch {
                 connectionError = error.localizedDescription
+                scheduleReconnect()
             }
+        }
+    }
+
+    /// Tries again later, backing off, while a window is in the foreground.
+    private func scheduleReconnect() {
+        guard isActive, reconnectTask == nil else { return }
+        let delay = reconnectDelay
+        reconnectDelay = min(reconnectDelay * 2, 60)
+        reconnectTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(delay))
+            guard let self, !Task.isCancelled else { return }
+            self.reconnectTask = nil
+            if self.isActive, self.service == nil, !self.needsSignIn { self.connect() }
+        }
+    }
+
+    /// Pull to refresh. Not connected yet (the first tries failed): connect
+    /// now, which refreshes everything once it works.
+    func pullToRefresh(_ mailboxId: String? = nil) async {
+        guard service != nil else {
+            guard !needsSignIn else { return }
+            reconnectDelay = 2
+            connect()
+            await connectTask?.value
+            return
+        }
+        if let mailboxId {
+            await refreshList(mailboxId)
+        } else {
+            await refreshMailboxes()
         }
     }
 
@@ -154,6 +194,7 @@ final class AccountModel {
     func stop() {
         pushTask?.cancel()
         connectTask?.cancel()
+        reconnectTask?.cancel()
         refreshTask?.cancel()
         undoTimer?.cancel()
     }
@@ -524,9 +565,20 @@ final class AccountModel {
         return message
     }
 
-    func send(_ message: OutgoingMessage, replacingDraft draftId: String?) async throws {
+    /// `draftId` is the server draft the composer opened, `pendingId` the
+    /// device copy it came from, if any.
+    func send(_ message: OutgoingMessage, replacingDraft draftId: String?, pending pendingId: UUID?) async throws {
         guard let service else { throw NotConnected() }
-        try await service.send(message, replacingDraft: draftId)
+        let replaced = serverDraftId(draftId, pending: pendingId)
+        do {
+            try await service.send(message, replacingDraft: replaced)
+        } catch MailError.notSubmitted(let reason, let saved?) {
+            // Saved to Drafts but not sent: that copy is the one to replace
+            // from now on.
+            settleDeviceCopy(pendingId, replaced: replaced, now: saved)
+            throw MailError.notSubmitted(reason: reason, draftId: saved)
+        }
+        settleDeviceCopy(pendingId, replaced: replaced, now: nil)
         Feedback.success()
         threadCache.removeAll()
         Task { await refreshAll() }
@@ -549,6 +601,18 @@ final class AccountModel {
     /// device copy has been saved to the server since.
     func serverDraftId(_ draftId: String?, pending pendingId: UUID?) -> String? {
         pendingId.flatMap { uploadedDrafts[$0] } ?? draftId
+    }
+
+    /// The composer's message reached the server, sent or saved as `newer`:
+    /// its device copy is out of date, and so is a copy of that saved while
+    /// the message was on its way.
+    private func settleDeviceCopy(_ pendingId: UUID?, replaced: String?, now newer: String?) {
+        guard let pendingId else { return }
+        discardPendingDraft(pendingId)
+        if let uploaded = uploadedDrafts[pendingId], uploaded != replaced, let service {
+            Task { try? await service.destroy([uploaded]) }
+        }
+        uploadedDrafts[pendingId] = newer
     }
 
     /// Drops a draft kept on the device: it was sent, or emptied.
@@ -596,13 +660,13 @@ final class AccountModel {
                     if announce || announceAgain { toast = Toast(message: Self.keptOnDevice) }
                     return
                 }
-                uploadedDrafts[draft.id] = serverId
-                saved = true
                 guard let index = pendingDrafts.firstIndex(where: { $0.id == draft.id }) else {
                     // Sent or emptied while this copy was on its way: not wanted.
                     try? await service.destroy([serverId])
                     continue
                 }
+                uploadedDrafts[draft.id] = serverId
+                saved = true
                 if pendingDrafts[index] == draft {
                     pendingDrafts.remove(at: index)
                 } else {

@@ -224,8 +224,7 @@ struct ComposeView: View {
         error = nil
         defer { isSending = false }
         do {
-            try await account.send(current, replacingDraft: account.serverDraftId(draftId, pending: pendingId))
-            account.discardPendingDraft(pendingId)
+            try await account.send(current, replacingDraft: draftId, pending: pendingId)
             didSend = true
             dismiss()
         } catch {
