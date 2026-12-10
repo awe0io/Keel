@@ -59,6 +59,14 @@ public struct AccountConfig: Codable, Sendable, Hashable, Identifiable {
         self.auth = auth
         self.serverImplementation = serverImplementation
     }
+
+    /// The same account on the same server (signed in again, perhaps another
+    /// way): same host and port, same account name.
+    public func isSameAccount(as other: AccountConfig) -> Bool {
+        sessionURL.host()?.lowercased() == other.sessionURL.host()?.lowercased()
+            && sessionURL.port == other.sessionURL.port
+            && displayName.caseInsensitiveCompare(other.displayName) == .orderedSame
+    }
 }
 
 public enum Credential: Codable, Sendable, Equatable {

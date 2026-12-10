@@ -726,3 +726,44 @@ struct DraftOutboxTests {
         #expect(message.attachments.isEmpty)
     }
 }
+
+@Suite("Accounts")
+struct AccountTests {
+    private func config(_ session: String, _ name: String, auth: AuthMethod = .password) -> AccountConfig {
+        let url = URL(string: session)!
+        return AccountConfig(
+            email: "\(name)@example.org", username: name, displayName: name, baseURL: url,
+            sessionURL: url.appending(path: "jmap/session"), auth: auth, serverImplementation: nil)
+    }
+
+    @Test func recognisesTheSameAccountSignedInAgain() {
+        let first = config("https://mail.example.org", "lin")
+        #expect(first.isSameAccount(as: config("https://MAIL.example.org", "Lin")))
+        // Another way of signing in is still the same account.
+        let oauth = OAuthMetadataSnapshot(
+            OAuthMetadata(
+                issuer: "https://mail.example.org", authorizationEndpoint: URL(string: "https://mail.example.org/login")!,
+                tokenEndpoint: URL(string: "https://mail.example.org/auth/token")!, registrationEndpoint: nil,
+                revocationEndpoint: nil, deviceAuthorizationEndpoint: nil, codeChallengeMethodsSupported: ["S256"],
+                scopesSupported: nil, authorizationResponseIssParameterSupported: true))
+        #expect(first.isSameAccount(as: config("https://mail.example.org", "lin", auth: .oauth(clientId: "c", metadata: oauth))))
+        #expect(!first.isSameAccount(as: config("https://mail.example.org", "wang")))
+        #expect(!first.isSameAccount(as: config("https://mail.example.org:8443", "lin")))
+        #expect(!first.isSameAccount(as: config("https://mail.example.net", "lin")))
+    }
+
+    @Test func keepsSeveralAccountsInOrder() throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = AccountStore(directory: directory, secrets: InMemorySecretStore())
+        let lin = config("https://mail.example.org", "lin")
+        let wang = config("https://mail.example.net", "wang")
+        try store.save(lin, credential: .password("a"))
+        try store.save(wang, credential: .password("b"))
+        #expect(store.accounts().map(\.id) == [lin.id, wang.id])
+        try store.remove(lin.id)
+        #expect(store.accounts().map(\.id) == [wang.id])
+        #expect(try store.credential(for: lin.id) == nil)
+        #expect(try store.credential(for: wang.id) == .password("b"))
+    }
+}

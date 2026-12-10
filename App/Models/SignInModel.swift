@@ -71,10 +71,8 @@ final class SignInModel {
     /// cache stay, and must not end up under someone else.
     private func isSameAccount(_ config: AccountConfig) -> Bool {
         guard let existing else { return true }
-        let same = config.sessionURL.host()?.lowercased() == existing.sessionURL.host()?.lowercased()
-            && config.sessionURL.port == existing.sessionURL.port
-            && config.displayName.caseInsensitiveCompare(existing.displayName) == .orderedSame
-        if !same { error = "这是另一个账号。要换账号，请先在设置里退出登录。" }
+        let same = config.isSameAccount(as: existing)
+        if !same { error = "这是另一个账号，不是 \(existing.email)。要添加它，请在设置里点右上角的 +。" }
         return same
     }
 

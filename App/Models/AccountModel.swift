@@ -61,6 +61,9 @@ final class AccountModel {
 
     var toast: Toast?
     var undo: UndoAction?
+    /// Messages on their way out. Switching accounts waits for them, since
+    /// it closes every composer of this account (other iPad windows too).
+    private(set) var sending = 0
 
     /// Mailboxes on screen, refreshed when the server pushes a change. Counted,
     /// since several views (iPad windows) can show the same one.
@@ -608,6 +611,8 @@ final class AccountModel {
     /// device copy it came from, if any.
     func send(_ message: OutgoingMessage, replacingDraft draftId: String?, pending pendingId: UUID?) async throws {
         guard let service else { throw NotConnected() }
+        sending += 1
+        defer { sending -= 1 }
         let replaced = serverDraftId(draftId, pending: pendingId)
         do {
             try await service.send(message, replacingDraft: replaced)
