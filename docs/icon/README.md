@@ -1,19 +1,20 @@
 # 应用图标
 
-白底上随手勾出的一个信封：
+白底上一笔画出的圆（圆相）：
 
-- 一笔从左下起，绕过顶边和右边回到底边，左下角留一个没合上的口子，像随手画的；
-- 再一笔是封口的 V。
+- 毛笔从右上起笔，顺时针绕一圈，在顶上收笔，留一个口子。
+- 笔画在底部最粗，像压在船底的龙骨和压舱物：重心在下面，怎么晃都会回正。这就是 Keel 的意思，也是“心平如镜”的那种平静。
+- 不画信封，也不画船。
 
 ## 文件
 
 | 外观 | 源文件 | 图标集里的 PNG |
 | --- | --- | --- |
-| 默认 | `keel-icon.svg`：白底，系统蓝 `#007AFF` 线条 | `AppIcon.png` |
-| 深色 | `keel-icon-dark.svg`：`#1C1C1E` 底，`#4DA6FF` 线条 | `AppIcon-Dark.png` |
-| 着色 | `keel-icon-tinted.svg`：黑底白线，系统再上色 | `AppIcon-Tinted.png` |
+| 默认 | `keel-icon.svg`：白底，系统蓝 `#007AFF` | `AppIcon.png` |
+| 深色 | `keel-icon-dark.svg`：`#1C1C1E` 底，`#4DA6FF` | `AppIcon-Dark.png` |
+| 着色 | `keel-icon-tinted.svg`：黑底白笔，系统再上色 | `AppIcon-Tinted.png` |
 
-线宽是画布 1024 的 64，缩到 60 px 时还看得清。
+笔画是沿圆周取点、按角度算出宽度后描成的轮廓，SVG 里就是一条闭合路径。
 
 ## 改了 SVG 之后
 
