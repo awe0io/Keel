@@ -190,6 +190,27 @@ struct AdminValueTests {
         #expect(!AdminDraft.willRenumber(["0": ["inner": ["0": "a", "2": "c"]]]))
     }
 
+    @Test func doesNotSendARemovalTwice() {
+        let three: JSONValue = ["0": ["name": "a"], "1": ["name": "b"], "2": ["name": "c"]]
+        var draft = AdminDraft(["credentials": three, "description": "old"])
+        draft.current = ["credentials": three.removingListItems(atOffsets: [0]), "description": "new"]
+        #expect(draft.removesListItems)
+        // After an answer that never came: the list as it was, the rest kept.
+        let kept = draft.keepingListsAsTheyWere()
+        #expect(!kept.removesListItems)
+        #expect(kept.patch == ["description": "new"])
+        // Adding or editing an item is safe to send again.
+        var added = AdminDraft(["credentials": three])
+        added.current = ["credentials": three.appendingListItem(["name": "d"])]
+        #expect(!added.removesListItems)
+        // Only a refusal means nothing was applied.
+        #expect(AdminError.isRefusal(AdminError.rejected(SetError(type: "invalidPatch"))))
+        #expect(AdminError.isRefusal(JMAPError.http(status: 400, problem: nil)))
+        #expect(!AdminError.isRefusal(JMAPError.transport("The network connection was lost.")))
+        #expect(!AdminError.isRefusal(JMAPError.http(status: 502, problem: nil)))
+        #expect(!AdminError.isRefusal(URLError(.timedOut)))
+    }
+
     @Test func choosesAccountsFromTheirViews() throws {
         let list = try #require(schema.pickerList(for: "x:Account"))
         #expect(list.filtersStatic.isEmpty)

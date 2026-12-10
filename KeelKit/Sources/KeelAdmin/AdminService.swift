@@ -21,6 +21,22 @@ public enum AdminError: Error, LocalizedError, Equatable {
         }
     }
 
+    /// The server looked at the request and turned it down, so nothing of
+    /// it was applied. Otherwise (the connection dropped, the server
+    /// failed) it may have been applied without the answer arriving.
+    public static func isRefusal(_ error: Error) -> Bool {
+        switch error {
+        case is AdminError: return true
+        case let error as JMAPError:
+            switch error {
+            case .unauthorized, .method: return true
+            case .http(let status, _): return (400..<500).contains(status)
+            default: return false
+            }
+        default: return false
+        }
+    }
+
     private static func describe(_ type: String) -> String {
         switch type {
         case "forbidden": return "没有权限"

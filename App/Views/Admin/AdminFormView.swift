@@ -240,9 +240,10 @@ struct AdminFormView: View {
         } else if needsReload, let draft {
             // Nothing goes until the item is read again (a field that was
             // being edited commits as it turns read-only): kept, so the
-            // reload carries it.
+            // reload carries it. Not a removal whose fate is unknown.
             model.unsaved[unsavedKey] = UnsavedAdminEdit(
-                viewName: viewName, id: id, title: title, draft: draft, error: saveError ?? "")
+                viewName: viewName, id: id, title: title, draft: draft.keepingListsAsTheyWere(),
+                error: saveError ?? "")
         }
         guard canUpdate, !needsReload, draft?.isChanged == true else { return }
         saveTask = Task {
@@ -279,6 +280,21 @@ struct AdminFormView: View {
                 try await model.service.update(view.objectName, id: id, draft.patch)
             } catch {
                 Feedback.warning()
+                if draft.removesListItems && !AdminError.isRefusal(error) {
+                    // The removal may have reached the server without the
+                    // answer reaching us; sent again, it would remove the
+                    // next item. Read first; the rest of the edits go
+                    // again after that, the removal is redone by hand.
+                    let message = "没能确认删除有没有存上（\(error.localizedDescription)）。重新读取后看看列表，需要的话再删一次。"
+                    needsReload = true
+                    saveError = message
+                    if let latest = self.draft {
+                        model.unsaved[unsavedKey] = UnsavedAdminEdit(
+                            viewName: viewName, id: id, title: title, draft: latest.keepingListsAsTheyWere(),
+                            error: message)
+                    }
+                    return
+                }
                 saveError = error.localizedDescription
                 // Kept by the model, so closing this page does not lose
                 // it: the list says so, and opening the item sends it again.
@@ -495,6 +511,9 @@ struct AdminCreateForm: View {
             }
         }
         .environment(\.adminCreating, !finished)
+        // Closed mid-request, a key would be made with its one-time
+        // secret shown to no one.
+        .interactiveDismissDisabled(isWorking)
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
     }

@@ -348,6 +348,39 @@ public struct AdminDraft: Sendable, Equatable {
         return !numbers.isEmpty && numbers.count == object.count && numbers != Array(0..<numbers.count)
     }
 
+    /// Whether saving removes items from a list. Such a patch must not go
+    /// twice: once the server has numbered the rest afresh, the same
+    /// pointer names another item.
+    public var removesListItems: Bool { Self.removesItems(from: .object(original), in: current) }
+
+    /// The edits with every list that lost items put back as it was: what
+    /// else changed can go again on top of whatever the server has now,
+    /// without the removal (which may have happened already) going twice.
+    public func keepingListsAsTheyWere() -> AdminDraft {
+        var draft = self
+        draft.current = Self.restoringLists(current, from: .object(original))
+        return draft
+    }
+
+    private static func isList(_ object: [String: JSONValue]) -> Bool {
+        !object.isEmpty && object.keys.allSatisfy { Int($0) != nil }
+    }
+
+    static func removesItems(from before: JSONValue, in after: JSONValue) -> Bool {
+        guard case .object(let old) = before, case .object(let new) = after else { return false }
+        if isList(old), old.keys.contains(where: { new[$0] == nil }) { return true }
+        return old.contains { key, value in new[key].map { removesItems(from: value, in: $0) } ?? false }
+    }
+
+    static func restoringLists(_ edited: JSONValue, from before: JSONValue) -> JSONValue {
+        guard case .object(let old) = before, case .object(var new) = edited else { return edited }
+        if isList(old), old.keys.contains(where: { new[$0] == nil }) { return before }
+        for (key, value) in new {
+            if let previous = old[key] { new[key] = restoringLists(value, from: previous) }
+        }
+        return .object(new)
+    }
+
     /// Takes what the server now has as the new starting point.
     public mutating func saved(_ item: [String: JSONValue]) {
         original = item
