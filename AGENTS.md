@@ -34,8 +34,9 @@
 - 本机可能跑着用户自己的线上 Stalwart。临时实例只用 18890 端口和自己的数据目录，别碰别的 Stalwart 进程和端口。
 - Swift 全在 GitHub Actions 的 macOS 上跑（`.github/workflows/ios.yml`）：
   - `KeelKit`：`swift test`，CI 先用 `dev-stalwart.sh` 起一个真实 Stalwart，集成测试连它。
-  - App：XcodeGen 生成工程，给模拟器编译。PR 改到 `App/`、`KeelUITests/`、`project.yml`、截图脚本或工作流时，改成跑 `scripts/screenshots.sh`：起临时 Stalwart 和演示账号，在 iPhone、iPad 上各截一套浅色和深色，传成 artifact `screenshots`。
-- 改了界面就看截图再合并：`gh run download <run id> -n screenshots -D <目录>`，用读图工具逐张看。界面相关的测试代码只在 `#if DEBUG` 里（`App/Support/UITestLaunch.swift`），发布版不带。
+  - App：XcodeGen 生成工程，PR 上给模拟器编译 App 和 UI 测试（`build-for-testing`），几分钟出结果；合到 main 后打 IPA。
+  - 截图单独一个工作流 `.github/workflows/screenshots.yml`：跑 `scripts/screenshots.sh`，起临时 Stalwart 和演示账号，在 iPhone、iPad 上各截一套浅色和深色，传成 artifact `screenshots`。一轮约 40 分钟，所以不在每次推送时跑：合到 main 且改到界面时自动跑，PR 要看就手动跑 `gh workflow run screenshots.yml --ref <分支>`。
+- 改了界面就看截图再合并：改完、审查处理完后对分支手动跑一次截图（别每推一次跑一次），`gh run download <run id> -n screenshots -D <目录>`，用读图工具逐张看。界面相关的测试代码只在 `#if DEBUG` 里（`App/Support/UITestLaunch.swift`），发布版不带。
 - macOS runner 常排队：一步没跑就以 cancelled 结束是没分到机器，`gh run rerun <id> --failed`。同一分支推了新提交，旧的那轮会被自动取消。
 
 ## 合并和发版

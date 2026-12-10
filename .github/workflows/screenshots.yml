@@ -1,0 +1,70 @@
+name: Screenshots
+
+# The UI tests against a throwaway Stalwart with the demo account, on an
+# iPhone and an iPad, light and dark: about 40 minutes of a macOS runner,
+# so not on every push. They run after a merge that changes the app, and by
+# hand for a branch before merging a change to the screens:
+#
+#   gh workflow run screenshots.yml --ref <branch>
+#   gh run download <run id> -n screenshots -D <dir>
+on:
+  push:
+    branches: [main]
+    paths:
+      - "App/**"
+      - "KeelUITests/**"
+      # The app's mail code: rendering, the mailbox tree, JMAP.
+      - "KeelKit/Sources/**"
+      - "KeelKit/Package.swift"
+      - "project.yml"
+      - "scripts/demo-account.py"
+      - "scripts/dev-stalwart.sh"
+      - "scripts/screenshots.sh"
+      - ".github/workflows/screenshots.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Only the newest state's screenshots matter. Apart from ios.yml, so a
+# release never waits for them.
+concurrency:
+  group: screenshots-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  HOMEBREW_NO_AUTO_UPDATE: "1"
+  HOMEBREW_NO_INSTALL_CLEANUP: "1"
+
+jobs:
+  screens:
+    name: Screenshots
+    runs-on: macos-26
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v7
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate the project
+        run: xcodegen generate
+      - name: Cache the Stalwart binary
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/keel-stalwart/bin
+          key: stalwart-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/dev-stalwart.sh') }}
+      - name: Screenshots (UI tests on iPhone and iPad)
+        run: scripts/screenshots.sh screenshots
+      - name: Upload the screenshots
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: screenshots
+          path: screenshots/
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Stalwart log
+        if: failure()
+        run: tail -n 200 ~/.cache/keel-stalwart/stalwart.log || true
