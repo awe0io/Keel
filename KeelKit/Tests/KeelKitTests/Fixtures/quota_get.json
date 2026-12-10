@@ -1,0 +1,15 @@
+{
+  "methodResponses": [
+    [
+      "Quota/get",
+      {
+        "accountId": "d333333",
+        "list": [],
+        "notFound": [],
+        "state": "n"
+      },
+      "q"
+    ]
+  ],
+  "sessionState": "12a06551"
+}

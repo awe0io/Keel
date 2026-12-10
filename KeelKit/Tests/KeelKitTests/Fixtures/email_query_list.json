@@ -1,0 +1,158 @@
+{
+  "methodResponses": [
+    [
+      "Email/query",
+      {
+        "accountId": "d333333",
+        "canCalculateChanges": true,
+        "ids": [
+          "qaaaaae",
+          "maaaaad",
+          "eaaaaac"
+        ],
+        "position": 0,
+        "queryState": "sam",
+        "total": 3
+      },
+      "q"
+    ],
+    [
+      "Email/get",
+      {
+        "accountId": "d333333",
+        "list": [
+          {
+            "blobId": "cddmo1ch1ktly9mprcqnvda02xixmnxl7wny7larfhq7qe19tu71f333333q1aae",
+            "cc": null,
+            "from": [
+              {
+                "email": "billing@example.net",
+                "name": "Billing"
+              }
+            ],
+            "hasAttachment": true,
+            "id": "qaaaaae",
+            "keywords": {
+              "$flagged": true,
+              "$hasattachment": true
+            },
+            "mailboxIds": {
+              "a": true
+            },
+            "preview": "Your invoice is attached.\n",
+            "receivedAt": "2026-12-10T07:30:00Z",
+            "sentAt": "2026-12-10T07:30:00Z",
+            "size": 531,
+            "subject": "Invoice for December",
+            "threadId": "e",
+            "to": [
+              {
+                "email": "tester@example.org",
+                "name": null
+              }
+            ]
+          },
+          {
+            "blobId": "cajozafblohbs7bysz0y1kkum2gqzo01m2grlo0c9cfon7yorkyhr333333q1aad",
+            "cc": null,
+            "from": [
+              {
+                "email": "news@example.com",
+                "name": "Stalwart Labs"
+              }
+            ],
+            "hasAttachment": false,
+            "id": "maaaaad",
+            "keywords": {
+              "$hasnoattachment": true
+            },
+            "mailboxIds": {
+              "a": true
+            },
+            "preview": "Stalwart 1.2 brings faster search.\n",
+            "receivedAt": "2026-12-10T04:30:00Z",
+            "sentAt": "2026-12-10T04:30:00Z",
+            "size": 1059,
+            "subject": "Stalwart 1.2 is out",
+            "threadId": "d",
+            "to": [
+              {
+                "email": "tester@example.org",
+                "name": null
+              }
+            ]
+          },
+          {
+            "blobId": "ccndn9vcmojqtidkdzw29nqkff7qkpdwe39mwrlrsxvzeudlcoibh333333q1aac",
+            "cc": [
+              {
+                "email": "tester@example.org",
+                "name": "Keel Tester"
+              }
+            ],
+            "from": [
+              {
+                "email": "bob@example.net",
+                "name": "Bob Li"
+              }
+            ],
+            "hasAttachment": false,
+            "id": "eaaaaac",
+            "keywords": {
+              "$hasnoattachment": true
+            },
+            "mailboxIds": {
+              "a": true
+            },
+            "preview": "收到，回归测试我来跑。\n\n> 周五下午三点发布 1.2，记得先跑一遍回归测试。\n",
+            "receivedAt": "2026-12-09T07:30:00Z",
+            "sentAt": "2026-12-09T07:30:00Z",
+            "size": 474,
+            "subject": "Re: 周五的发布计划",
+            "threadId": "b",
+            "to": [
+              {
+                "email": "alice@example.org",
+                "name": "Alice Chen"
+              }
+            ]
+          }
+        ],
+        "notFound": [],
+        "state": "sam"
+      },
+      "g"
+    ],
+    [
+      "Thread/get",
+      {
+        "accountId": "d333333",
+        "list": [
+          {
+            "emailIds": [
+              "qaaaaae"
+            ],
+            "id": "e"
+          },
+          {
+            "emailIds": [
+              "maaaaad"
+            ],
+            "id": "d"
+          },
+          {
+            "emailIds": [
+              "eaaaaab",
+              "eaaaaac"
+            ],
+            "id": "b"
+          }
+        ],
+        "notFound": [],
+        "state": "sam"
+      },
+      "t"
+    ]
+  ],
+  "sessionState": "12a06551"
+}

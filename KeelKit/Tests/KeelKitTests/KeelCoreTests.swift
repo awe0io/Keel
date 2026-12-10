@@ -1,0 +1,399 @@
+import Foundation
+import Testing
+
+@testable import JMAP
+@testable import KeelCore
+
+private func bodies() throws -> [Email] {
+    try Fixture.response("email_get_body.json")
+        .get(MethodCall<GetResponse<Email>>(name: "Email/get", id: "b")).list
+}
+
+@Suite("Mailbox tree")
+struct MailboxTreeTests {
+    @Test func ordersSystemMailboxesAndNamesThemInChinese() throws {
+        let mailboxes = try Fixture.response("mailbox_get.json")
+            .get(MethodCall<GetResponse<Mailbox>>(name: "Mailbox/get", id: "m")).list
+        let nodes = MailboxTree.nodes(mailboxes)
+        #expect(nodes.map(\.title) == ["收件箱", "草稿", "已发送", "垃圾邮件", "废纸篓"])
+        #expect(nodes.first?.symbol == "tray")
+    }
+
+    @Test func nestsCustomFolders() {
+        let mailboxes = [
+            Mailbox(id: "i", name: "Inbox", role: "inbox"),
+            Mailbox(id: "w", name: "Work"),
+            Mailbox(id: "p", name: "Projects", parentId: "w"),
+            Mailbox(id: "a", name: "Alpha"),
+            Mailbox(id: "x", name: "Under inbox", parentId: "i"),
+        ]
+        let nodes = MailboxTree.nodes(mailboxes)
+        #expect(nodes.map(\.title) == ["收件箱", "Alpha", "Under inbox", "Work", "Projects"])
+        #expect(nodes.map(\.depth) == [0, 0, 0, 0, 1])
+        #expect(MailboxTree.moveTargets(mailboxes, excluding: "i").map(\.id) == ["a", "x", "w", "p"])
+    }
+}
+
+@Suite("Message rendering")
+struct MessageRendererTests {
+    @Test func locksDownHTMLMail() throws {
+        let newsletter = try #require(try bodies().first { $0.subject == "Stalwart 1.2 is out" })
+        let rendered = MessageRenderer.render(newsletter, allowRemoteContent: false)
+        #expect(rendered.hasRemoteContent)
+        #expect(!rendered.html.contains("<script"))
+        #expect(!rendered.html.contains("cid:logo"))
+        #expect(rendered.html.contains("keel-blob://blob/"))
+        #expect(rendered.html.contains("img-src keel-blob: data:;"))
+        #expect(rendered.attachments.isEmpty, "the inline logo is not an attachment")
+
+        let allowed = MessageRenderer.render(newsletter, allowRemoteContent: true)
+        #expect(allowed.html.contains("img-src keel-blob: data: https: http:"))
+    }
+
+    @Test func listsRealAttachments() throws {
+        let invoice = try #require(try bodies().first { $0.subject == "Invoice for December" })
+        let rendered = MessageRenderer.render(invoice, allowRemoteContent: false)
+        #expect(rendered.attachments.map(\.name) == ["invoice-december.pdf"])
+        #expect(!rendered.hasRemoteContent)
+        #expect(!rendered.usesOwnColors)
+        #expect(rendered.html.contains("Your invoice is attached."))
+    }
+
+    @Test func turnsPlainTextIntoSafeHTML() {
+        let html = MessageRenderer.plainTextToHTML("Hi <b>&\nsee https://stalw.art/docs.\n> quoted\n>> deeper\nback")
+        #expect(html.contains("Hi &lt;b&gt;&amp;"))
+        #expect(html.contains("<a href=\"https://stalw.art/docs\">https://stalw.art/docs</a>."))
+        #expect(html.contains("<blockquote class=\"keel-quote\">quoted<blockquote class=\"keel-quote\">deeper"))
+        #expect(html.hasSuffix("back</div>"))
+    }
+
+    @Test func stripsActiveContent() {
+        let dirty = """
+            <p onclick="x()">a</p><script src=x></script><iframe src="https://e.com"></iframe>
+            <meta http-equiv="refresh" content="0;url=https://e.com"><a href="javascript:alert(1)">b</a>
+            """
+        let clean = MessageRenderer.sanitize(dirty)
+        #expect(!clean.contains("onclick"))
+        #expect(!clean.contains("<script"))
+        #expect(!clean.contains("<iframe"))
+        #expect(!clean.contains("refresh"))
+        #expect(!clean.contains("javascript:"))
+    }
+
+    @Test func roundTripsBlobURLs() throws {
+        let string = MessageRenderer.blobURL(blobId: "cAbC123", type: "image/png", name: "logo 1.png")
+        let url = try #require(URL(string: string))
+        let reference = try #require(MessageRenderer.blobReference(from: url))
+        #expect(reference.blobId == "cAbC123")
+        #expect(reference.type == "image/png")
+        #expect(reference.name == "logo 1.png")
+    }
+}
+
+@Suite("Composing")
+struct ComposingTests {
+    let shanghai: Calendar = {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Asia/Shanghai")!
+        return calendar
+    }()
+    let zh = Locale(identifier: "zh_Hans_CN")
+
+    @Test func prefixesSubjectsOnce() {
+        #expect(ReplyComposer.replySubject("Hello") == "Re: Hello")
+        #expect(ReplyComposer.replySubject("RE: Hello") == "RE: Hello")
+        #expect(ReplyComposer.replySubject("回复：你好") == "回复：你好")
+        #expect(ReplyComposer.forwardSubject("Hello") == "Fwd: Hello")
+        #expect(ReplyComposer.forwardSubject("Fw: Hello") == "Fw: Hello")
+    }
+
+    @Test func repliesToTheSenderWithThreadingHeaders() throws {
+        let plan = try #require(try bodies().first { $0.subject == "周五的发布计划" })
+        let me = Identity(id: "id1", name: "Keel Tester", email: "tester@example.org")
+        let reply = ReplyComposer.draft(
+            .reply, to: plan, from: me, myAddresses: ["tester@example.org"], calendar: shanghai, locale: zh)
+        #expect(reply.to == [EmailAddress(name: "Alice Chen", email: "alice@example.org")])
+        #expect(reply.cc.isEmpty)
+        #expect(reply.subject == "Re: 周五的发布计划")
+        #expect(reply.inReplyTo == ["plan-1@example.org"])
+        #expect(reply.references == ["plan-1@example.org"])
+        #expect(reply.replyingTo == plan.id)
+        #expect(reply.identityId == "id1")
+        #expect(reply.body.contains("Alice Chen 写道："))
+        #expect(reply.body.contains("> 周五下午三点发布 1.2"))
+    }
+
+    @Test func replyAllLeavesMeOut() {
+        let original = {
+            var email = Email(
+                id: "e1", threadId: "t", mailboxIds: ["a": true], receivedAt: Date(),
+                from: [EmailAddress(name: "Bob Li", email: "bob@example.net")],
+                to: [EmailAddress(name: "Alice Chen", email: "alice@example.org")],
+                cc: [EmailAddress(name: "Keel Tester", email: "Tester@example.org")],
+                subject: "Re: plan")
+            email.messageId = ["m2@example.net"]
+            email.references = ["m1@example.org"]
+            return email
+        }()
+        let reply = ReplyComposer.draft(.replyAll, to: original, from: nil, myAddresses: ["tester@example.org"])
+        #expect(reply.to.map(\.email) == ["bob@example.net"])
+        #expect(reply.cc.map(\.email) == ["alice@example.org"])
+        #expect(reply.subject == "Re: plan")
+        #expect(reply.references == ["m1@example.org", "m2@example.net"])
+    }
+
+    @Test func forwardsWithAHeaderBlock() throws {
+        let invoice = try #require(try bodies().first { $0.subject == "Invoice for December" })
+        let forward = ReplyComposer.draft(
+            .forward, to: invoice, from: nil, myAddresses: [], calendar: shanghai, locale: zh)
+        #expect(forward.subject == "Fwd: Invoice for December")
+        #expect(forward.to.isEmpty)
+        #expect(forward.forwarding == invoice.id)
+        #expect(forward.body.contains("---------- 转发的邮件 ----------"))
+        #expect(forward.body.contains("发件人: Billing <billing@example.net>"))
+        #expect(forward.body.contains("Your invoice is attached."))
+    }
+
+    @Test func parsesRecipientFields() {
+        let parsed = AddressFormatter.parse("Alice Chen <alice@example.org>, bob@example.net；\"Li, Carol\" <carol@example.com>")
+        #expect(parsed == [
+            EmailAddress(name: "Alice Chen", email: "alice@example.org"),
+            EmailAddress(name: nil, email: "bob@example.net"),
+            EmailAddress(name: "Li, Carol", email: "carol@example.com"),
+        ])
+        #expect(AddressFormatter.full(parsed[2]) == "\"Li, Carol\" <carol@example.com>")
+        #expect(AddressFormatter.isValid("a@b.co"))
+        #expect(!AddressFormatter.isValid("a@b"))
+    }
+
+    @Test func formatsListDates() throws {
+        let now = try #require(JMAPCoding.parseDate("2026-12-10T06:32:00Z"))  // Thu 14:32 in Shanghai
+        func format(_ string: String) throws -> String {
+            MailDateFormatter.listString(
+                for: try #require(JMAPCoding.parseDate(string)), now: now, calendar: shanghai, locale: zh)
+        }
+        #expect(try format("2026-12-10T01:05:00Z") == "09:05")
+        #expect(try format("2026-12-09T01:05:00Z") == "昨天")
+        #expect(try format("2026-12-07T01:05:00Z") == "周一")
+        #expect(try format("2026-11-30T01:05:00Z") == "11月30日")
+        #expect(try format("2025-12-09T01:05:00Z") == "2025年12月9日")
+    }
+}
+
+@Suite("Server discovery")
+struct DiscoveryTests {
+    @Test func guessesServersFromTheAddress() {
+        #expect(
+            ServerDiscovery.candidates(email: "me@Example.org", server: nil).map(\.absoluteString) == [
+                "https://mail.example.org", "https://example.org", "https://jmap.example.org",
+            ])
+        #expect(
+            ServerDiscovery.candidates(email: "me@example.org", server: "http://127.0.0.1:18890/jmap/session")
+                .map(\.absoluteString) == ["http://127.0.0.1:18890"])
+        #expect(ServerDiscovery.candidates(email: "nobody", server: nil).isEmpty)
+        #expect(ServerDiscovery.normalize("Mail.Example.org/")?.absoluteString == "https://mail.example.org")
+    }
+
+    @Test func recognisesStalwartWithoutCredentials() async throws {
+        let transport = MockTransport { request in
+            switch request.url?.path {
+            case "/jmap/session": return (200, try Fixture.data("session_anonymous.json"))
+            case "/.well-known/oauth-authorization-server": return (200, try Fixture.data("oauth_metadata.json"))
+            default: return (404, Data())
+            }
+        }
+        let server = try await ServerDiscovery(transport: transport).probe(URL(string: "http://127.0.0.1:18890")!)
+        #expect(server.isStalwart)
+        #expect(server.sessionURL.absoluteString == "http://127.0.0.1:18890/jmap/session")
+        #expect(server.oauth?.supportsKeelSignIn == true)
+        #expect(server.implementation?.hasPrefix("Stalwart") == true)
+    }
+}
+
+@Suite("OAuth")
+struct OAuthTests {
+    @Test func computesPKCEChallenge() {
+        // RFC 7636 appendix B.
+        let pkce = PKCE(verifier: "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk")
+        #expect(pkce.challenge == "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM")
+        #expect(PKCE.generate().verifier.count >= 43)
+    }
+
+    @Test func buildsTheAuthorizationRequest() throws {
+        let metadata = try JSONDecoder().decode(OAuthMetadata.self, from: Fixture.data("oauth_metadata.json"))
+        #expect(metadata.registrationEndpoint?.path == "/auth/register")
+        let url = OAuthClient().authorizationURL(
+            metadata: metadata, clientId: "swc1.x", pkce: PKCE(verifier: "v".padding(toLength: 43, withPad: "v", startingAt: 0)),
+            state: "s1", loginHint: "me@example.org")
+        let items = Dictionary(
+            uniqueKeysWithValues: (URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []).map {
+                ($0.name, $0.value ?? "")
+            })
+        #expect(url.path == "/login")
+        #expect(items["redirect_uri"] == "one.darker.keel:/oauth/callback")
+        #expect(items["code_challenge_method"] == "S256")
+        #expect(items["scope"] == "openid urn:ietf:params:oauth:scope:mail")
+        #expect(items["login_hint"] == "me@example.org")
+    }
+
+    @Test func checksTheCallback() throws {
+        let issuer = "http://127.0.0.1:18890"
+        let ok = URL(string: "one.darker.keel:/oauth/callback?code=abc&state=s1&iss=http%3A%2F%2F127.0.0.1%3A18890")!
+        #expect(try OAuthClient.code(from: ok, state: "s1", issuer: issuer) == "abc")
+        #expect(throws: OAuthError.stateMismatch) {
+            try OAuthClient.code(from: ok, state: "other", issuer: issuer)
+        }
+        #expect(throws: OAuthError.issuerMismatch) {
+            try OAuthClient.code(from: ok, state: "s1", issuer: "https://evil.example")
+        }
+        let denied = URL(string: "one.darker.keel:/oauth/callback?error=access_denied&state=s1")!
+        #expect(throws: OAuthError.server(code: "access_denied", description: nil)) {
+            try OAuthClient.code(from: denied, state: "s1", issuer: issuer)
+        }
+    }
+
+    @Test func refreshesOnceForConcurrentFailures() async throws {
+        let metadata = try JSONDecoder().decode(OAuthMetadata.self, from: Fixture.data("oauth_metadata.json"))
+        let transport = MockTransport { request in
+            #expect(request.url?.path == "/auth/token")
+            let body = String(decoding: request.httpBody ?? Data(), as: UTF8.self)
+            #expect(body.contains("grant_type=refresh_token"))
+            #expect(body.contains("refresh_token=r1"))
+            Thread.sleep(forTimeInterval: 0.05)
+            return (200, Data(#"{"access_token":"a2","refresh_token":"r2","expires_in":3600,"token_type":"Bearer"}"#.utf8))
+        }
+        let stored = StoredTokens()
+        let authenticator = OAuthAuthenticator(
+            tokens: OAuthTokens(accessToken: "a1", refreshToken: "r1", expiresAt: Date().addingTimeInterval(3000)),
+            clientId: "swc1.x", metadata: metadata, client: OAuthClient(transport: transport)
+        ) { stored.set($0) }
+
+        async let first = authenticator.recoverFromUnauthorized(rejected: "Bearer a1")
+        async let second = authenticator.recoverFromUnauthorized(rejected: "Bearer a1")
+        let results = try await [first, second]
+        #expect(results == [true, true])
+        #expect(transport.requests.count == 1)
+        #expect(stored.value?.refreshToken == "r2")
+        #expect(try await authenticator.authorizationHeader() == "Bearer a2")
+    }
+}
+
+final class StoredTokens: @unchecked Sendable {
+    private let lock = NSLock()
+    private var tokens: OAuthTokens?
+    var value: OAuthTokens? { lock.withLock { tokens } }
+    func set(_ new: OAuthTokens) { lock.withLock { tokens = new } }
+}
+
+@Suite("Mail service")
+struct MailServiceTests {
+    func service(_ transport: MockTransport) -> MailService {
+        MailService(
+            client: JMAPClient(
+                sessionURL: fixtureSessionURL, authenticator: BasicAuthenticator(username: "u", password: "p"),
+                transport: transport),
+            accountId: "d333333")
+    }
+
+    @Test func junkTrainsStalwart() async throws {
+        let transport = fixtureServer { sent in
+            if sent.methodNames == ["Mailbox/get"] { return try renumbered("mailbox_get.json") }
+            return try renumbered("email_set_junk.json")
+        }
+        let mail = service(transport)
+        let junk = try await mail.markJunk(["qaaaaae"], from: "a")
+        #expect(junk == "c")
+        let update = try #require(transport.requests.compactMap(SentRequest.init).last?.call("Email/set"))
+        let patch = try #require(update.arguments["update"]?["qaaaaae"])
+        #expect(patch["mailboxIds/a"] == .null)
+        #expect(patch["mailboxIds/c"] == .bool(true))
+        #expect(patch["keywords/$junk"] == .bool(true))
+        #expect(patch["keywords/$notjunk"] == .null)
+    }
+
+    @Test func archiveCreatesTheMailboxStalwartLacks() async throws {
+        let calls = CallLog()
+        let transport = fixtureServer { sent in
+            calls.append(sent.methodNames)
+            switch sent.methodNames {
+            case ["Mailbox/get"]:
+                // Before the create: the default five. After: with Archive.
+                if calls.count(of: ["Mailbox/set"]) == 0 { return try renumbered("mailbox_get.json") }
+                var list = try Fixture.arguments("mailbox_get.json", "Mailbox/get")["list"]?.arrayValue ?? []
+                list.append(["id": "h", "name": "Archive", "role": "archive"])
+                let json: JSONValue = [
+                    "methodResponses": [["Mailbox/get", ["accountId": "d333333", "state": "x", "list": .array(list), "notFound": []], "c0"]],
+                    "sessionState": "12a06551",
+                ]
+                return try JMAPCoding.encoder.encode(json)
+            case ["Mailbox/set"]: return try renumbered("mailbox_set_create.json")
+            default: return try renumbered("email_set_update.json")
+            }
+        }
+        let archive = try await service(transport).archive(["maaaaad"], from: "a")
+        #expect(archive == "h")
+        let create = try #require(transport.requests.compactMap(SentRequest.init).first { $0.methodNames == ["Mailbox/set"] })
+        #expect(create.call("Mailbox/set")?.arguments["create"]?["archive"]?["role"] == "archive")
+    }
+
+    @Test func sendSubmitsAndFilesIntoSent() async throws {
+        let transport = fixtureServer { sent in
+            if sent.methodNames == ["Mailbox/get"] { return try renumbered("mailbox_get.json") }
+            // Pretend the server accepted both.
+            let json: JSONValue = [
+                "methodResponses": [
+                    ["Email/set", ["accountId": "d333333", "created": ["draft": ["id": "e9", "blobId": "b", "threadId": "t", "size": 1]]], "c0"],
+                    ["EmailSubmission/set", ["accountId": "d333333", "created": ["send": ["id": "s1"]]], "c1"],
+                    ["Email/set", ["accountId": "d333333", "updated": ["e9": nil]], "c1"],
+                ],
+                "sessionState": "12a06551",
+            ]
+            return try JMAPCoding.encoder.encode(json)
+        }
+        let message = OutgoingMessage(
+            identityId: "i1", from: EmailAddress(name: "Me", email: "me@example.org"),
+            to: [EmailAddress(email: "you@example.org")], subject: "Hi", body: "Hello", replyingTo: "e1")
+        try await service(transport).send(message, replacingDraft: "old")
+
+        let request = try #require(transport.requests.compactMap(SentRequest.init).last)
+        #expect(request.methodNames == ["Email/set", "EmailSubmission/set", "Email/set"])
+        #expect(request.using.contains(Capability.submission))
+        let create = try #require(request.calls.first?.arguments)
+        #expect(create["destroy"] == ["old"])
+        #expect(create["create"]?["draft"]?["mailboxIds"] == ["d": true])
+        #expect(create["create"]?["draft"]?["bodyValues"]?["text"]?["value"] == "Hello")
+        let submit = try #require(request.call("EmailSubmission/set")?.arguments)
+        #expect(submit["create"]?["send"]?["emailId"] == "#draft")
+        #expect(submit["onSuccessUpdateEmail"]?["#send"]?["mailboxIds/e"] == .bool(true))
+        #expect(submit["onSuccessUpdateEmail"]?["#send"]?["keywords/$draft"] == .null)
+        #expect(request.calls.last?.arguments["update"]?["e1"]?["keywords/$answered"] == .bool(true))
+    }
+
+    @Test func listsAMailboxByThread() async throws {
+        let transport = fixtureServer { _ in try renumbered("email_query_list.json") }
+        let page = try await service(transport).emails(in: "a")
+        #expect(page.emails.map(\.id) == ["qaaaaae", "maaaaad", "eaaaaac"])
+        #expect(page.threadCounts["b"] == 2)
+        #expect(page.total == 3)
+        #expect(!page.hasMore)
+        let query = try #require(transport.requests.compactMap(SentRequest.init).last?.call("Email/query"))
+        #expect(query.arguments["collapseThreads"] == .bool(true))
+        #expect(query.arguments["limit"] == .int(50))
+    }
+
+    @Test func wrongPasswordIsNotRetried() async throws {
+        let transport = MockTransport { _ in (401, try Fixture.data("problem_unauthorized.json")) }
+        let mail = service(transport)
+        await #expect(throws: JMAPError.unauthorized) {
+            try await mail.fetchMailboxes()
+        }
+        #expect(transport.requests.count == 1)
+    }
+}
+
+final class CallLog: @unchecked Sendable {
+    private let lock = NSLock()
+    private var calls: [[String]] = []
+    func append(_ names: [String]) { lock.withLock { calls.append(names) } }
+    func count(of names: [String]) -> Int { lock.withLock { calls.filter { $0 == names }.count } }
+}

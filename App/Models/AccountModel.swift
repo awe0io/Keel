@@ -1,0 +1,523 @@
+import Foundation
+import JMAP
+import KeelCore
+import Observation
+
+/// A short message at the top of the screen after an action fails.
+struct Toast: Identifiable, Equatable {
+    let id = UUID()
+    let message: String
+}
+
+/// The bar that offers to undo the last move.
+struct UndoAction: Identifiable {
+    let id = UUID()
+    let title: String
+    let undo: @MainActor () async -> Void
+    /// Runs when the bar goes away without an undo (deferred deletes).
+    var commit: (@MainActor () async -> Void)?
+}
+
+/// Everything one signed-in account shows: mailboxes, lists, and the actions
+/// on them. Actions change the local state first and then the server; a
+/// failure puts the old state back and shows a toast.
+@Observable
+@MainActor
+final class AccountModel {
+    let config: AccountConfig
+    let store: AccountStore
+    let cache: MailCache
+
+    private(set) var service: MailService?
+    private(set) var mailboxes: [Mailbox] = []
+    private(set) var nodes: [MailboxNode] = []
+    private(set) var pages: [String: EmailPage] = [:]
+    private(set) var loading: Set<String> = []
+    private(set) var identities: [Identity] = []
+    private(set) var quotas: [Quota] = []
+    private(set) var lastSync: Date?
+
+    /// Shown in place when the server cannot be reached.
+    private(set) var connectionError: String?
+    /// The stored credentials stopped working; the user has to sign in again.
+    private(set) var needsSignIn = false
+
+    var toast: Toast?
+    var undo: UndoAction?
+
+    /// Mailboxes on screen, refreshed when the server pushes a change.
+    private var visible: Set<String> = []
+    private var threadCache: [String: [Email]] = [:]
+    private var pushTask: Task<Void, Never>?
+    private var connectTask: Task<Void, Never>?
+    private var refreshTask: Task<Void, Never>?
+    private var undoTimer: Task<Void, Never>?
+    private var isActive = false
+
+    init(config: AccountConfig, store: AccountStore) {
+        self.config = config
+        self.store = store
+        cache = MailCache(directory: AccountStore.defaultDirectory(), accountId: config.id)
+        if let snapshot = cache.load() {
+            mailboxes = snapshot.mailboxes
+            nodes = MailboxTree.nodes(snapshot.mailboxes)
+            pages = snapshot.pages
+            lastSync = snapshot.savedAt
+        }
+    }
+
+    // MARK: Lifecycle
+
+    /// Connects (once) and keeps a push connection while the app is active.
+    func setActive(_ active: Bool) {
+        guard active != isActive else { return }
+        isActive = active
+        if active {
+            if service == nil {
+                connect()
+            } else {
+                startPush()
+                Task { await refreshAll() }
+            }
+        } else {
+            pushTask?.cancel()
+            pushTask = nil
+        }
+    }
+
+    func connect() {
+        guard connectTask == nil else { return }
+        connectTask = Task {
+            defer { connectTask = nil }
+            do {
+                let service = try await MailService.connect(config, store: store)
+                self.service = service
+                connectionError = nil
+                needsSignIn = false
+                await refreshAll()
+                if isActive { startPush() }
+                identities = (try? await service.identities()) ?? []
+                quotas = (try? await service.quotas()) ?? []
+            } catch JMAPError.unauthorized {
+                needsSignIn = true
+            } catch {
+                connectionError = error.localizedDescription
+            }
+        }
+    }
+
+    func stop() {
+        pushTask?.cancel()
+        connectTask?.cancel()
+        refreshTask?.cancel()
+        undoTimer?.cancel()
+    }
+
+    private func startPush() {
+        pushTask?.cancel()
+        guard let service else { return }
+        pushTask = Task { [weak self] in
+            var delay: Double = 2
+            while !Task.isCancelled {
+                do {
+                    let stream = try await service.stateChanges()
+                    delay = 2
+                    for try await change in stream {
+                        self?.handle(change)
+                    }
+                } catch JMAPError.unauthorized {
+                    self?.needsSignIn = true
+                    return
+                } catch {
+                    // Dropped connection: back off and reconnect.
+                }
+                try? await Task.sleep(for: .seconds(delay))
+                delay = min(delay * 2, 60)
+                if !Task.isCancelled { await self?.refreshAll() }
+            }
+        }
+    }
+
+    private func handle(_ change: StateChange) {
+        guard let service, let types = change.changed[service.accountId] else { return }
+        let mailboxChanged = types["Mailbox"] != nil
+        let emailChanged = types["Email"] != nil || types["Thread"] != nil
+        guard mailboxChanged || emailChanged else { return }
+        if emailChanged { threadCache.removeAll() }
+        // Pushes come in bursts; wait a moment and refresh once.
+        refreshTask?.cancel()
+        refreshTask = Task {
+            try? await Task.sleep(for: .milliseconds(300))
+            guard !Task.isCancelled else { return }
+            if mailboxChanged || emailChanged { await refreshMailboxes() }
+            if emailChanged {
+                for id in visible { await refreshList(id) }
+            }
+        }
+    }
+
+    func refreshAll() async {
+        await refreshMailboxes()
+        for id in visible { await refreshList(id) }
+    }
+
+    // MARK: Mailboxes
+
+    var inbox: Mailbox? { mailbox(role: .inbox) }
+
+    func mailbox(role: MailboxRole) -> Mailbox? {
+        mailboxes.first { $0.role == role.rawValue }
+    }
+
+    func mailbox(id: String?) -> Mailbox? {
+        guard let id else { return nil }
+        return mailboxes.first { $0.id == id }
+    }
+
+    func refreshMailboxes() async {
+        guard let service else { return }
+        do {
+            mailboxes = try await service.fetchMailboxes()
+            nodes = MailboxTree.nodes(mailboxes)
+            lastSync = Date()
+            connectionError = nil
+            persist()
+        } catch {
+            handleBackground(error)
+        }
+    }
+
+    // MARK: Lists
+
+    func page(_ mailboxId: String) -> EmailPage? { pages[mailboxId] }
+
+    func isLoading(_ mailboxId: String) -> Bool { loading.contains(mailboxId) }
+
+    func beginShowing(_ mailboxId: String) {
+        visible.insert(mailboxId)
+    }
+
+    func endShowing(_ mailboxId: String) {
+        visible.remove(mailboxId)
+    }
+
+    func refreshList(_ mailboxId: String) async {
+        guard let service, !loading.contains(mailboxId) else { return }
+        loading.insert(mailboxId)
+        defer { loading.remove(mailboxId) }
+        let loaded = pages[mailboxId]?.emails.count ?? 0
+        do {
+            let page = try await service.emails(in: mailboxId, limit: max(50, min(loaded, 200)))
+            pages[mailboxId] = page
+            lastSync = Date()
+            persist()
+        } catch {
+            handleBackground(error)
+        }
+    }
+
+    func loadMore(_ mailboxId: String) async {
+        guard let service, let current = pages[mailboxId], current.hasMore, !loading.contains(mailboxId) else { return }
+        loading.insert(mailboxId)
+        defer { loading.remove(mailboxId) }
+        do {
+            let next = try await service.emails(in: mailboxId, position: current.emails.count)
+            var merged = current
+            let known = Set(current.emails.map(\.id))
+            merged.emails += next.emails.filter { !known.contains($0.id) }
+            merged.threadCounts.merge(next.threadCounts) { _, new in new }
+            merged.total = next.total
+            pages[mailboxId] = merged
+        } catch {
+            handleBackground(error)
+        }
+    }
+
+    func search(_ text: String) async throws -> EmailPage {
+        guard let service else { throw JMAPError.unauthorized }
+        return try await service.search(text, in: nil)
+    }
+
+    // MARK: Reading
+
+    func thread(_ threadId: String) async throws -> [Email] {
+        if let cached = threadCache[threadId] { return cached }
+        guard let service else { throw JMAPError.unauthorized }
+        let emails = try await service.thread(threadId)
+        threadCache[threadId] = emails
+        return emails
+    }
+
+    func blob(id: String, name: String, type: String) async throws -> Data {
+        guard let service else { throw JMAPError.unauthorized }
+        return try await service.blob(id: id, name: name, type: type)
+    }
+
+    /// Writes an attachment to a temporary file for Quick Look.
+    func file(for part: EmailBodyPart) async throws -> URL {
+        guard let service else { throw JMAPError.unauthorized }
+        let data = try await service.blob(part)
+        let directory = FileManager.default.temporaryDirectory.appending(path: part.blobId ?? UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let name = (part.name?.isEmpty == false ? part.name! : "附件").replacingOccurrences(of: "/", with: "-")
+        let url = directory.appending(path: name)
+        try data.write(to: url, options: .atomic)
+        return url
+    }
+
+    // MARK: Actions
+
+    /// Marks emails read or unread. `ids` are the emails, `rowId` the list row.
+    func setSeen(_ seen: Bool, threadOf email: Email, in mailboxId: String?) {
+        updateRows(threadId: email.threadId) { $0.keywords[Keyword.seen] = seen ? true : nil }
+        adjustUnread(mailboxId, by: seen ? -1 : 1)
+        perform(failure: "没能标记") { service in
+            let ids = try await service.emailIds(inThread: email.threadId, mailbox: nil)
+            try await service.setKeyword(Keyword.seen, to: seen, on: ids)
+        }
+    }
+
+    /// Marks just these emails read, quietly (opening a thread).
+    func markRead(_ emails: [Email]) {
+        let unread = emails.filter { !$0.isSeen }
+        guard !unread.isEmpty else { return }
+        for email in unread {
+            updateRows(threadId: email.threadId) { $0.keywords[Keyword.seen] = true }
+        }
+        perform(failure: nil) { service in
+            try await service.setKeyword(Keyword.seen, to: true, on: unread.map(\.id))
+        }
+    }
+
+    func setFlagged(_ flagged: Bool, _ email: Email) {
+        updateRows(threadId: email.threadId) { $0.keywords[Keyword.flagged] = flagged ? true : nil }
+        perform(failure: "没能加旗标") { service in
+            try await service.setKeyword(Keyword.flagged, to: flagged, on: [email.id])
+        }
+    }
+
+    func archive(_ email: Email, from mailboxId: String) {
+        moveRow(email, from: mailboxId, title: "已归档") { service, ids in
+            try await service.archive(ids, from: mailboxId)
+        }
+    }
+
+    func trash(_ email: Email, from mailboxId: String) {
+        if mailbox(id: mailboxId)?.role == MailboxRole.trash.rawValue {
+            deleteForever(email, from: mailboxId)
+            return
+        }
+        moveRow(email, from: mailboxId, title: "已移到废纸篓") { service, ids in
+            try await service.trash(ids, from: mailboxId) ?? mailboxId
+        }
+    }
+
+    func markJunk(_ email: Email, from mailboxId: String) {
+        moveRow(email, from: mailboxId, title: "已标记为垃圾邮件") { service, ids in
+            try await service.markJunk(ids, from: mailboxId)
+        }
+    }
+
+    func markNotJunk(_ email: Email, from mailboxId: String) {
+        moveRow(email, from: mailboxId, title: "已移回收件箱") { service, ids in
+            try await service.markNotJunk(ids, from: mailboxId)
+        }
+    }
+
+    func move(_ email: Email, from mailboxId: String, to target: Mailbox) {
+        moveRow(email, from: mailboxId, title: "已移到“\(MailboxTree.title(for: target))”") { service, ids in
+            try await service.move(ids, from: mailboxId, to: target.id)
+            return target.id
+        }
+    }
+
+    /// Removes the row now, moves the thread's emails on the server, and
+    /// offers to move them back.
+    private func moveRow(
+        _ email: Email, from mailboxId: String, title: String,
+        action: @escaping (MailService, [String]) async throws -> String
+    ) {
+        guard let service else { return }
+        let restore = removeRow(email, from: mailboxId)
+        Task {
+            do {
+                let ids = try await service.emailIds(inThread: email.threadId, mailbox: mailboxId)
+                let target = try await action(service, ids.isEmpty ? [email.id] : ids)
+                Feedback.success()
+                offerUndo(title) { [weak self] in
+                    restore()
+                    do {
+                        try await service.move(ids, from: target, to: mailboxId)
+                    } catch {
+                        self?.show(error)
+                    }
+                    await self?.refreshList(mailboxId)
+                }
+                await refreshMailboxes()
+            } catch {
+                restore()
+                show(error)
+            }
+        }
+    }
+
+    /// Deleting from Trash is final, so it waits until the undo bar is gone.
+    private func deleteForever(_ email: Email, from mailboxId: String) {
+        guard let service else { return }
+        let restore = removeRow(email, from: mailboxId)
+        offerUndo(
+            "已删除",
+            undo: { restore() },
+            commit: { [weak self] in
+                do {
+                    let ids = try await service.emailIds(inThread: email.threadId, mailbox: mailboxId)
+                    try await service.destroy(ids)
+                    await self?.refreshMailboxes()
+                } catch {
+                    restore()
+                    self?.show(error)
+                }
+            })
+    }
+
+    private func offerUndo(
+        _ title: String, undo: @escaping @MainActor () async -> Void, commit: (@MainActor () async -> Void)? = nil
+    ) {
+        let previous = self.undo
+        undoTimer?.cancel()
+        if let commit = previous?.commit { Task { await commit() } }
+        let action = UndoAction(title: title, undo: undo, commit: commit)
+        self.undo = action
+        undoTimer = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(4))
+            guard !Task.isCancelled, let self, self.undo?.id == action.id else { return }
+            self.undo = nil
+            await action.commit?()
+        }
+    }
+
+    func performUndo() {
+        guard let action = undo else { return }
+        undoTimer?.cancel()
+        undo = nil
+        Task { await action.undo() }
+    }
+
+    func dismissUndo() {
+        guard let action = undo else { return }
+        undoTimer?.cancel()
+        undo = nil
+        Task { await action.commit?() }
+    }
+
+    // MARK: Sending
+
+    var defaultIdentity: Identity? {
+        identities.first { $0.email.caseInsensitiveCompare(config.email) == .orderedSame } ?? identities.first
+    }
+
+    var myAddresses: Set<String> {
+        Set([config.email.lowercased()] + identities.map { $0.email.lowercased() })
+    }
+
+    func newMessage() -> OutgoingMessage {
+        let identity = defaultIdentity
+        return OutgoingMessage(
+            identityId: identity?.id,
+            from: identity?.address ?? EmailAddress(name: config.displayName, email: config.email))
+    }
+
+    func reply(_ kind: ReplyKind, to email: Email) -> OutgoingMessage {
+        var message = ReplyComposer.draft(kind, to: email, from: defaultIdentity, myAddresses: myAddresses)
+        if message.from.email.isEmpty {
+            message.from = EmailAddress(name: config.displayName, email: config.email)
+        }
+        return message
+    }
+
+    func send(_ message: OutgoingMessage, replacingDraft draftId: String?) async throws {
+        guard let service else { throw JMAPError.unauthorized }
+        try await service.send(message, replacingDraft: draftId)
+        Feedback.success()
+        threadCache.removeAll()
+        Task { await refreshAll() }
+    }
+
+    func saveDraft(_ message: OutgoingMessage, replacing draftId: String?) async throws -> String {
+        guard let service else { throw JMAPError.unauthorized }
+        let id = try await service.saveDraft(message, replacing: draftId)
+        Task { await refreshAll() }
+        return id
+    }
+
+    // MARK: Helpers
+
+    private func perform(failure: String?, _ work: @escaping (MailService) async throws -> Void) {
+        guard let service else { return }
+        Task {
+            do {
+                try await work(service)
+                await refreshMailboxes()
+            } catch {
+                if failure != nil { show(error) }
+                for id in visible { await refreshList(id) }
+            }
+        }
+    }
+
+    private func updateRows(threadId: String, _ change: (inout Email) -> Void) {
+        for (mailboxId, var page) in pages {
+            var changed = false
+            for index in page.emails.indices where page.emails[index].threadId == threadId {
+                change(&page.emails[index])
+                changed = true
+            }
+            if changed { pages[mailboxId] = page }
+        }
+    }
+
+    /// Takes a row out of a list and returns how to put it back.
+    private func removeRow(_ email: Email, from mailboxId: String) -> @MainActor () -> Void {
+        guard var page = pages[mailboxId], let index = page.emails.firstIndex(where: { $0.id == email.id }) else {
+            return {}
+        }
+        let removed = page.emails.remove(at: index)
+        page.total = page.total.map { max($0 - 1, 0) }
+        pages[mailboxId] = page
+        return { [weak self] in
+            guard let self, var page = self.pages[mailboxId], !page.emails.contains(where: { $0.id == removed.id })
+            else { return }
+            page.emails.insert(removed, at: min(index, page.emails.count))
+            page.total = page.total.map { $0 + 1 }
+            self.pages[mailboxId] = page
+        }
+    }
+
+    private func adjustUnread(_ mailboxId: String?, by delta: Int) {
+        guard let mailboxId, let index = mailboxes.firstIndex(where: { $0.id == mailboxId }) else { return }
+        mailboxes[index].unreadEmails = max(0, mailboxes[index].unreadEmails + delta)
+        nodes = MailboxTree.nodes(mailboxes)
+    }
+
+    func show(_ error: Error) {
+        if case JMAPError.unauthorized = error {
+            needsSignIn = true
+            return
+        }
+        Feedback.warning()
+        toast = Toast(message: error.localizedDescription)
+    }
+
+    /// Background work fails quietly: the status line says so, no toast.
+    private func handleBackground(_ error: Error) {
+        if case JMAPError.unauthorized = error {
+            needsSignIn = true
+        } else {
+            connectionError = error.localizedDescription
+        }
+    }
+
+    private func persist() {
+        cache.save(MailSnapshot(mailboxes: mailboxes, pages: pages, savedAt: lastSync ?? Date()))
+    }
+}

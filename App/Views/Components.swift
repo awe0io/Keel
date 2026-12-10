@@ -1,0 +1,124 @@
+import JMAP
+import KeelCore
+import SwiftUI
+
+/// A status card: colored dot, status, one line of explanation.
+struct StatusCard: View {
+    let color: Color
+    let title: String
+    var detail: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 8) {
+                Circle().fill(color).frame(width: 8, height: 8)
+                Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(color)
+            }
+            if let detail {
+                Text(detail).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.vertical, 4)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// An empty state in the upper third of the space, like the system apps.
+struct EmptyState: View {
+    let title: String
+    let systemImage: String
+    var detail: String?
+
+    var body: some View {
+        GeometryReader { proxy in
+            ContentUnavailableView {
+                Label(title, systemImage: systemImage)
+            } description: {
+                if let detail { Text(detail) }
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.top, proxy.size.height * 0.12)
+            .frame(maxHeight: .infinity, alignment: .top)
+        }
+    }
+}
+
+/// The first letter of a name in a circle.
+struct Avatar: View {
+    let address: EmailAddress?
+    var size: CGFloat = 36
+
+    var body: some View {
+        let name = address?.displayName ?? "?"
+        Text(String(name.prefix(1)).uppercased())
+            .font(.system(size: size * 0.42, weight: .semibold))
+            .foregroundStyle(.secondary)
+            .frame(width: size, height: size)
+            .background(Color(uiColor: .tertiarySystemFill), in: Circle())
+            .accessibilityHidden(true)
+    }
+}
+
+/// The undo bar at the bottom of a list.
+struct UndoBar: View {
+    let title: String
+    let undo: () -> Void
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Text(title).font(.subheadline).lineLimit(1)
+            Spacer(minLength: 8)
+            Button("撤销", action: undo)
+                .font(.subheadline.weight(.semibold))
+                .buttonStyle(.bordered)
+                .buttonBorderShape(.capsule)
+                .controlSize(.small)
+        }
+        .padding(.leading, 20)
+        .padding(.trailing, 8)
+        .padding(.vertical, 8)
+        .floatingGlass(in: Capsule())
+        .padding(.horizontal, 16)
+        .padding(.bottom, 8)
+        .transition(.move(edge: .bottom).combined(with: .opacity))
+    }
+}
+
+/// An error at the top of the screen; goes away on its own or on a tap.
+struct ToastView: View {
+    let toast: Toast
+    let dismiss: () -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.red)
+            Text(toast.message).font(.subheadline).lineLimit(3)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .floatingGlass(in: Capsule())
+        .padding(.horizontal, 16)
+        .onTapGesture(perform: dismiss)
+        .task(id: toast.id) {
+            try? await Task.sleep(for: .seconds(5))
+            dismiss()
+        }
+        .transition(.move(edge: .top).combined(with: .opacity))
+        .accessibilityAddTraits(.isButton)
+    }
+}
+
+extension EmailBodyPart {
+    var symbol: String {
+        let type = type.lowercased()
+        if type.hasPrefix("image/") { return "photo" }
+        if type == "application/pdf" { return "doc.richtext" }
+        if type.hasPrefix("text/") { return "doc.text" }
+        if type.contains("zip") || type.contains("compressed") { return "doc.zipper" }
+        if type.hasPrefix("audio/") { return "waveform" }
+        if type.hasPrefix("video/") { return "film" }
+        if type.contains("calendar") { return "calendar" }
+        return "doc"
+    }
+}

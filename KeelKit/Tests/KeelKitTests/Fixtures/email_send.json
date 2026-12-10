@@ -1,0 +1,22 @@
+{
+  "methodResponses": [
+    [
+      "Email/set",
+      {
+        "accountId": "d333333",
+        "created": {
+          "draft": {
+            "blobId": "calfwdjn9mep1leervs9yfgejnlwaxi7evwaunwkerch2zallgyfh333333q1aag",
+            "id": "eaaaaag",
+            "size": 497,
+            "threadId": "b"
+          }
+        },
+        "newState": "say",
+        "oldState": "sau"
+      },
+      "d"
+    ]
+  ],
+  "sessionState": "12a06551"
+}

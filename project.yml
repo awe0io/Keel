@@ -1,0 +1,66 @@
+name: Keel
+options:
+  minimumXcodeGenVersion: 2.42.0
+  developmentLanguage: zh-Hans
+  deploymentTarget:
+    iOS: "18.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+packages:
+  KeelKit:
+    path: KeelKit
+targets:
+  Keel:
+    type: application
+    platform: iOS
+    sources:
+      - path: App
+    dependencies:
+      - package: KeelKit
+        product: JMAP
+      - package: KeelKit
+        product: KeelCore
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: one.darker.keel
+        PRODUCT_NAME: Keel
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SUPPORTS_MACCATALYST: NO
+        CODE_SIGN_STYLE: Automatic
+    info:
+      path: Generated/Keel-Info.plist
+      properties:
+        CFBundleDisplayName: Keel
+        CFBundleDevelopmentRegion: zh-Hans
+        CFBundleLocalizations:
+          - zh-Hans
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        ITSAppUsesNonExemptEncryption: false
+        UILaunchScreen: {}
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: true
+        NSAppTransportSecurity:
+          # Plain HTTP only for a server on the local network (development).
+          NSAllowsLocalNetworking: true
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+schemes:
+  Keel:
+    build:
+      targets:
+        Keel: all

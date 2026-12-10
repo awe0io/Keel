@@ -1,0 +1,13 @@
+{
+  "methodResponses": [
+    [
+      "error",
+      {
+        "description": "Nope/get",
+        "type": "unknownMethod"
+      },
+      "x"
+    ]
+  ],
+  "sessionState": "12a06551"
+}

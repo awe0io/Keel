@@ -1,0 +1,25 @@
+{
+  "methodResponses": [
+    [
+      "VacationResponse/get",
+      {
+        "accountId": "d333333",
+        "list": [
+          {
+            "fromDate": null,
+            "htmlBody": null,
+            "id": "singleton",
+            "isEnabled": false,
+            "subject": null,
+            "textBody": null,
+            "toDate": null
+          }
+        ],
+        "notFound": [],
+        "state": "n"
+      },
+      "v"
+    ]
+  ],
+  "sessionState": "12a06551"
+}

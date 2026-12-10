@@ -1,0 +1,39 @@
+{
+  "methodResponses": [
+    [
+      "Mailbox/set",
+      {
+        "accountId": "d333333",
+        "created": {
+          "archive": {
+            "id": "h",
+            "isSubscribed": false,
+            "myRights": {
+              "mayAddItems": true,
+              "mayCreateChild": true,
+              "mayDelete": true,
+              "mayReadItems": true,
+              "mayRemoveItems": true,
+              "mayRename": true,
+              "maySetKeywords": true,
+              "maySetMetadata": true,
+              "maySetSeen": true,
+              "mayShare": true,
+              "maySubmit": true
+            },
+            "parentId": null,
+            "sortOrder": 0,
+            "totalEmails": 0,
+            "totalThreads": 0,
+            "unreadEmails": 0,
+            "unreadThreads": 0
+          }
+        },
+        "newState": "sai",
+        "oldState": "sae"
+      },
+      "c"
+    ]
+  ],
+  "sessionState": "12a06551"
+}

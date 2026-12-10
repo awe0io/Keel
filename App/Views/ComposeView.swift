@@ -1,0 +1,207 @@
+import JMAP
+import KeelCore
+import SwiftUI
+
+/// Writing a message. No cancel button: pulling the sheet down keeps what was
+/// written as a draft on the server.
+struct ComposeView: View {
+    let account: AccountModel
+    let title: String
+
+    @State private var message: OutgoingMessage
+    @State private var to: String
+    @State private var cc: String
+    @State private var bcc: String
+    @State private var showsCopies: Bool
+    @State private var draftId: String?
+    @State private var isSending = false
+    @State private var didSend = false
+    @State private var error: String?
+    @FocusState private var focus: Field?
+    @Environment(\.dismiss) private var dismiss
+
+    enum Field { case to, cc, bcc, subject, body }
+
+    private let original: OutgoingMessage
+
+    init(account: AccountModel, request: ComposeRequest) {
+        self.account = account
+        title = request.title
+        original = request.message
+        _message = State(initialValue: request.message)
+        _to = State(initialValue: request.message.to.map(AddressFormatter.full).joined(separator: ", "))
+        _cc = State(initialValue: request.message.cc.map(AddressFormatter.full).joined(separator: ", "))
+        _bcc = State(initialValue: request.message.bcc.map(AddressFormatter.full).joined(separator: ", "))
+        _showsCopies = State(initialValue: !request.message.cc.isEmpty || !request.message.bcc.isEmpty)
+        _draftId = State(initialValue: request.draftId)
+    }
+
+    /// The message as typed, with the address fields parsed.
+    private var current: OutgoingMessage {
+        var current = message
+        current.to = AddressFormatter.parse(to)
+        current.cc = AddressFormatter.parse(cc)
+        current.bcc = AddressFormatter.parse(bcc)
+        return current
+    }
+
+    private var canSend: Bool {
+        let current = current
+        return !isSending && !current.recipients.isEmpty
+            && current.recipients.allSatisfy { AddressFormatter.isValid($0.email) }
+    }
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                if let error {
+                    StatusCard(color: .red, title: "没能发送", detail: error)
+                        .padding(12)
+                        .background(Color.red.opacity(0.12), in: RoundedRectangle(cornerRadius: 16))
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 8)
+                }
+                addressRow("收件人", text: $to, field: .to)
+                if showsCopies {
+                    addressRow("抄送", text: $cc, field: .cc)
+                    addressRow("密送", text: $bcc, field: .bcc)
+                    fromRow
+                } else {
+                    Button {
+                        withAnimation(Motion.standard) { showsCopies = true }
+                        focus = .cc
+                    } label: {
+                        HStack {
+                            Text("抄送 / 密送，发件人").foregroundStyle(.secondary)
+                            Spacer()
+                            Text(message.from.email).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                        .font(.body)
+                        .padding(.horizontal, 16)
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    Divider().padding(.leading, 16)
+                }
+                HStack(spacing: 8) {
+                    Text("主题").foregroundStyle(.secondary)
+                    TextField("", text: $message.subject)
+                        .focused($focus, equals: .subject)
+                        .submitLabel(.next)
+                        .onSubmit { focus = .body }
+                }
+                .padding(.horizontal, 16)
+                .frame(minHeight: 44)
+                Divider().padding(.leading, 16)
+                TextEditor(text: $message.body)
+                    .focused($focus, equals: .body)
+                    .scrollContentBackground(.hidden)
+                    .padding(.horizontal, 11)
+                    .padding(.top, 4)
+            }
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button {
+                        Task { await send() }
+                    } label: {
+                        if isSending {
+                            ProgressView()
+                        } else {
+                            Label("发送", systemImage: "arrow.up")
+                        }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .buttonBorderShape(.circle)
+                    .disabled(!canSend)
+                }
+            }
+        }
+        .onAppear {
+            focus = to.isEmpty ? .to : .body
+        }
+        .onDisappear(perform: keepDraft)
+    }
+
+    private func addressRow(_ label: String, text: Binding<String>, field: Field) -> some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Text(label).foregroundStyle(.secondary)
+                TextField("", text: text)
+                    .keyboardType(.emailAddress)
+                    .textContentType(.emailAddress)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .focused($focus, equals: field)
+            }
+            .padding(.horizontal, 16)
+            .frame(minHeight: 44)
+            Divider().padding(.leading, 16)
+        }
+    }
+
+    @ViewBuilder
+    private var fromRow: some View {
+        HStack {
+            Text("发件人").foregroundStyle(.secondary)
+            Spacer()
+            if account.identities.count > 1 {
+                Picker("发件人", selection: identityBinding) {
+                    ForEach(account.identities) { identity in
+                        Text(identity.name.isEmpty ? identity.email : "\(identity.name) <\(identity.email)>")
+                            .tag(Optional(identity.id))
+                    }
+                }
+                .pickerStyle(.menu)
+                .labelsHidden()
+            } else {
+                Text(message.from.email).foregroundStyle(.secondary).lineLimit(1)
+            }
+        }
+        .padding(.horizontal, 16)
+        .frame(minHeight: 44)
+        Divider().padding(.leading, 16)
+    }
+
+    private var identityBinding: Binding<String?> {
+        Binding {
+            message.identityId
+        } set: { id in
+            guard let identity = account.identities.first(where: { $0.id == id }) else { return }
+            message.identityId = identity.id
+            message.from = identity.address
+        }
+    }
+
+    private func send() async {
+        isSending = true
+        error = nil
+        defer { isSending = false }
+        do {
+            try await account.send(current, replacingDraft: draftId)
+            didSend = true
+            dismiss()
+        } catch {
+            Feedback.warning()
+            self.error = error.localizedDescription
+        }
+    }
+
+    /// Leaving without sending keeps a draft, unless nothing was written.
+    private func keepDraft() {
+        let current = current
+        guard !didSend, !current.isEmpty, current != original || draftId != nil else { return }
+        let account = account
+        let draftId = draftId
+        Task {
+            do {
+                _ = try await account.saveDraft(current, replacing: draftId)
+                account.toast = Toast(message: "已存为草稿")
+            } catch {
+                account.show(error)
+            }
+        }
+    }
+}

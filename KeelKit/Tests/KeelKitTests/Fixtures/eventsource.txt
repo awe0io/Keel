@@ -1,0 +1,4 @@
+event: state
+data: {"@type":"StateChange","changed":{"d333333":{"Email":"sa2"}}}
+
+: capture ended (TimeoutError)

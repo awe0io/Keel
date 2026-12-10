@@ -1,0 +1,17 @@
+{
+  "client_id": "swc1.YBtvu4Ttzo0v4eL8Z3GIxljekj5hJqmi-sHKPbCWUzy5WYboiIs8xvPj_XPt708g8gY3Wr9925tzl_QApJKRYujgVQY",
+  "client_id_issued_at": 1796892238,
+  "client_name": "Keel",
+  "grant_types": [
+    "authorization_code",
+    "refresh_token"
+  ],
+  "redirect_uris": [
+    "one.darker.keel:/oauth/callback"
+  ],
+  "response_types": [
+    "code"
+  ],
+  "scope": "openid urn:ietf:params:oauth:scope:mail",
+  "token_endpoint_auth_method": "none"
+}

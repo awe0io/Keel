@@ -1,0 +1,470 @@
+import Foundation
+import JMAP
+
+/// One page of a mailbox (or search) listing.
+public struct EmailPage: Sendable, Equatable, Codable {
+    public var emails: [Email]
+    /// threadId → number of emails in the thread.
+    public var threadCounts: [String: Int]
+    public var position: Int
+    public var total: Int?
+    public var queryState: String?
+
+    public init(
+        emails: [Email], threadCounts: [String: Int], position: Int, total: Int?, queryState: String?
+    ) {
+        self.emails = emails
+        self.threadCounts = threadCounts
+        self.position = position
+        self.total = total
+        self.queryState = queryState
+    }
+
+    public var hasMore: Bool {
+        guard let total else { return false }
+        return position + emails.count < total
+    }
+}
+
+/// A message to send or keep as a draft.
+public struct OutgoingMessage: Sendable, Equatable, Codable {
+    public var identityId: String?
+    public var from: EmailAddress
+    public var to: [EmailAddress]
+    public var cc: [EmailAddress]
+    public var bcc: [EmailAddress]
+    public var subject: String
+    public var body: String
+    public var inReplyTo: [String]?
+    public var references: [String]?
+    /// Marked `$answered` once sent.
+    public var replyingTo: String?
+    /// Marked `$forwarded` once sent.
+    public var forwarding: String?
+
+    public init(
+        identityId: String? = nil, from: EmailAddress, to: [EmailAddress] = [], cc: [EmailAddress] = [],
+        bcc: [EmailAddress] = [], subject: String = "", body: String = "", inReplyTo: [String]? = nil,
+        references: [String]? = nil, replyingTo: String? = nil, forwarding: String? = nil
+    ) {
+        self.identityId = identityId
+        self.from = from
+        self.to = to
+        self.cc = cc
+        self.bcc = bcc
+        self.subject = subject
+        self.body = body
+        self.inReplyTo = inReplyTo
+        self.references = references
+        self.replyingTo = replyingTo
+        self.forwarding = forwarding
+    }
+
+    public var recipients: [EmailAddress] { to + cc + bcc }
+
+    public var isEmpty: Bool {
+        recipients.isEmpty && subject.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+}
+
+public enum MailError: Error, Sendable, Equatable, LocalizedError {
+    case noMailAccount
+    case missingMailbox(String)
+    case noIdentity
+    case rejected(SetError)
+
+    public var errorDescription: String? {
+        switch self {
+        case .noMailAccount: return "这个账号没有邮箱"
+        case .missingMailbox(let role): return "服务器上没有“\(MailboxTree.roleName(role) ?? role)”邮箱"
+        case .noIdentity: return "没有可以用来发信的地址，请在 Stalwart 里给账号加一个邮箱地址"
+        case .rejected(let error): return error.description ?? "服务器拒绝了这个操作（\(error.type)）"
+        }
+    }
+}
+
+/// Mail operations for one account, on top of `JMAPClient`.
+public actor MailService {
+    public nonisolated let client: JMAPClient
+    public nonisolated let accountId: String
+    private var mailboxes: [String: Mailbox] = [:]
+
+    public init(client: JMAPClient, accountId: String) {
+        self.client = client
+        self.accountId = accountId
+    }
+
+    /// Connects with the account's stored credential.
+    public static func connect(_ account: AccountConfig, store: AccountStore) async throws -> MailService {
+        let client = JMAPClient(sessionURL: account.sessionURL, authenticator: try store.authenticator(for: account))
+        let session = try await client.fetchSession()
+        guard let accountId = session.mailAccountId else { throw MailError.noMailAccount }
+        return MailService(client: client, accountId: accountId)
+    }
+
+    // MARK: Mailboxes
+
+    /// All mailboxes. Cheap enough (a few dozen) to refetch on every change.
+    public func fetchMailboxes() async throws -> [Mailbox] {
+        var builder = RequestBuilder()
+        let get = builder.call(
+            "Mailbox/get", Args.get(accountId: accountId, properties: Mailbox.properties),
+            as: GetResponse<Mailbox>.self)
+        let list = try await client.send(builder).get(get).list
+        mailboxes = Dictionary(list.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        return list
+    }
+
+    public func mailbox(role: MailboxRole) -> Mailbox? {
+        mailboxes.values.first { $0.role == role.rawValue }
+    }
+
+    private func requireMailbox(_ role: MailboxRole) async throws -> Mailbox {
+        if let mailbox = mailbox(role: role) { return mailbox }
+        _ = try await fetchMailboxes()
+        if let mailbox = mailbox(role: role) { return mailbox }
+        throw MailError.missingMailbox(role.rawValue)
+    }
+
+    /// The archive mailbox, created on first use: Stalwart has none by default.
+    public func archiveMailbox() async throws -> Mailbox {
+        if let archive = try? await requireMailbox(.archive) { return archive }
+        var builder = RequestBuilder()
+        let set = builder.call(
+            "Mailbox/set",
+            [
+                "accountId": .string(accountId),
+                "create": ["archive": ["name": "Archive", "role": "archive", "parentId": nil]],
+            ],
+            as: SetResponse.self)
+        let response = try await client.send(builder).get(set)
+        if let error = response.notCreated?["archive"] { throw MailError.rejected(error) }
+        return try await requireMailbox(.archive)
+    }
+
+    // MARK: Listing
+
+    /// A page of a mailbox, newest first, one row per thread.
+    public func emails(in mailboxId: String, position: Int = 0, limit: Int = 50) async throws -> EmailPage {
+        try await query(filter: ["inMailbox": .string(mailboxId)], position: position, limit: limit)
+    }
+
+    /// Full-text search, in one mailbox or everywhere.
+    public func search(_ text: String, in mailboxId: String?, limit: Int = 50) async throws -> EmailPage {
+        var filter: [String: JSONValue] = ["text": .string(text)]
+        if let mailboxId { filter["inMailbox"] = .string(mailboxId) }
+        return try await query(filter: .object(filter), position: 0, limit: limit)
+    }
+
+    private func query(filter: JSONValue, position: Int, limit: Int) async throws -> EmailPage {
+        var builder = RequestBuilder()
+        let query = builder.call(
+            "Email/query",
+            [
+                "accountId": .string(accountId),
+                "filter": filter,
+                "sort": [["property": "receivedAt", "isAscending": false]],
+                "collapseThreads": true,
+                "position": .int(position),
+                "limit": .int(limit),
+                "calculateTotal": true,
+            ],
+            as: QueryResponse.self)
+        let get = builder.call(
+            "Email/get",
+            Args.get(accountId: accountId, idsFrom: query.reference("/ids"), properties: Email.listProperties),
+            as: GetResponse<Email>.self)
+        let threads = builder.call(
+            "Thread/get",
+            ["accountId": .string(accountId), "#ids": get.reference("/list/*/threadId")],
+            as: GetResponse<EmailThread>.self)
+        let response = try await client.send(builder)
+        let result = try response.get(query)
+        let byId = Dictionary(try response.get(get).list.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        let counts = Dictionary(
+            try response.get(threads).list.map { ($0.id, $0.emailIds.count) }, uniquingKeysWith: { a, _ in a })
+        return EmailPage(
+            emails: result.ids.compactMap { byId[$0] },
+            threadCounts: counts,
+            position: result.position,
+            total: result.total,
+            queryState: result.queryState
+        )
+    }
+
+    /// Every email in a thread with bodies, oldest first.
+    public func thread(_ threadId: String) async throws -> [Email] {
+        var builder = RequestBuilder()
+        let thread = builder.call(
+            "Thread/get", ["accountId": .string(accountId), "ids": [.string(threadId)]],
+            as: GetResponse<EmailThread>.self)
+        var args = Args.get(
+            accountId: accountId, idsFrom: thread.reference("/list/*/emailIds"), properties: Email.fullProperties)
+        args.merge(Self.bodyArguments) { _, new in new }
+        let get = builder.call("Email/get", args, as: GetResponse<Email>.self)
+        let response = try await client.send(builder)
+        return try response.get(get).list.sorted { $0.receivedAt < $1.receivedAt }
+    }
+
+    /// The emails of a thread, limited to one mailbox when given. List rows
+    /// stand for whole threads, so moving a row moves all of these.
+    public func emailIds(inThread threadId: String, mailbox mailboxId: String?) async throws -> [String] {
+        var builder = RequestBuilder()
+        let thread = builder.call(
+            "Thread/get", ["accountId": .string(accountId), "ids": .array([.string(threadId)])],
+            as: GetResponse<EmailThread>.self)
+        let get = builder.call(
+            "Email/get",
+            Args.get(accountId: accountId, idsFrom: thread.reference("/list/*/emailIds"), properties: ["id", "mailboxIds"]),
+            as: GetResponse<Email>.self)
+        let emails = try await client.send(builder).get(get).list
+        guard let mailboxId else { return emails.map(\.id) }
+        return emails.filter { $0.isIn(mailboxId) }.map(\.id)
+    }
+
+    public func email(_ id: String) async throws -> Email? {
+        var builder = RequestBuilder()
+        var args = Args.get(accountId: accountId, ids: .array([.string(id)]), properties: Email.fullProperties)
+        args.merge(Self.bodyArguments) { _, new in new }
+        let get = builder.call("Email/get", args, as: GetResponse<Email>.self)
+        return try await client.send(builder).get(get).list.first
+    }
+
+    static let bodyArguments: [String: JSONValue] = [
+        "bodyProperties": .strings(EmailBodyPart.properties),
+        "fetchHTMLBodyValues": true,
+        "fetchTextBodyValues": true,
+        "maxBodyValueBytes": 1_000_000,
+    ]
+
+    // MARK: Changing emails
+
+    public func setKeyword(_ keyword: String, to value: Bool, on emailIds: [String]) async throws {
+        let path = "keywords/\(Self.pointerEscape(keyword))"
+        try await update(emailIds) { _ in [path: value ? JSONValue.bool(true) : JSONValue.null] }
+    }
+
+    /// Moves out of `source` into `target`. Without a source the email ends up
+    /// only in `target`.
+    public func move(_ emailIds: [String], from source: String?, to target: String) async throws {
+        try await update(emailIds) { _ in Self.movePatch(from: source, to: target) }
+    }
+
+    public func archive(_ emailIds: [String], from source: String?) async throws -> String {
+        let archive = try await archiveMailbox()
+        try await move(emailIds, from: source, to: archive.id)
+        return archive.id
+    }
+
+    /// Moves to Trash; from Trash itself, deletes for good.
+    /// Returns the trash mailbox id, or nil when the emails were destroyed.
+    @discardableResult
+    public func trash(_ emailIds: [String], from source: String?) async throws -> String? {
+        let trash = try await requireMailbox(.trash)
+        if source == trash.id {
+            try await destroy(emailIds)
+            return nil
+        }
+        try await move(emailIds, from: source, to: trash.id)
+        return trash.id
+    }
+
+    /// Stalwart trains its spam classifier when mail moves into Junk or gets
+    /// `$junk`, so both happen together.
+    public func markJunk(_ emailIds: [String], from source: String?) async throws -> String {
+        let junk = try await requireMailbox(.junk)
+        try await update(emailIds) { _ in
+            var patch = Self.movePatch(from: source, to: junk.id)
+            // `.null`, not `nil`: assigning nil would drop the key instead of
+            // sending a JSON null that removes the keyword.
+            patch["keywords/$junk"] = .bool(true)
+            patch["keywords/$notjunk"] = .null
+            return patch
+        }
+        return junk.id
+    }
+
+    /// Back to the inbox with `$notjunk`, which Stalwart learns as ham.
+    public func markNotJunk(_ emailIds: [String], from source: String?) async throws -> String {
+        let inbox = try await requireMailbox(.inbox)
+        try await update(emailIds) { _ in
+            var patch = Self.movePatch(from: source, to: inbox.id)
+            patch["keywords/$notjunk"] = .bool(true)
+            patch["keywords/$junk"] = .null
+            return patch
+        }
+        return inbox.id
+    }
+
+    public func destroy(_ emailIds: [String]) async throws {
+        guard !emailIds.isEmpty else { return }
+        var builder = RequestBuilder()
+        let set = builder.call(
+            "Email/set", ["accountId": .string(accountId), "destroy": .strings(emailIds)], as: SetResponse.self)
+        let response = try await client.send(builder).get(set)
+        if let error = response.notDestroyed?.values.first, error.type != "notFound" {
+            throw MailError.rejected(error)
+        }
+    }
+
+    static func movePatch(from source: String?, to target: String) -> [String: JSONValue] {
+        guard let source, source != target else {
+            return source == target ? [:] : ["mailboxIds": .idSet([target])]
+        }
+        return ["mailboxIds/\(pointerEscape(source))": nil, "mailboxIds/\(pointerEscape(target))": true]
+    }
+
+    /// JSON Pointer escaping (RFC 6901) for patch paths.
+    static func pointerEscape(_ segment: String) -> String {
+        segment.replacingOccurrences(of: "~", with: "~0").replacingOccurrences(of: "/", with: "~1")
+    }
+
+    private func update(_ emailIds: [String], patch: (String) -> [String: JSONValue]) async throws {
+        guard !emailIds.isEmpty else { return }
+        var updates: [String: JSONValue] = [:]
+        for id in emailIds {
+            let p = patch(id)
+            if !p.isEmpty { updates[id] = .object(p) }
+        }
+        guard !updates.isEmpty else { return }
+        var builder = RequestBuilder()
+        let set = builder.call(
+            "Email/set", ["accountId": .string(accountId), "update": .object(updates)], as: SetResponse.self)
+        let response = try await client.send(builder).get(set)
+        if let error = response.notUpdated?.values.first, error.type != "notFound" {
+            throw MailError.rejected(error)
+        }
+    }
+
+    // MARK: Sending
+
+    public func identities() async throws -> [Identity] {
+        var builder = RequestBuilder(using: [Capability.mail, Capability.submission])
+        let get = builder.call(
+            "Identity/get", ["accountId": .string(accountId), "ids": nil], as: GetResponse<Identity>.self)
+        return try await client.send(builder).get(get).list
+    }
+
+    /// Saves a draft in Drafts, replacing the previous version if any.
+    /// Returns the new draft's id.
+    @discardableResult
+    public func saveDraft(_ message: OutgoingMessage, replacing previous: String?) async throws -> String {
+        let drafts = try await requireMailbox(.drafts)
+        var builder = RequestBuilder()
+        var args: [String: JSONValue] = [
+            "accountId": .string(accountId),
+            "create": ["draft": Self.draftObject(message, mailboxId: drafts.id)],
+        ]
+        if let previous { args["destroy"] = [.string(previous)] }
+        let set = builder.call("Email/set", args, as: SetResponse.self)
+        let response = try await client.send(builder).get(set)
+        if let error = response.notCreated?["draft"] { throw MailError.rejected(error) }
+        guard let id = response.createdId("draft") else { throw JMAPError.missingResponse("Email/set") }
+        return id
+    }
+
+    /// Creates the message and submits it in one request. On success the
+    /// server moves it from Drafts to Sent and drops `$draft`.
+    public func send(_ message: OutgoingMessage, replacingDraft draftId: String?) async throws {
+        let drafts = try await requireMailbox(.drafts)
+        let sent = try await requireMailbox(.sent)
+        guard let identityId = try await identityId(for: message) else { throw MailError.noIdentity }
+
+        var builder = RequestBuilder(using: [Capability.mail, Capability.submission])
+        var emailArgs: [String: JSONValue] = [
+            "accountId": .string(accountId),
+            "create": ["draft": Self.draftObject(message, mailboxId: drafts.id)],
+        ]
+        if let draftId { emailArgs["destroy"] = [.string(draftId)] }
+        let create = builder.call("Email/set", emailArgs, as: SetResponse.self)
+
+        let submit = builder.call(
+            "EmailSubmission/set",
+            [
+                "accountId": .string(accountId),
+                "create": [
+                    "send": [
+                        "identityId": .string(identityId),
+                        // No envelope: the server builds it from From, To, Cc and Bcc.
+                        "emailId": "#draft",
+                    ]
+                ],
+                "onSuccessUpdateEmail": [
+                    "#send": [
+                        "mailboxIds/\(Self.pointerEscape(drafts.id))": nil,
+                        "mailboxIds/\(Self.pointerEscape(sent.id))": true,
+                        "keywords/$draft": nil,
+                    ]
+                ],
+            ],
+            as: SetResponse.self)
+
+        var followUps: [String: JSONValue] = [:]
+        if let replied = message.replyingTo { followUps[replied] = ["keywords/$answered": true] }
+        if let forwarded = message.forwarding { followUps[forwarded] = ["keywords/$forwarded": true] }
+        if !followUps.isEmpty {
+            builder.call("Email/set", ["accountId": .string(accountId), "update": .object(followUps)])
+        }
+
+        let response = try await client.send(builder)
+        let created = try response.get(create)
+        if let error = created.notCreated?["draft"] { throw MailError.rejected(error) }
+        let submitted = try response.get(submit)
+        if let error = submitted.notCreated?["send"] { throw MailError.rejected(error) }
+    }
+
+    private func identityId(for message: OutgoingMessage) async throws -> String? {
+        if let id = message.identityId { return id }
+        let all = try await identities()
+        return all.first { $0.email.caseInsensitiveCompare(message.from.email) == .orderedSame }?.id ?? all.first?.id
+    }
+
+    static func draftObject(_ message: OutgoingMessage, mailboxId: String) -> JSONValue {
+        func addresses(_ list: [EmailAddress]) -> JSONValue {
+            .array(
+                list.filter { !$0.email.isEmpty }.map { address in
+                    var object: [String: JSONValue] = ["email": .string(address.email)]
+                    if let name = address.name, !name.isEmpty { object["name"] = .string(name) }
+                    return .object(object)
+                })
+        }
+        var draft: [String: JSONValue] = [
+            "mailboxIds": .idSet([mailboxId]),
+            "keywords": ["$draft": true, "$seen": true],
+            "from": addresses([message.from]),
+            "subject": .string(message.subject),
+            "textBody": [["partId": "text", "type": "text/plain"]],
+            "bodyValues": ["text": ["value": .string(message.body)]],
+        ]
+        if !message.to.isEmpty { draft["to"] = addresses(message.to) }
+        if !message.cc.isEmpty { draft["cc"] = addresses(message.cc) }
+        if !message.bcc.isEmpty { draft["bcc"] = addresses(message.bcc) }
+        if let inReplyTo = message.inReplyTo, !inReplyTo.isEmpty { draft["inReplyTo"] = .strings(inReplyTo) }
+        if let references = message.references, !references.isEmpty { draft["references"] = .strings(references) }
+        return .object(draft)
+    }
+
+    // MARK: Blobs, quota, push
+
+    public func blob(_ part: EmailBodyPart) async throws -> Data {
+        guard let blobId = part.blobId else { throw JMAPError.missingResponse("blobId") }
+        return try await client.download(
+            accountId: accountId, blobId: blobId, name: part.name ?? "attachment", type: part.type)
+    }
+
+    public func blob(id blobId: String, name: String, type: String) async throws -> Data {
+        try await client.download(accountId: accountId, blobId: blobId, name: name, type: type)
+    }
+
+    public func quotas() async throws -> [Quota] {
+        guard await client.session?.supports(Capability.quota) == true else { return [] }
+        var builder = RequestBuilder(using: [Capability.quota])
+        let get = builder.call("Quota/get", ["accountId": .string(accountId), "ids": nil], as: GetResponse<Quota>.self)
+        return try await client.send(builder).get(get).list
+    }
+
+    public func stateChanges() async throws -> AsyncThrowingStream<StateChange, Error> {
+        try await client.stateChanges()
+    }
+}

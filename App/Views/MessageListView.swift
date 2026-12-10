@@ -1,0 +1,312 @@
+import JMAP
+import KeelCore
+import SwiftUI
+
+struct MessageListView: View {
+    let account: AccountModel
+    let mailboxId: String
+    @Binding var selection: String?
+    @Binding var opened: Email?
+    let compose: (ComposeRequest) -> Void
+
+    @State private var query = ""
+    @State private var results: EmailPage?
+    @State private var isSearching = false
+
+    private var mailbox: Mailbox? { account.mailbox(id: mailboxId) }
+    private var page: EmailPage? { results ?? account.page(mailboxId) }
+    private var rows: [Email] { page?.emails ?? [] }
+    private var isOutgoing: Bool { mailbox?.role == "sent" || mailbox?.role == "drafts" }
+
+    var body: some View {
+        List(selection: $selection) {
+            ForEach(rows) { email in
+                MessageRow(
+                    email: email, threadCount: page?.threadCounts[email.threadId] ?? 1,
+                    showsRecipients: isOutgoing && results == nil
+                )
+                .tag(email.id)
+                .swipeActions(edge: .leading) { leadingActions(email) }
+                .swipeActions(edge: .trailing, allowsFullSwipe: true) { trailingActions(email) }
+                .contextMenu { menu(email) }
+                .onAppear {
+                    if results == nil, email.id == rows.last?.id {
+                        Task { await account.loadMore(mailboxId) }
+                    }
+                }
+            }
+            if results == nil, page?.hasMore == true {
+                HStack {
+                    Spacer()
+                    ProgressView()
+                    Spacer()
+                }
+                .listRowSeparator(.hidden)
+            }
+        }
+        .listStyle(.plain)
+        .overlay { emptyState }
+        .navigationTitle(mailbox.map(MailboxTree.title(for:)) ?? "")
+        .searchable(text: $query, prompt: "搜索全部邮件")
+        .onSubmit(of: .search) { Task { await search() } }
+        .onChange(of: query) { if query.isEmpty { results = nil } }
+        .refreshable {
+            if results != nil { await search() } else { await account.refreshList(mailboxId) }
+        }
+        .task {
+            account.beginShowing(mailboxId)
+            await account.refreshList(mailboxId)
+        }
+        .onDisappear { account.endShowing(mailboxId) }
+        .onChange(of: selection) {
+            opened = rows.first { $0.id == selection }
+            if opened != nil { Feedback.selection() }
+        }
+        .onChange(of: rows) {
+            // The open email left this list (archived, deleted): close it.
+            if let selection, !rows.contains(where: { $0.id == selection }), results == nil {
+                self.selection = nil
+            }
+        }
+        .toolbar {
+            ToolbarItemGroup(placement: .bottomBar) {
+                Spacer()
+                Text(status)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                Spacer()
+                Button {
+                    compose(ComposeRequest(title: "新邮件", message: account.newMessage()))
+                } label: {
+                    Label("写邮件", systemImage: "square.and.pencil")
+                }
+            }
+        }
+        .safeAreaInset(edge: .bottom) {
+            if let undo = account.undo {
+                UndoBar(title: undo.title) { account.performUndo() }
+            }
+        }
+        .animation(Motion.standard, value: account.undo?.id)
+    }
+
+    private var status: String {
+        if isSearching { return "正在搜索…" }
+        if let results { return results.emails.isEmpty ? "" : "找到 \(results.total ?? results.emails.count) 封" }
+        if account.isLoading(mailboxId) { return "正在检查新邮件…" }
+        if account.connectionError != nil { return "离线" }
+        if let lastSync = account.lastSync {
+            return "更新于 " + MailDateFormatter.listString(for: lastSync)
+        }
+        return ""
+    }
+
+    @ViewBuilder
+    private var emptyState: some View {
+        if rows.isEmpty, !account.isLoading(mailboxId), !isSearching {
+            if results != nil {
+                EmptyState(title: "没有找到", systemImage: "magnifyingglass", detail: "换个关键词试试。")
+            } else if page != nil {
+                switch mailbox?.role {
+                case "inbox": EmptyState(title: "收件箱是空的", systemImage: "tray", detail: "新邮件会出现在这里。")
+                case "junk": EmptyState(title: "没有垃圾邮件", systemImage: "xmark.bin", detail: "Stalwart 拦下的邮件会放在这里。")
+                case "trash": EmptyState(title: "废纸篓是空的", systemImage: "trash")
+                default: EmptyState(title: "这里没有邮件", systemImage: "tray")
+                }
+            }
+        }
+    }
+
+    private func search() async {
+        let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        isSearching = true
+        defer { isSearching = false }
+        do {
+            results = try await account.search(text)
+        } catch {
+            account.show(error)
+        }
+    }
+
+    /// Where an action on this row applies: the list's mailbox, or for a
+    /// search result the mailbox the email is in.
+    private func context(_ email: Email) -> String {
+        if results == nil { return mailboxId }
+        return email.mailboxIds.keys.sorted().first ?? mailboxId
+    }
+
+    private func afterAction() {
+        if results != nil { Task { await search() } }
+    }
+
+    @ViewBuilder
+    private func leadingActions(_ email: Email) -> some View {
+        Button {
+            account.setSeen(!email.isSeen, threadOf: email, in: context(email))
+        } label: {
+            Label(email.isSeen ? "未读" : "已读", systemImage: email.isSeen ? "envelope.badge" : "envelope.open")
+        }
+        .tint(.blue)
+        Button {
+            account.setFlagged(!email.isFlagged, email)
+        } label: {
+            Label(email.isFlagged ? "取消旗标" : "旗标", systemImage: email.isFlagged ? "flag.slash" : "flag")
+        }
+        .tint(.orange)
+    }
+
+    @ViewBuilder
+    private func trailingActions(_ email: Email) -> some View {
+        let source = context(email)
+        let role = account.mailbox(id: source)?.role
+        if role != "archive" && role != "trash" {
+            Button {
+                account.archive(email, from: source)
+                afterAction()
+            } label: {
+                Label("归档", systemImage: "archivebox")
+            }
+            .tint(.purple)
+        }
+        Button(role: .destructive) {
+            account.trash(email, from: source)
+            afterAction()
+        } label: {
+            Label("删除", systemImage: "trash")
+        }
+    }
+
+    @ViewBuilder
+    private func menu(_ email: Email) -> some View {
+        let source = context(email)
+        let role = account.mailbox(id: source)?.role
+        Button {
+            account.setSeen(!email.isSeen, threadOf: email, in: source)
+        } label: {
+            Label(email.isSeen ? "标为未读" : "标为已读", systemImage: email.isSeen ? "envelope.badge" : "envelope.open")
+        }
+        Button {
+            account.setFlagged(!email.isFlagged, email)
+        } label: {
+            Label(email.isFlagged ? "取消旗标" : "加旗标", systemImage: "flag")
+        }
+        MoveMenu(account: account, current: source) { target in
+            account.move(email, from: source, to: target)
+            afterAction()
+        }
+        Divider()
+        if role == "junk" {
+            Button {
+                account.markNotJunk(email, from: source)
+                afterAction()
+            } label: {
+                Label("不是垃圾邮件", systemImage: "tray.and.arrow.up")
+            }
+        } else {
+            Button {
+                account.markJunk(email, from: source)
+                afterAction()
+            } label: {
+                Label("标记为垃圾邮件", systemImage: "xmark.bin")
+            }
+        }
+        if role != "archive" {
+            Button {
+                account.archive(email, from: source)
+                afterAction()
+            } label: {
+                Label("归档", systemImage: "archivebox")
+            }
+        }
+        Button(role: .destructive) {
+            account.trash(email, from: source)
+            afterAction()
+        } label: {
+            Label("删除", systemImage: "trash")
+        }
+    }
+}
+
+/// "移动到…" with the mailboxes as a system menu.
+struct MoveMenu: View {
+    let account: AccountModel
+    let current: String?
+    let move: (Mailbox) -> Void
+
+    var body: some View {
+        Menu {
+            ForEach(MailboxTree.moveTargets(account.mailboxes, excluding: current)) { node in
+                Button {
+                    move(node.mailbox)
+                } label: {
+                    Label(node.title, systemImage: node.symbol)
+                }
+            }
+        } label: {
+            Label("移动到…", systemImage: "folder")
+        }
+    }
+}
+
+struct MessageRow: View {
+    let email: Email
+    let threadCount: Int
+    let showsRecipients: Bool
+
+    private var sender: String {
+        if showsRecipients {
+            let names = (email.to ?? []).map(\.displayName)
+            return names.isEmpty ? "无收件人" : "发给 " + names.joined(separator: "、")
+        }
+        return email.from?.first?.displayName ?? "无发件人"
+    }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 8) {
+            Circle()
+                .fill(email.isSeen ? Color.clear : Color.accentColor)
+                .frame(width: 10, height: 10)
+                .padding(.top, 6)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    Text(sender)
+                        .font(.body.weight(email.isSeen ? .regular : .semibold))
+                        .lineLimit(1)
+                    if threadCount > 1 {
+                        Text("\(threadCount)")
+                            .font(.subheadline)
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 8)
+                    if email.isFlagged {
+                        Image(systemName: "flag.fill").font(.caption).foregroundStyle(.orange)
+                    }
+                    if email.hasAttachment {
+                        Image(systemName: "paperclip").font(.caption).foregroundStyle(.secondary)
+                    }
+                    Text(MailDateFormatter.listString(for: email.receivedAt))
+                        .font(.subheadline)
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                }
+                Text(email.subject?.isEmpty == false ? email.subject! : "无主题")
+                    .font(.subheadline)
+                    .lineLimit(1)
+                if let preview = email.preview?.trimmingCharacters(in: .whitespacesAndNewlines), !preview.isEmpty {
+                    Text(preview)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                }
+            }
+        }
+        .padding(.vertical, 4)
+        .accessibilityElement(children: .combine)
+        .accessibilityValue(
+            [email.isSeen ? nil : "未读", email.isFlagged ? "旗标" : nil, email.hasAttachment ? "有附件" : nil]
+                .compactMap { $0 }.joined(separator: "，"))
+    }
+}

@@ -1,0 +1,145 @@
+name: iOS
+
+on:
+  pull_request:
+    paths-ignore: ["**.md", "docs/**"]
+  push:
+    branches: [main]
+    paths-ignore: ["**.md", "docs/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-${{ github.ref }}
+  # A new push to a branch supersedes the run still going on it, freeing the
+  # macOS runner. Runs on main go one after another: each one releases.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+env:
+  HOMEBREW_NO_AUTO_UPDATE: "1"
+  HOMEBREW_NO_INSTALL_CLEANUP: "1"
+
+jobs:
+  kit:
+    name: KeelKit tests
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+      - name: Show toolchain
+        run: xcodebuild -version && swift --version
+      - name: Cache the Stalwart binary
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/keel-stalwart/bin
+          key: stalwart-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/dev-stalwart.sh') }}
+      - name: Start a throwaway Stalwart
+        run: scripts/dev-stalwart.sh start
+      - name: swift test
+        env:
+          KEEL_STALWART_URL: http://127.0.0.1:18890
+        run: swift test --package-path KeelKit
+      - name: Stalwart log
+        if: failure()
+        run: tail -n 200 ~/.cache/keel-stalwart/stalwart.log || true
+
+  app:
+    name: App build
+    runs-on: macos-26
+    timeout-minutes: 40
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+      - name: Version
+        id: version
+        run: echo "version=$(tr -d '[:space:]' < VERSION).${{ github.run_number }}" >> "$GITHUB_OUTPUT"
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate the project
+        run: xcodegen generate
+      - name: Build for the simulator
+        if: github.event_name == 'pull_request'
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project Keel.xcodeproj \
+            -scheme Keel \
+            -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            build | { if command -v xcbeautify >/dev/null; then xcbeautify --renderer github-actions; else cat; fi; }
+      - name: Build the unsigned app for devices
+        if: github.event_name != 'pull_request'
+        env:
+          APP_VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project Keel.xcodeproj \
+            -scheme Keel \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            MARKETING_VERSION="$APP_VERSION" \
+            CURRENT_PROJECT_VERSION="${{ github.run_number }}" \
+            build | { if command -v xcbeautify >/dev/null; then xcbeautify --renderer github-actions; else cat; fi; }
+      - name: Package the IPA
+        if: github.event_name != 'pull_request'
+        env:
+          APP_VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          app="build/DerivedData/Build/Products/Release-iphoneos/Keel.app"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Info.plist")" = "$APP_VERSION"
+          mkdir -p build/ipa/Payload
+          cp -R "$app" build/ipa/Payload/
+          (cd build/ipa && zip -qry "../../Keel-$APP_VERSION-unsigned.ipa" Payload)
+      - uses: actions/upload-artifact@v7
+        if: github.event_name != 'pull_request'
+        with:
+          name: keel-ipa
+          path: Keel-*-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    name: GitHub Release
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [kit, app]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ needs.app.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: keel-ipa
+          path: release
+      - name: Publish
+        run: |
+          set -euo pipefail
+          (cd release && sha256sum -- *.ipa > SHA256SUMS.txt)
+          tag="v$VERSION"
+          if ! gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$tag" \
+              --repo "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" \
+              --title "Keel $VERSION" \
+              --generate-notes \
+              --latest
+          fi
+          gh release upload "$tag" release/* --clobber --repo "$GITHUB_REPOSITORY"

@@ -5,6 +5,9 @@
 ## 会话
 
 - 会话资源在 `/jmap/session`。`/.well-known/jmap` 返回 `307` 跳到 `/jmap/session`。客户端先试 `/jmap/session`，失败再试 `/.well-known/jmap`。
+- **不带凭据**请求 `/jmap/session` 也返回 200：有能力列表（含服务器版本），但 `accounts` 为空、`username` 为 `""`。找服务器、确认是不是 Stalwart 就用它，不需要先登录。
+- 凭据错误时返回 401，`Content-Type: application/problem+json`，同时给出 `WWW-Authenticate: Bearer …, resource_metadata=…` 和 `Basic realm="Stalwart Server"`。带了凭据但拿到的会话 `accounts` 为空，也按登录失败处理。
+- Stalwart 会封禁反复认证失败的 IP。凭据错了就停下来让用户改，**不要自动重试**。
 - 会话里的地址都是**相对路径**，要按会话地址解析：
   - `apiUrl`: `/jmap/`
   - `downloadUrl`: `/jmap/download/{accountId}/{blobId}/{name}?accept={type}`
@@ -47,7 +50,16 @@
 
 - 新账号默认有：Inbox（`inbox`）、Drafts（`drafts`）、Junk Mail（`junk`）、Sent Items（`sent`）、Deleted Items（`trash`）。**没有归档邮箱**，第一次归档时创建一个 `role: "archive"` 的 Archive。
 - 所有默认邮箱的 `sortOrder` 都是 0，排序要按 role 自己排。
+- `Mailbox/set` 新建邮箱时会忽略 `isSubscribed`，总是 `false`。JMAP 客户端不看订阅状态，所有邮箱都显示。
+- 服务器会给邮件加 `$hasattachment` / `$hasnoattachment` 关键字，界面上不显示它们。
 - `Identity/get` 可能是空的（例如没有邮箱地址的账号）。发信前没有身份时，用账号的邮箱地址 `Identity/set` 建一个。
+
+## 邮件
+
+- 纯文本邮件的 `htmlBody` 里放的是那个 `text/plain` 部分（RFC 8621 的回退规则），渲染时按部分的 `type` 处理，不能假设 `htmlBody` 一定是 HTML。
+- 内嵌图片出现在 `attachments` 里，`disposition: "inline"` 且有 `cid`。附件列表要排除正文里用 `cid:` 引用到的部分。
+- `Email/changes` 传无效的 `sinceState` 时**不报** `cannotCalculateChanges`，而是从头返回所有邮件作为 `created`（`oldState: "n"`）。两种情况都要处理。
+- `Email/query` 不传 `limit` 时默认最多 5000 条，一定要自己传 `limit`。
 
 ## 垃圾邮件训练
 
@@ -75,5 +87,6 @@ Keel 的“标记为垃圾邮件”= 移进 Junk 并加 `$junk`；“不是垃�
 `scripts/dev-stalwart.sh start` 用恢复模式起一个 Stalwart：
 
 - 只配置数据存储（`{"@type":"RocksDb","path":…}`），环境变量 `STALWART_RECOVERY_MODE=true`、`STALWART_RECOVERY_MODE_PORT`、`STALWART_RECOVERY_MODE_BIND`、`STALWART_RECOVERY_ADMIN=user:pass`。
-- 只开一个明文 HTTP 端口，JMAP、OAuth 元数据、动态注册都能用；没有 SMTP，所以 `EmailSubmission` 发不出去，发信只能测到建草稿。
-- `admin` 账号没有邮箱地址，`Identity/get` 为空。
+- 只开一个明文 HTTP 端口，JMAP、OAuth 元数据、动态注册、EventSource 都能用；没有 SMTP。
+- `admin` 账号没有邮箱地址，`Identity/get` 为空；`Identity/set` 会返回 `invalidProperties`（“E-mail address not configured for this account.”），所以临时服务器上测不到 `EmailSubmission`。
+- 恢复模式下后台的全文索引不跑，`Email/query` 的 `text`、`from`、`subject` 过滤全部返回空，搜索只能在真实服务器上测。

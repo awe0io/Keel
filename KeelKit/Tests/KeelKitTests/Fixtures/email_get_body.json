@@ -1,0 +1,255 @@
+{
+  "methodResponses": [
+    [
+      "Email/get",
+      {
+        "accountId": "d333333",
+        "list": [
+          {
+            "attachments": [
+              {
+                "blobId": "cmjozafblohbs7bysz0y1kkum2gqzo01m2grlo0c9cfon7yorkyhr333333q1aadvmdwe",
+                "charset": null,
+                "cid": "logo@example.com",
+                "disposition": "inline",
+                "name": "logo.png",
+                "partId": "4",
+                "size": 70,
+                "type": "image/png"
+              }
+            ],
+            "bcc": null,
+            "blobId": "cajozafblohbs7bysz0y1kkum2gqzo01m2grlo0c9cfon7yorkyhr333333q1aad",
+            "bodyValues": {
+              "1": {
+                "isEncodingProblem": false,
+                "isTruncated": false,
+                "value": "Stalwart 1.2 brings faster search.\n"
+              },
+              "3": {
+                "isEncodingProblem": false,
+                "isTruncated": false,
+                "value": "<html><body style=\"font-family:sans-serif\"><h1>Stalwart 1.2</h1><p><img src=\"cid:logo@example.com\" alt=\"logo\"> Faster search.</p><p><img src=\"https://example.com/track.png\" width=\"1\" height=\"1\"></p><p><a href=\"https://example.com/notes\">Release notes</a></p><script>alert(1)</script></body></html>\n"
+              }
+            },
+            "cc": null,
+            "from": [
+              {
+                "email": "news@example.com",
+                "name": "Stalwart Labs"
+              }
+            ],
+            "hasAttachment": false,
+            "htmlBody": [
+              {
+                "blobId": "cejozafblohbs7bysz0y1kkum2gqzo01m2grlo0c9cfon7yorkyhr333333q1aad0eb7waq",
+                "charset": "utf-8",
+                "cid": null,
+                "disposition": null,
+                "name": null,
+                "partId": "3",
+                "size": 299,
+                "type": "text/html"
+              }
+            ],
+            "id": "maaaaad",
+            "inReplyTo": null,
+            "keywords": {
+              "$hasnoattachment": true
+            },
+            "mailboxIds": {
+              "a": true
+            },
+            "messageId": [
+              "news-1@example.com"
+            ],
+            "preview": "Stalwart 1.2 brings faster search.\n",
+            "receivedAt": "2026-12-10T04:30:00Z",
+            "references": null,
+            "replyTo": null,
+            "sender": null,
+            "sentAt": "2026-12-10T04:30:00Z",
+            "size": 1059,
+            "subject": "Stalwart 1.2 is out",
+            "textBody": [
+              {
+                "blobId": "cejozafblohbs7bysz0y1kkum2gqzo01m2grlo0c9cfon7yorkyhr333333q1aad9abci",
+                "charset": "utf-8",
+                "cid": null,
+                "disposition": null,
+                "name": null,
+                "partId": "1",
+                "size": 36,
+                "type": "text/plain"
+              }
+            ],
+            "threadId": "d",
+            "to": [
+              {
+                "email": "tester@example.org",
+                "name": null
+              }
+            ]
+          },
+          {
+            "attachments": [
+              {
+                "blobId": "cpdmo1ch1ktly9mprcqnvda02xixmnxl7wny7larfhq7qe19tu71f333333q1aae2ybse",
+                "charset": null,
+                "cid": null,
+                "disposition": "attachment",
+                "name": "invoice-december.pdf",
+                "partId": "2",
+                "size": 24,
+                "type": "application/pdf"
+              }
+            ],
+            "bcc": null,
+            "blobId": "cddmo1ch1ktly9mprcqnvda02xixmnxl7wny7larfhq7qe19tu71f333333q1aae",
+            "bodyValues": {
+              "1": {
+                "isEncodingProblem": false,
+                "isTruncated": false,
+                "value": "Your invoice is attached.\n"
+              }
+            },
+            "cc": null,
+            "from": [
+              {
+                "email": "billing@example.net",
+                "name": "Billing"
+              }
+            ],
+            "hasAttachment": true,
+            "htmlBody": [
+              {
+                "blobId": "chdmo1ch1ktly9mprcqnvda02xixmnxl7wny7larfhq7qe19tu71f333333q1aaet2bbw",
+                "charset": "utf-8",
+                "cid": null,
+                "disposition": null,
+                "name": null,
+                "partId": "1",
+                "size": 27,
+                "type": "text/plain"
+              }
+            ],
+            "id": "qaaaaae",
+            "inReplyTo": null,
+            "keywords": {
+              "$flagged": true,
+              "$hasattachment": true
+            },
+            "mailboxIds": {
+              "a": true
+            },
+            "messageId": [
+              "invoice-12@example.net"
+            ],
+            "preview": "Your invoice is attached.\n",
+            "receivedAt": "2026-12-10T07:30:00Z",
+            "references": null,
+            "replyTo": null,
+            "sender": null,
+            "sentAt": "2026-12-10T07:30:00Z",
+            "size": 531,
+            "subject": "Invoice for December",
+            "textBody": [
+              {
+                "blobId": "chdmo1ch1ktly9mprcqnvda02xixmnxl7wny7larfhq7qe19tu71f333333q1aaet2bbw",
+                "charset": "utf-8",
+                "cid": null,
+                "disposition": null,
+                "name": null,
+                "partId": "1",
+                "size": 27,
+                "type": "text/plain"
+              }
+            ],
+            "threadId": "e",
+            "to": [
+              {
+                "email": "tester@example.org",
+                "name": null
+              }
+            ]
+          },
+          {
+            "attachments": [],
+            "bcc": null,
+            "blobId": "ccix3jqn9ku7k0sbwvos2211o3rbuwmyetyvbkp3qznuajsr71du9333333q1aab",
+            "bodyValues": {
+              "0": {
+                "isEncodingProblem": false,
+                "isTruncated": false,
+                "value": "你好，\n\n周五下午三点发布 1.2，记得先跑一遍回归测试。\n\nAlice\n"
+              }
+            },
+            "cc": null,
+            "from": [
+              {
+                "email": "alice@example.org",
+                "name": "Alice Chen"
+              }
+            ],
+            "hasAttachment": false,
+            "htmlBody": [
+              {
+                "blobId": "cgix3jqn9ku7k0sbwvos2211o3rbuwmyetyvbkp3qznuajsr71du9333333q1aabu2bfq",
+                "charset": "utf-8",
+                "cid": null,
+                "disposition": null,
+                "name": null,
+                "partId": "0",
+                "size": 88,
+                "type": "text/plain"
+              }
+            ],
+            "id": "eaaaaab",
+            "inReplyTo": null,
+            "keywords": {
+              "$hasnoattachment": true,
+              "$seen": true
+            },
+            "mailboxIds": {
+              "a": true
+            },
+            "messageId": [
+              "plan-1@example.org"
+            ],
+            "preview": "你好，\n\n周五下午三点发布 1.2，记得先跑一遍回归测试。\n\nAlice\n",
+            "receivedAt": "2026-12-09T03:30:00Z",
+            "references": null,
+            "replyTo": null,
+            "sender": null,
+            "sentAt": "2026-12-09T03:30:00Z",
+            "size": 383,
+            "subject": "周五的发布计划",
+            "textBody": [
+              {
+                "blobId": "cgix3jqn9ku7k0sbwvos2211o3rbuwmyetyvbkp3qznuajsr71du9333333q1aabu2bfq",
+                "charset": "utf-8",
+                "cid": null,
+                "disposition": null,
+                "name": null,
+                "partId": "0",
+                "size": 88,
+                "type": "text/plain"
+              }
+            ],
+            "threadId": "b",
+            "to": [
+              {
+                "email": "tester@example.org",
+                "name": "Keel Tester"
+              }
+            ]
+          }
+        ],
+        "notFound": [],
+        "state": "sam"
+      },
+      "b"
+    ]
+  ],
+  "sessionState": "12a06551"
+}

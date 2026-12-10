@@ -1,0 +1,23 @@
+{
+  "methodResponses": [
+    [
+      "Thread/get",
+      {
+        "accountId": "d333333",
+        "list": [
+          {
+            "emailIds": [
+              "eaaaaab",
+              "eaaaaac"
+            ],
+            "id": "b"
+          }
+        ],
+        "notFound": [],
+        "state": "sam"
+      },
+      "t"
+    ]
+  ],
+  "sessionState": "12a06551"
+}

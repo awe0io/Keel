@@ -1,0 +1,25 @@
+{
+  "methodResponses": [
+    [
+      "Email/query",
+      {
+        "accountId": "d333333",
+        "canCalculateChanges": true,
+        "ids": [],
+        "position": 0,
+        "queryState": "sau"
+      },
+      "q"
+    ],
+    [
+      "SearchSnippet/get",
+      {
+        "accountId": "d333333",
+        "list": [],
+        "notFound": null
+      },
+      "s"
+    ]
+  ],
+  "sessionState": "12a06551"
+}
