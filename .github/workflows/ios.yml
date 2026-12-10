@@ -117,7 +117,9 @@ jobs:
 
   release:
     name: GitHub Release
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    # A push to main, or by hand from main's newest commit:
+    #   gh workflow run ios.yml --ref main
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     needs: build
     runs-on: ubuntu-latest
     permissions:
