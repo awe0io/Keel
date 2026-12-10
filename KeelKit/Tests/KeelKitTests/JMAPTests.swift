@@ -202,7 +202,7 @@ struct CancellationTests {
     func client(failingWith error: URLError) -> JMAPClient {
         JMAPClient(
             sessionURL: fixtureSessionURL, authenticator: BasicAuthenticator(username: "u", password: "p"),
-            transport: MockTransport { _ in throw error })
+            transport: MockTransport { _ -> (Int, Data) in throw error })
     }
 
     @Test func droppedRequestIsNotAConnectionProblem() async {
