@@ -91,6 +91,14 @@ struct MessageBodyView: UIViewRepresentable {
             }
         }
 
+        /// The system can kill the web content process (memory pressure, or a
+        /// busy simulator); the view then stays blank. Load the body again.
+        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+            guard let html = loadedHTML else { return }
+            loadedHTML = nil
+            load(html, in: webView)
+        }
+
         func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction) async
             -> WKNavigationActionPolicy
         {
