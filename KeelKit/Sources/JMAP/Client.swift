@@ -283,6 +283,8 @@ public actor JMAPClient {
             return try await transport.data(for: request, followRedirects: followRedirects)
         } catch let error as JMAPError {
             throw error
+        } catch let error as URLError where error.code == .cancelled {
+            throw JMAPError.cancelled
         } catch let error as URLError {
             throw JMAPError.transport(Self.describe(error))
         }
