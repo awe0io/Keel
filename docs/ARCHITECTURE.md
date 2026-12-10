@@ -27,3 +27,9 @@ JMAP                   会话、请求 / 回引、标准方法、RFC 8621 模型
 ## 缓存
 
 第一版用 JSON 文件（Application Support 下按账号分目录），只存邮箱列表和每个邮箱最近一页邮件摘要。正文按需取，内存里缓存。以后需要离线全文或全文搜索再换 SQLite。
+
+## 草稿
+
+- 关掉写信页就存草稿：先写进本机的 `drafts-<账号>.json`（`DraftOutbox`），再存到服务器；服务器确认后才从本机删掉。连不上时留在本机，草稿箱顶部单独列出，每次连上（启动、回到前台、推送重连）自动补传。
+- 草稿箱里的邮件点开进写信页（`ReplyComposer.resume`），保存或发送时替换原草稿。
+- 发送是一个请求：`Email/set` 新建 + `EmailSubmission/set`（`onSuccessUpdateEmail` 移到已发送）。服务器确认发出后，才另发一个请求给原邮件加 `$answered` / `$forwarded`。没发出时，新建的那份留在草稿箱，写信页改用它的 id。

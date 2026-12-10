@@ -3,7 +3,7 @@ import KeelCore
 import SwiftUI
 
 /// Writing a message. No cancel button: pulling the sheet down keeps what was
-/// written as a draft on the server.
+/// written as a draft, on the device first and then on the server.
 struct ComposeView: View {
     let account: AccountModel
     let title: String
@@ -23,11 +23,14 @@ struct ComposeView: View {
     enum Field { case to, cc, bcc, subject, body }
 
     private let original: OutgoingMessage
+    /// The device copy this continues, when the draft never reached the server.
+    private let pendingId: UUID?
 
     init(account: AccountModel, request: ComposeRequest) {
         self.account = account
         title = request.title
         original = request.message
+        pendingId = request.pendingId
         _message = State(initialValue: request.message)
         _to = State(initialValue: request.message.to.map(AddressFormatter.full).joined(separator: ", "))
         _cc = State(initialValue: request.message.cc.map(AddressFormatter.full).joined(separator: ", "))
@@ -94,6 +97,10 @@ struct ComposeView: View {
                 .padding(.horizontal, 16)
                 .frame(minHeight: 44)
                 Divider().padding(.leading, 16)
+                if !message.attachments.isEmpty {
+                    attachmentRow
+                    Divider().padding(.leading, 16)
+                }
                 TextEditor(text: $message.body)
                     .focused($focus, equals: .body)
                     .scrollContentBackground(.hidden)
@@ -142,6 +149,38 @@ struct ComposeView: View {
         }
     }
 
+    /// Files carried over from the original or the draft, each removable.
+    private var attachmentRow: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(message.attachments, id: \.self) { part in
+                    HStack(spacing: 6) {
+                        Image(systemName: part.symbol).foregroundStyle(.secondary)
+                        Text(part.name?.isEmpty == false ? part.name! : "附件").lineLimit(1)
+                        Text(MailDateFormatter.byteCount(part.size))
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                        Button {
+                            withAnimation(Motion.standard) { message.attachments.removeAll { $0 == part } }
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .foregroundStyle(.secondary)
+                                .frame(width: 32, height: 32)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("移除 \(part.name ?? "附件")")
+                    }
+                    .font(.subheadline)
+                    .padding(.leading, 12)
+                    .background(Color(.secondarySystemBackground), in: Capsule())
+                }
+            }
+            .padding(.horizontal, 16)
+        }
+        .padding(.vertical, 6)
+    }
+
     @ViewBuilder
     private var fromRow: some View {
         HStack {
@@ -181,27 +220,28 @@ struct ComposeView: View {
         defer { isSending = false }
         do {
             try await account.send(current, replacingDraft: draftId)
+            account.discardPendingDraft(pendingId)
             didSend = true
             dismiss()
         } catch {
+            // Saved but not sent: the next try replaces that copy.
+            if case MailError.notSubmitted(_, let saved?) = error { draftId = saved }
             Feedback.warning()
             self.error = error.localizedDescription
         }
     }
 
-    /// Leaving without sending keeps a draft, unless nothing was written.
+    /// Leaving without sending keeps a draft, unless nothing changed.
     private func keepDraft() {
+        guard !didSend else { return }
         let current = current
-        guard !didSend, !current.isEmpty, current != original || draftId != nil else { return }
-        let account = account
-        let draftId = draftId
-        Task {
-            do {
-                _ = try await account.saveDraft(current, replacing: draftId)
-                account.toast = Toast(message: "已存为草稿")
-            } catch {
-                account.show(error)
-            }
+        guard !current.isEmpty else {
+            // Emptied a draft that only lived on the device: nothing to keep.
+            account.discardPendingDraft(pendingId)
+            return
         }
+        // Unchanged: wherever it already is (Drafts, this device), it stays.
+        guard current != original else { return }
+        account.keepDraft(current, replacing: draftId, pending: pendingId)
     }
 }

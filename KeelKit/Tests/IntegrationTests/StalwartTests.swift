@@ -134,20 +134,44 @@ struct StalwartTests {
         try await mail.destroy([replaced])
     }
 
+    @Test func savesAttachmentsByBlobId() async throws {
+        let mail = try await LiveServer.mail()
+        let pdf = Data("%PDF-1.4 keel".utf8)
+        let upload = try await mail.client.upload(pdf, contentType: "application/pdf", accountId: mail.accountId)
+        let message = OutgoingMessage(
+            from: EmailAddress(name: "Keel", email: "tester@example.org"),
+            to: [EmailAddress(email: "alice@example.org")], subject: "Fwd: invoice", body: "见附件",
+            attachments: [EmailBodyPart(blobId: upload.blobId, size: pdf.count, name: "invoice.pdf", type: "application/pdf")])
+        let id = try await mail.saveDraft(message, replacing: nil)
+        let draft = try #require(try await mail.email(id))
+        #expect(draft.attachments?.map(\.name) == ["invoice.pdf"])
+        // Opened again in the composer, the file is still there.
+        #expect(ReplyComposer.resume(draft, identities: []).attachments.map(\.name) == ["invoice.pdf"])
+        try await mail.destroy([id])
+    }
+
     @Test func pushesStateChanges() async throws {
         let mail = try await LiveServer.mail()
-        let stream = try await mail.stateChanges()
         let received = try await withThrowingTaskGroup(of: Bool.self) { group in
+            // Stalwart sends nothing on a new EventSource connection until the
+            // first change or ping, and URLSession only hands over the response
+            // once body bytes arrive. So connect in one task and make changes
+            // from another instead of waiting for stateChanges() first.
             group.addTask {
+                let stream = try await mail.stateChanges()
                 for try await change in stream where change.changed[mail.accountId] != nil {
                     return true
                 }
                 return false
             }
             group.addTask {
-                try await Task.sleep(for: .milliseconds(500))
-                _ = try await LiveServer.importMessage(mail, subject: "push")
-                try await Task.sleep(for: .seconds(10))
+                // The first change can land before the subscription exists, so
+                // keep making changes until the stream reports one.
+                for attempt in 1...8 {
+                    try await Task.sleep(for: .seconds(1))
+                    _ = try await LiveServer.importMessage(mail, subject: "push \(attempt)")
+                }
+                try await Task.sleep(for: .seconds(5))
                 return false
             }
             let first = try await group.next() ?? false

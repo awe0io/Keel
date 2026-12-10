@@ -42,8 +42,25 @@ public enum ReplyComposer {
             message.subject = forwardSubject(original.subject ?? "")
             message.forwarding = original.id
             message.body = "\n\n" + forwardHeader(original, calendar: calendar, locale: locale) + "\n\n" + originalText
+            message.attachments = forwardedAttachments(of: original)
         }
         return message
+    }
+
+    /// The files a forward carries: what the reader lists under the body,
+    /// not the images an HTML body shows inline.
+    public static func forwardedAttachments(of email: Email) -> [EmailBodyPart] {
+        MessageRenderer.render(email, allowRemoteContent: false).attachments.filter { $0.blobId != nil }
+    }
+
+    /// A saved draft, back in the composer.
+    public static func resume(_ draft: Email, identities: [Identity]) -> OutgoingMessage {
+        let from = draft.from?.first ?? EmailAddress(email: "")
+        let identity = identities.first { $0.email.caseInsensitiveCompare(from.email) == .orderedSame }
+        return OutgoingMessage(
+            identityId: identity?.id, from: from, to: draft.to ?? [], cc: draft.cc ?? [], bcc: draft.bcc ?? [],
+            subject: draft.subject ?? "", body: plainText(of: draft), inReplyTo: draft.inReplyTo,
+            references: draft.references, attachments: draft.attachments?.filter { $0.blobId != nil } ?? [])
     }
 
     public static func replySubject(_ subject: String) -> String {

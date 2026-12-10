@@ -28,6 +28,8 @@
 | `maxSizeRequest` | 10 MB |
 | `maxSizeUpload` | 50 MB |
 
+超过 `maxObjectsInGet` / `maxObjectsInSet` 的单个调用整条报 `requestTooLarge`（方法级错误，不是 `notUpdated`）。超长线程、批量操作要按限额拆开。
+
 ## 登录
 
 ### 应用密码（HTTP Basic）
@@ -48,6 +50,7 @@
 
 ## 邮箱
 
+- 转发附件、重新保存草稿时，`Email/set` 新建可以直接用原邮件附件的 `blobId`（`textBody` + `attachments`，服务器自己拼 multipart/mixed），不用重新上传。
 - 新账号默认有：Inbox（`inbox`）、Drafts（`drafts`）、Junk Mail（`junk`）、Sent Items（`sent`）、Deleted Items（`trash`）。**没有归档邮箱**，第一次归档时创建一个 `role: "archive"` 的 Archive。
 - 所有默认邮箱的 `sortOrder` 都是 0，排序要按 role 自己排。
 - `Mailbox/set` 新建邮箱时会忽略 `isSubscribed`，总是 `false`。JMAP 客户端不看订阅状态，所有邮箱都显示。
@@ -74,12 +77,15 @@ Keel 的“标记为垃圾邮件”= 移进 Junk 并加 `$junk`；“不是垃�
 ## 推送
 
 - EventSource：`types=*&closeafter=no&ping=60`（`ping` 最小 30）。事件 `state` 的 data 是 `StateChange`；还有 `ping` 事件。
+  - 连上后不发初始 `state`。第一个变化或第一次 `ping`（要等满一个间隔）之前，正文一个字节都没有；响应头是立刻回的。
+  - URLSession 的 `bytes(for:)` 要等到第一批正文才返回（CI 上实测挂满 60 秒），所以 `stateChanges()` 会一直等到那时。订阅在请求到达服务器时就登记了（`subscribe_push_manager` 在返回响应之前），期间的变化不会丢。
+  - 状态变化有节流（`event_source_throttle`），短时间内的多个变化合成一个 `state` 事件。
 - PushSubscription（RFC 8620）的推送地址必须是公网 https，并且要验证。APNs 不是 Web Push 端点，后台推送需要一个中转服务，暂不做；前台用 EventSource，后台靠后台刷新。
 - `maxSubscriptions` 默认 15，`maxPushSize` 默认 4 KiB。
 
 ## 管理接口
 
-- 能力 `urn:stalwart:jmap`，方法名 `x:<对象>/get|set|query`，例如 `x:AppPassword/get`、`x:AppPassword/set`、`x:SpamTrainingSample/query`。
+- 能力 `urn:stalwart:jmap`（只在账号的 `accountCapabilities` 里，会话顶层的 `capabilities` 里没有），方法名 `x:<对象>/get|set|query`，例如 `x:AppPassword/get`、`x:AppPassword/set`、`x:SpamTrainingSample/query`。
 - 普通用户能用哪些对象还没核实，做“应用密码管理”等功能前先在临时服务器上试。
 
 ## 本地临时服务器

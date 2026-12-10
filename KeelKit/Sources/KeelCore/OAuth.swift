@@ -263,12 +263,16 @@ public actor OAuthAuthenticator: Authenticator {
     private let clientId: String
     private let metadata: OAuthMetadata
     private let client: OAuthClient
-    private let store: @Sendable (OAuthTokens) -> Void
-    private var refreshing: Task<OAuthTokens, Error>?
+    private let store: @Sendable (OAuthTokens) throws -> Void
+    private var refreshing: Task<(tokens: OAuthTokens, saved: Bool), Error>?
+    /// The current tokens are not in the keychain yet (the write failed).
+    /// Stalwart revokes the grant when an old refresh token comes back, so
+    /// keep trying until they are.
+    private var unsaved = false
 
     public init(
         tokens: OAuthTokens, clientId: String, metadata: OAuthMetadata, client: OAuthClient = OAuthClient(),
-        store: @escaping @Sendable (OAuthTokens) -> Void
+        store: @escaping @Sendable (OAuthTokens) throws -> Void
     ) {
         self.tokens = tokens
         self.clientId = clientId
@@ -278,6 +282,7 @@ public actor OAuthAuthenticator: Authenticator {
     }
 
     public func authorizationHeader() async throws -> String {
+        if unsaved { unsaved = (try? store(tokens)) == nil }
         if tokens.expires(within: 60) {
             try await refresh()
         }
@@ -294,17 +299,21 @@ public actor OAuthAuthenticator: Authenticator {
 
     private func refresh() async throws {
         if let refreshing {
-            tokens = try await refreshing.value
+            tokens = try await refreshing.value.tokens
             return
         }
         let current = tokens
+        // Stored before anyone uses them. A failed write cannot undo the
+        // refresh (the old refresh token is spent), so use them anyway and
+        // retry the write on the next request.
         let task = Task { [client, clientId, metadata, store] in
             let fresh = try await client.refresh(current, clientId: clientId, metadata: metadata)
-            store(fresh)
-            return fresh
+            return (tokens: fresh, saved: (try? store(fresh)) != nil)
         }
         refreshing = task
         defer { refreshing = nil }
-        tokens = try await task.value
+        let result = try await task.value
+        tokens = result.tokens
+        unsaved = !result.saved
     }
 }

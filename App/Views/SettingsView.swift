@@ -68,10 +68,16 @@ struct SettingsView: View {
             }
             .navigationTitle("设置")
             .navigationBarTitleDisplayMode(.inline)
-            .confirmationDialog("退出登录后，这台设备上的缓存会被清除。", isPresented: $confirmsSignOut, titleVisibility: .visible) {
+            .confirmationDialog(signOutWarning, isPresented: $confirmsSignOut, titleVisibility: .visible) {
                 Button("退出登录", role: .destructive) { app.signOut() }
             }
         }
+    }
+
+    private var signOutWarning: String {
+        let pending = account.pendingDrafts.count
+        guard pending > 0 else { return "退出登录后，这台设备上的缓存会被清除。" }
+        return "还有 \(pending) 封草稿只存在这台设备上，退出登录会把它们一起删掉。"
     }
 
     private var authDescription: String {

@@ -207,7 +207,7 @@ public final class AccountStore: @unchecked Sendable {
             let id = account.id
             return OAuthAuthenticator(tokens: tokens, clientId: clientId, metadata: snapshot.metadata) {
                 [weak self] fresh in
-                try? self?.storeCredential(.oauth(fresh), for: id)
+                try self?.storeCredential(.oauth(fresh), for: id)
             }
         default:
             throw JMAPError.unauthorized

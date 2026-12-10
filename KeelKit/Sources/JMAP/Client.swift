@@ -165,6 +165,10 @@ public actor JMAPClient {
 
     /// Server pushes over EventSource until cancelled or the connection
     /// drops. Reconnecting is the caller's job.
+    /// Opens the EventSource stream. Stalwart sends nothing until the first
+    /// change or ping (at least 30 s), and URLSession only returns once body
+    /// bytes arrive, so this call can wait that long. The subscription exists
+    /// as soon as the request reaches the server; no change is lost meanwhile.
     public func stateChanges(ping: Int = 60) async throws -> AsyncThrowingStream<StateChange, Error> {
         let endpoints = try await currentEndpoints()
         guard let url = endpoints.eventSourceURL(types: "*", closeAfter: "no", ping: max(ping, 30)) else {

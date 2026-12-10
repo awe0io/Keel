@@ -60,6 +60,12 @@ public struct Session: Codable, Sendable, Equatable {
 
     public func supports(_ capability: String) -> Bool { capabilities[capability] != nil }
 
+    /// Some capabilities are only listed per account. Stalwart's management
+    /// API (`urn:stalwart:jmap`) is one of them.
+    public func account(_ accountId: String, supports capability: String) -> Bool {
+        accounts[accountId]?.accountCapabilities[capability] != nil
+    }
+
     /// Without credentials Stalwart still answers with a session that has no
     /// accounts. Such a session proves the server is there, not that the user
     /// is signed in.
@@ -73,6 +79,7 @@ public struct Session: Codable, Sendable, Equatable {
     public var isStalwart: Bool {
         serverImplementation?.localizedCaseInsensitiveContains("stalwart") == true
             || capabilities[Capability.stalwart] != nil
+            || accounts.values.contains { $0.accountCapabilities[Capability.stalwart] != nil }
     }
 }
 

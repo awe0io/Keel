@@ -41,11 +41,14 @@ public struct OutgoingMessage: Sendable, Equatable, Codable {
     public var replyingTo: String?
     /// Marked `$forwarded` once sent.
     public var forwarding: String?
+    /// Files already on the server (a forward's, a draft's), sent by blob id.
+    public var attachments: [EmailBodyPart]
 
     public init(
         identityId: String? = nil, from: EmailAddress, to: [EmailAddress] = [], cc: [EmailAddress] = [],
         bcc: [EmailAddress] = [], subject: String = "", body: String = "", inReplyTo: [String]? = nil,
-        references: [String]? = nil, replyingTo: String? = nil, forwarding: String? = nil
+        references: [String]? = nil, replyingTo: String? = nil, forwarding: String? = nil,
+        attachments: [EmailBodyPart] = []
     ) {
         self.identityId = identityId
         self.from = from
@@ -58,13 +61,31 @@ public struct OutgoingMessage: Sendable, Equatable, Codable {
         self.references = references
         self.replyingTo = replyingTo
         self.forwarding = forwarding
+        self.attachments = attachments
+    }
+
+    /// Lenient, so drafts kept on the device still load after fields change.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        identityId = try c.decodeIfPresent(String.self, forKey: .identityId)
+        from = try c.decodeIfPresent(EmailAddress.self, forKey: .from) ?? EmailAddress(email: "")
+        to = try c.decodeIfPresent([EmailAddress].self, forKey: .to) ?? []
+        cc = try c.decodeIfPresent([EmailAddress].self, forKey: .cc) ?? []
+        bcc = try c.decodeIfPresent([EmailAddress].self, forKey: .bcc) ?? []
+        subject = try c.decodeIfPresent(String.self, forKey: .subject) ?? ""
+        body = try c.decodeIfPresent(String.self, forKey: .body) ?? ""
+        inReplyTo = try c.decodeIfPresent([String].self, forKey: .inReplyTo)
+        references = try c.decodeIfPresent([String].self, forKey: .references)
+        replyingTo = try c.decodeIfPresent(String.self, forKey: .replyingTo)
+        forwarding = try c.decodeIfPresent(String.self, forKey: .forwarding)
+        attachments = try c.decodeIfPresent([EmailBodyPart].self, forKey: .attachments) ?? []
     }
 
     public var recipients: [EmailAddress] { to + cc + bcc }
 
     public var isEmpty: Bool {
         recipients.isEmpty && subject.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            && body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && attachments.isEmpty
     }
 }
 
@@ -73,6 +94,9 @@ public enum MailError: Error, Sendable, Equatable, LocalizedError {
     case missingMailbox(String)
     case noIdentity
     case rejected(SetError)
+    /// The message was saved but not sent. `draftId` is the version now in
+    /// Drafts, for the composer to replace on the next try.
+    case notSubmitted(reason: String, draftId: String?)
 
     public var errorDescription: String? {
         switch self {
@@ -80,6 +104,7 @@ public enum MailError: Error, Sendable, Equatable, LocalizedError {
         case .missingMailbox(let role): return "服务器上没有“\(MailboxTree.roleName(role) ?? role)”邮箱"
         case .noIdentity: return "没有可以用来发信的地址，请在 Stalwart 里给账号加一个邮箱地址"
         case .rejected(let error): return error.description ?? "服务器拒绝了这个操作（\(error.type)）"
+        case .notSubmitted(let reason, _): return reason
         }
     }
 }
@@ -204,7 +229,15 @@ public actor MailService {
         args.merge(Self.bodyArguments) { _, new in new }
         let get = builder.call("Email/get", args, as: GetResponse<Email>.self)
         let response = try await client.send(builder)
-        return try response.get(get).list.sorted { $0.receivedAt < $1.receivedAt }
+        let emails: [Email]
+        do {
+            emails = try response.get(get).list
+        } catch JMAPError.method(let error) where error.type == "requestTooLarge" {
+            // Longer than one Email/get may return (500 on Stalwart): fetch in batches.
+            let ids = try response.get(thread).list.first?.emailIds ?? []
+            emails = try await getEmails(ids, properties: Email.fullProperties, extra: Self.bodyArguments)
+        }
+        return emails.sorted { $0.receivedAt < $1.receivedAt }
     }
 
     /// The emails of a thread, limited to one mailbox when given. List rows
@@ -218,7 +251,14 @@ public actor MailService {
             "Email/get",
             Args.get(accountId: accountId, idsFrom: thread.reference("/list/*/emailIds"), properties: ["id", "mailboxIds"]),
             as: GetResponse<Email>.self)
-        let emails = try await client.send(builder).get(get).list
+        let response = try await client.send(builder)
+        let emails: [Email]
+        do {
+            emails = try response.get(get).list
+        } catch JMAPError.method(let error) where error.type == "requestTooLarge" {
+            let ids = try response.get(thread).list.first?.emailIds ?? []
+            emails = try await getEmails(ids, properties: ["id", "mailboxIds"])
+        }
         guard let mailboxId else { return emails.map(\.id) }
         return emails.filter { $0.isIn(mailboxId) }.map(\.id)
     }
@@ -229,6 +269,38 @@ public actor MailService {
         args.merge(Self.bodyArguments) { _, new in new }
         let get = builder.call("Email/get", args, as: GetResponse<Email>.self)
         return try await client.send(builder).get(get).list.first
+    }
+
+    /// Email/get for any number of ids: split to the server's per-call limit,
+    /// several calls to a request.
+    private func getEmails(
+        _ ids: [String], properties: [String], extra: [String: JSONValue] = [:]
+    ) async throws -> [Email] {
+        let core = await limits()
+        let chunks = Self.chunks(ids, size: core.maxObjectsInGet)
+        let perRequest = max(1, core.maxCallsInRequest)
+        var emails: [Email] = []
+        for start in stride(from: 0, to: chunks.count, by: perRequest) {
+            var builder = RequestBuilder()
+            var gets: [MethodCall<GetResponse<Email>>] = []
+            for chunk in chunks[start..<min(start + perRequest, chunks.count)] {
+                var args = Args.get(accountId: accountId, ids: .strings(chunk), properties: properties)
+                args.merge(extra) { _, new in new }
+                gets.append(builder.call("Email/get", args, as: GetResponse<Email>.self))
+            }
+            let response = try await client.send(builder)
+            for get in gets { emails += try response.get(get).list }
+        }
+        return emails
+    }
+
+    private func limits() async -> CoreCapabilities {
+        await client.session?.core ?? CoreCapabilities()
+    }
+
+    static func chunks(_ ids: [String], size: Int) -> [[String]] {
+        let size = max(1, size)
+        return stride(from: 0, to: ids.count, by: size).map { Array(ids[$0..<min($0 + size, ids.count)]) }
     }
 
     static let bodyArguments: [String: JSONValue] = [
@@ -298,13 +370,15 @@ public actor MailService {
     }
 
     public func destroy(_ emailIds: [String]) async throws {
-        guard !emailIds.isEmpty else { return }
-        var builder = RequestBuilder()
-        let set = builder.call(
-            "Email/set", ["accountId": .string(accountId), "destroy": .strings(emailIds)], as: SetResponse.self)
-        let response = try await client.send(builder).get(set)
-        if let error = response.notDestroyed?.values.first, error.type != "notFound" {
-            throw MailError.rejected(error)
+        let size = await limits().maxObjectsInSet
+        for chunk in Self.chunks(emailIds, size: size) {
+            var builder = RequestBuilder()
+            let set = builder.call(
+                "Email/set", ["accountId": .string(accountId), "destroy": .strings(chunk)], as: SetResponse.self)
+            let response = try await client.send(builder).get(set)
+            if let error = response.notDestroyed?.values.first, error.type != "notFound" {
+                throw MailError.rejected(error)
+            }
         }
     }
 
@@ -328,12 +402,17 @@ public actor MailService {
             if !p.isEmpty { updates[id] = .object(p) }
         }
         guard !updates.isEmpty else { return }
-        var builder = RequestBuilder()
-        let set = builder.call(
-            "Email/set", ["accountId": .string(accountId), "update": .object(updates)], as: SetResponse.self)
-        let response = try await client.send(builder).get(set)
-        if let error = response.notUpdated?.values.first, error.type != "notFound" {
-            throw MailError.rejected(error)
+        let size = await limits().maxObjectsInSet
+        for chunk in Self.chunks(updates.keys.sorted(), size: size) {
+            var batch: [String: JSONValue] = [:]
+            for id in chunk { batch[id] = updates[id] }
+            var builder = RequestBuilder()
+            let set = builder.call(
+                "Email/set", ["accountId": .string(accountId), "update": .object(batch)], as: SetResponse.self)
+            let response = try await client.send(builder).get(set)
+            if let error = response.notUpdated?.values.first, error.type != "notFound" {
+                throw MailError.rejected(error)
+            }
         }
     }
 
@@ -365,7 +444,8 @@ public actor MailService {
     }
 
     /// Creates the message and submits it in one request. On success the
-    /// server moves it from Drafts to Sent and drops `$draft`.
+    /// server moves it from Drafts to Sent and drops `$draft`; after that the
+    /// original of a reply or forward gets `$answered` or `$forwarded`.
     public func send(_ message: OutgoingMessage, replacingDraft draftId: String?) async throws {
         let drafts = try await requireMailbox(.drafts)
         let sent = try await requireMailbox(.sent)
@@ -400,18 +480,30 @@ public actor MailService {
             ],
             as: SetResponse.self)
 
-        var followUps: [String: JSONValue] = [:]
-        if let replied = message.replyingTo { followUps[replied] = ["keywords/$answered": true] }
-        if let forwarded = message.forwarding { followUps[forwarded] = ["keywords/$forwarded": true] }
-        if !followUps.isEmpty {
-            builder.call("Email/set", ["accountId": .string(accountId), "update": .object(followUps)])
-        }
-
         let response = try await client.send(builder)
         let created = try response.get(create)
         if let error = created.notCreated?["draft"] { throw MailError.rejected(error) }
-        let submitted = try response.get(submit)
-        if let error = submitted.notCreated?["send"] { throw MailError.rejected(error) }
+        // Not sent: the new version stays in Drafts, and the composer takes
+        // its id so the next try or save replaces it instead of adding one.
+        let draft = created.createdId("draft")
+        let submitted: SetResponse
+        do {
+            submitted = try response.get(submit)
+        } catch {
+            throw MailError.notSubmitted(reason: error.localizedDescription, draftId: draft)
+        }
+        if let error = submitted.notCreated?["send"] {
+            throw MailError.notSubmitted(
+                reason: error.description ?? "服务器没有发出这封邮件（\(error.type)）", draftId: draft)
+        }
+
+        // Only once the server took it: a rejected message must not leave
+        // the original marked as answered.
+        var followUps: [String: [String: JSONValue]] = [:]
+        if let replied = message.replyingTo { followUps[replied] = ["keywords/$answered": true] }
+        if let forwarded = message.forwarding { followUps[forwarded] = ["keywords/$forwarded": true] }
+        // The message is out; a missing flag is not worth reporting as a failure.
+        try? await update(Array(followUps.keys)) { followUps[$0] ?? [:] }
     }
 
     private func identityId(for message: OutgoingMessage) async throws -> String? {
@@ -442,6 +534,16 @@ public actor MailService {
         if !message.bcc.isEmpty { draft["bcc"] = addresses(message.bcc) }
         if let inReplyTo = message.inReplyTo, !inReplyTo.isEmpty { draft["inReplyTo"] = .strings(inReplyTo) }
         if let references = message.references, !references.isEmpty { draft["references"] = .strings(references) }
+        // Files already on the server go by blob id; nothing is uploaded again.
+        let files = message.attachments.compactMap { part -> JSONValue? in
+            guard let blobId = part.blobId else { return nil }
+            var file: [String: JSONValue] = [
+                "blobId": .string(blobId), "type": .string(part.type), "disposition": "attachment",
+            ]
+            if let name = part.name, !name.isEmpty { file["name"] = .string(name) }
+            return .object(file)
+        }
+        if !files.isEmpty { draft["attachments"] = .array(files) }
         return .object(draft)
     }
 

@@ -7,7 +7,17 @@ struct ComposeRequest: Identifiable {
     let id = UUID()
     var title: String
     var message: OutgoingMessage
+    /// The server draft this replaces when saved or sent.
     var draftId: String?
+    /// The device copy this continues (a draft that never reached the server).
+    var pendingId: UUID?
+}
+
+/// The email in the reader and the mailbox its actions apply to: for a
+/// search result, a mailbox it is in rather than the one being listed.
+struct OpenedEmail: Equatable {
+    var email: Email
+    var mailboxId: String
 }
 
 /// Mailboxes → list → reader, three columns on iPad and a stack on iPhone.
@@ -16,7 +26,7 @@ struct MailRootView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var selectedMailbox: String?
     @State private var selectedEmail: String?
-    @State private var opened: Email?
+    @State private var opened: OpenedEmail?
     @State private var compactColumn: NavigationSplitViewColumn = .content
     @State private var composing: ComposeRequest?
     @State private var showsSettings = false
@@ -39,16 +49,16 @@ struct MailRootView: View {
                 ProgressView()
             }
         } detail: {
-            if let email = opened, let mailboxId = currentMailbox {
+            if let opened {
                 ThreadView(
-                    account: account, email: email, mailboxId: mailboxId,
+                    account: account, email: opened.email, mailboxId: opened.mailboxId,
                     compose: { composing = $0 },
                     close: {
                         selectedEmail = nil
                         opened = nil
                     }
                 )
-                .id(email.threadId)
+                .id(opened.email.threadId)
             } else {
                 EmptyState(title: "没有选中邮件", systemImage: "envelope")
             }

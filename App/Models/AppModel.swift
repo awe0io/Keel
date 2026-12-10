@@ -27,6 +27,7 @@ final class AppModel {
         guard let account else { return }
         account.stop()
         account.cache.clear()
+        try? account.outbox.save([])
         try? store.remove(account.config.id)
         self.account = nil
     }

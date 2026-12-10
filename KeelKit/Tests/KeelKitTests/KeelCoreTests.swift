@@ -154,6 +154,49 @@ struct ComposingTests {
         #expect(forward.body.contains("Your invoice is attached."))
     }
 
+    @Test func forwardCarriesTheAttachments() throws {
+        let invoice = try #require(try bodies().first { $0.subject == "Invoice for December" })
+        let forward = ReplyComposer.draft(.forward, to: invoice, from: nil, myAddresses: [])
+        #expect(forward.attachments.map(\.name) == ["invoice-december.pdf"])
+        let draft = MailService.draftObject(forward, mailboxId: "d")
+        let file = try #require(draft["attachments"]?.arrayValue?.first)
+        #expect(file["blobId"]?.stringValue == invoice.attachments?.first?.blobId)
+        #expect(file["name"] == "invoice-december.pdf")
+        #expect(file["type"] == "application/pdf")
+        #expect(file["disposition"] == "attachment")
+    }
+
+    @Test func forwardLeavesInlineImagesBehind() throws {
+        let newsletter = try #require(try bodies().first { $0.subject == "Stalwart 1.2 is out" })
+        let forward = ReplyComposer.draft(.forward, to: newsletter, from: nil, myAddresses: [])
+        #expect(forward.attachments.isEmpty)
+        #expect(MailService.draftObject(forward, mailboxId: "d")["attachments"] == nil)
+    }
+
+    @Test func resumesASavedDraft() {
+        var draft = Email(
+            id: "d1", threadId: "t", mailboxIds: ["d": true], keywords: ["$draft": true], receivedAt: Date(),
+            from: [EmailAddress(name: "Keel Tester", email: "Tester@example.org")],
+            to: [EmailAddress(name: "Alice Chen", email: "alice@example.org")], subject: "Re: plan")
+        draft.bcc = [EmailAddress(email: "boss@example.org")]
+        draft.inReplyTo = ["m1@example.org"]
+        draft.references = ["m1@example.org"]
+        draft.textBody = [EmailBodyPart(partId: "1", type: "text/plain")]
+        draft.bodyValues = ["1": EmailBodyValue(value: "还没写完")]
+        draft.attachments = [
+            EmailBodyPart(partId: "2", blobId: "b2", size: 24, name: "a.pdf", type: "application/pdf")
+        ]
+        let me = Identity(id: "id1", name: "Keel Tester", email: "tester@example.org")
+        let message = ReplyComposer.resume(draft, identities: [me])
+        #expect(message.identityId == "id1")
+        #expect(message.to.map(\.email) == ["alice@example.org"])
+        #expect(message.bcc.map(\.email) == ["boss@example.org"])
+        #expect(message.subject == "Re: plan")
+        #expect(message.body == "还没写完")
+        #expect(message.inReplyTo == ["m1@example.org"])
+        #expect(message.attachments.map(\.blobId) == ["b2"])
+    }
+
     @Test func parsesRecipientFields() {
         let parsed = AddressFormatter.parse("Alice Chen <alice@example.org>, bob@example.net；\"Li, Carol\" <carol@example.com>")
         #expect(parsed == [
@@ -276,6 +319,46 @@ struct OAuthTests {
         #expect(stored.value?.refreshToken == "r2")
         #expect(try await authenticator.authorizationHeader() == "Bearer a2")
     }
+
+    @Test func keepsFreshTokensWhenTheKeychainFails() async throws {
+        let metadata = try JSONDecoder().decode(OAuthMetadata.self, from: Fixture.data("oauth_metadata.json"))
+        let transport = MockTransport { _ in
+            (200, Data(#"{"access_token":"a2","refresh_token":"r2","expires_in":3600,"token_type":"Bearer"}"#.utf8))
+        }
+        let keychain = FlakyKeychain(failures: 1)
+        let authenticator = OAuthAuthenticator(
+            tokens: OAuthTokens(accessToken: "a1", refreshToken: "r1", expiresAt: Date().addingTimeInterval(10)),
+            clientId: "swc1.x", metadata: metadata, client: OAuthClient(transport: transport)
+        ) { try keychain.store($0) }
+        // About to expire: refreshes. The write fails, but r1 is spent, so a2 is used anyway.
+        #expect(try await authenticator.authorizationHeader() == "Bearer a2")
+        #expect(keychain.value == nil)
+        // The next request writes them.
+        #expect(try await authenticator.authorizationHeader() == "Bearer a2")
+        #expect(keychain.value?.refreshToken == "r2")
+        #expect(transport.requests.count == 1)
+    }
+}
+
+final class FlakyKeychain: @unchecked Sendable {
+    struct Locked: Error {}
+    private let lock = NSLock()
+    private var failures: Int
+    private var tokens: OAuthTokens?
+
+    init(failures: Int) { self.failures = failures }
+
+    var value: OAuthTokens? { lock.withLock { tokens } }
+
+    func store(_ new: OAuthTokens) throws {
+        try lock.withLock {
+            if failures > 0 {
+                failures -= 1
+                throw Locked()
+            }
+            tokens = new
+        }
+    }
 }
 
 final class StoredTokens: @unchecked Sendable {
@@ -339,10 +422,18 @@ struct MailServiceTests {
     @Test func sendSubmitsAndFilesIntoSent() async throws {
         let transport = fixtureServer { sent in
             if sent.methodNames == ["Mailbox/get"] { return try renumbered("mailbox_get.json") }
-            // Pretend the server accepted both.
+            // Pretend the server accepted everything.
             let json: JSONValue = [
                 "methodResponses": [
-                    ["Email/set", ["accountId": "d333333", "created": ["draft": ["id": "e9", "blobId": "b", "threadId": "t", "size": 1]]], "c0"],
+                    [
+                        "Email/set",
+                        [
+                            "accountId": "d333333",
+                            "created": ["draft": ["id": "e9", "blobId": "b", "threadId": "t", "size": 1]],
+                            "updated": ["e1": nil],
+                        ],
+                        "c0",
+                    ],
                     ["EmailSubmission/set", ["accountId": "d333333", "created": ["send": ["id": "s1"]]], "c1"],
                     ["Email/set", ["accountId": "d333333", "updated": ["e9": nil]], "c1"],
                 ],
@@ -355,8 +446,9 @@ struct MailServiceTests {
             to: [EmailAddress(email: "you@example.org")], subject: "Hi", body: "Hello", replyingTo: "e1")
         try await service(transport).send(message, replacingDraft: "old")
 
-        let request = try #require(transport.requests.compactMap(SentRequest.init).last)
-        #expect(request.methodNames == ["Email/set", "EmailSubmission/set", "Email/set"])
+        let requests = transport.requests.compactMap(SentRequest.init)
+        let request = try #require(requests.first { $0.call("EmailSubmission/set") != nil })
+        #expect(request.methodNames == ["Email/set", "EmailSubmission/set"])
         #expect(request.using.contains(Capability.submission))
         let create = try #require(request.calls.first?.arguments)
         #expect(create["destroy"] == ["old"])
@@ -366,7 +458,95 @@ struct MailServiceTests {
         #expect(submit["create"]?["send"]?["emailId"] == "#draft")
         #expect(submit["onSuccessUpdateEmail"]?["#send"]?["mailboxIds/e"] == .bool(true))
         #expect(submit["onSuccessUpdateEmail"]?["#send"]?["keywords/$draft"] == .null)
-        #expect(request.calls.last?.arguments["update"]?["e1"]?["keywords/$answered"] == .bool(true))
+        // The original is marked answered only after the server took the message.
+        let followUp = try #require(requests.last)
+        #expect(followUp.methodNames == ["Email/set"])
+        #expect(followUp.calls.first?.arguments["update"]?["e1"]?["keywords/$answered"] == .bool(true))
+    }
+
+    @Test func failedSubmissionKeepsTheDraftAndLeavesTheOriginalAlone() async throws {
+        let transport = fixtureServer { sent in
+            if sent.methodNames == ["Mailbox/get"] { return try renumbered("mailbox_get.json") }
+            let json: JSONValue = [
+                "methodResponses": [
+                    [
+                        "Email/set",
+                        [
+                            "accountId": "d333333",
+                            "created": ["draft": ["id": "e9", "blobId": "b", "threadId": "t", "size": 1]],
+                        ],
+                        "c0",
+                    ],
+                    [
+                        "EmailSubmission/set",
+                        [
+                            "accountId": "d333333",
+                            "notCreated": ["send": ["type": "forbiddenToSend", "description": "Not allowed to send"]],
+                        ],
+                        "c1",
+                    ],
+                ],
+                "sessionState": "12a06551",
+            ]
+            return try JMAPCoding.encoder.encode(json)
+        }
+        let mail = service(transport)
+        let message = OutgoingMessage(
+            identityId: "i1", from: EmailAddress(email: "me@example.org"),
+            to: [EmailAddress(email: "you@example.org")], subject: "Hi", body: "Hello", replyingTo: "e1")
+        await #expect(throws: MailError.notSubmitted(reason: "Not allowed to send", draftId: "e9")) {
+            try await mail.send(message, replacingDraft: nil)
+        }
+        let requests = transport.requests.compactMap(SentRequest.init)
+        #expect(!requests.contains { request in request.calls.contains { $0.arguments["update"] != nil } })
+    }
+
+    @Test func splitsLargeChangesToTheServerLimit() async throws {
+        let transport = fixtureServer { sent in
+            let json: JSONValue = [
+                "methodResponses": [["Email/set", ["accountId": "d333333", "newState": "s1"], "c0"]],
+                "sessionState": "12a06551",
+            ]
+            return try JMAPCoding.encoder.encode(json)
+        }
+        let ids = (0..<501).map { "e\($0)" }
+        try await service(transport).setKeyword(Keyword.seen, to: true, on: ids)
+        let sets = transport.requests.compactMap(SentRequest.init).compactMap { $0.call("Email/set") }
+        #expect(sets.map { $0.arguments["update"]?.objectValue?.count ?? 0 } == [500, 1])
+    }
+
+    @Test func fetchesLongThreadsInBatches() async throws {
+        let ids = (0..<501).map { "e\($0)" }
+        let transport = fixtureServer { sent in
+            if sent.methodNames == ["Thread/get", "Email/get"] {
+                let json: JSONValue = [
+                    "methodResponses": [
+                        [
+                            "Thread/get",
+                            ["accountId": "d333333", "state": "s", "list": [["id": "t1", "emailIds": .strings(ids)]]],
+                            "c0",
+                        ],
+                        ["error", ["type": "requestTooLarge"], "c1"],
+                    ],
+                    "sessionState": "12a06551",
+                ]
+                return try JMAPCoding.encoder.encode(json)
+            }
+            // The batches: each Email/get gets back the emails it asked for.
+            let responses: [JSONValue] = sent.calls.map { call in
+                let list: [JSONValue] = (call.arguments["ids"]?.arrayValue ?? []).map { id in
+                    ["id": id, "threadId": "t1", "mailboxIds": ["a": true], "receivedAt": "2026-12-10T09:00:00Z"]
+                }
+                return [.string(call.name), ["accountId": "d333333", "state": "s", "list": .array(list)], .string(call.id)]
+            }
+            let json: JSONValue = ["methodResponses": .array(responses), "sessionState": "12a06551"]
+            return try JMAPCoding.encoder.encode(json)
+        }
+        let emails = try await service(transport).thread("t1")
+        #expect(emails.count == 501)
+        let batch = try #require(transport.requests.compactMap(SentRequest.init).last)
+        #expect(batch.methodNames == ["Email/get", "Email/get"])
+        #expect(batch.calls.map { $0.arguments["ids"]?.arrayValue?.count ?? 0 } == [500, 1])
     }
 
     @Test func listsAMailboxByThread() async throws {
@@ -396,4 +576,36 @@ final class CallLog: @unchecked Sendable {
     private var calls: [[String]] = []
     func append(_ names: [String]) { lock.withLock { calls.append(names) } }
     func count(of names: [String]) -> Int { lock.withLock { calls.filter { $0 == names }.count } }
+}
+
+@Suite("Drafts on the device")
+struct DraftOutboxTests {
+    @Test func keepsDraftsUntilCleared() throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let account = UUID()
+        let outbox = DraftOutbox(directory: directory, accountId: account)
+        #expect(outbox.load().isEmpty)
+        let message = OutgoingMessage(
+            from: EmailAddress(email: "me@example.org"), to: [EmailAddress(email: "you@example.org")],
+            subject: "离线写的", body: "正文",
+            attachments: [EmailBodyPart(blobId: "b1", size: 3, name: "a.pdf", type: "application/pdf")])
+        let draft = PendingDraft(message: message, replacing: "old")
+        try outbox.save([draft])
+        // The app started again: a new outbox finds it.
+        let reloaded = DraftOutbox(directory: directory, accountId: account).load()
+        #expect(reloaded.map(\.id) == [draft.id])
+        #expect(reloaded.first?.message == message)
+        #expect(reloaded.first?.replacing == "old")
+        try outbox.save([])
+        #expect(outbox.load().isEmpty)
+    }
+
+    @Test func readsMessagesSavedWithFewerFields() throws {
+        let json = #"{"from":{"email":"me@example.org"},"subject":"旧版本"}"#
+        let message = try JMAPCoding.decoder.decode(OutgoingMessage.self, from: Data(json.utf8))
+        #expect(message.subject == "旧版本")
+        #expect(message.to.isEmpty)
+        #expect(message.attachments.isEmpty)
+    }
 }

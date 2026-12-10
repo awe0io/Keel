@@ -6,7 +6,7 @@ struct MessageListView: View {
     let account: AccountModel
     let mailboxId: String
     @Binding var selection: String?
-    @Binding var opened: Email?
+    @Binding var opened: OpenedEmail?
     let compose: (ComposeRequest) -> Void
 
     @State private var query = ""
@@ -17,23 +17,38 @@ struct MessageListView: View {
     private var page: EmailPage? { results ?? account.page(mailboxId) }
     private var rows: [Email] { page?.emails ?? [] }
     private var isOutgoing: Bool { mailbox?.role == "sent" || mailbox?.role == "drafts" }
+    /// Drafts that have not reached the server yet, on top of Drafts.
+    private var pending: [PendingDraft] {
+        mailbox?.role == "drafts" && results == nil ? account.pendingDrafts.reversed() : []
+    }
 
     var body: some View {
         List(selection: $selection) {
-            ForEach(rows) { email in
-                MessageRow(
-                    email: email, threadCount: page?.threadCounts[email.threadId] ?? 1,
-                    showsRecipients: isOutgoing && results == nil
-                )
-                .tag(email.id)
-                .swipeActions(edge: .leading) { leadingActions(email) }
-                .swipeActions(edge: .trailing, allowsFullSwipe: true) { trailingActions(email) }
-                .contextMenu { menu(email) }
-                .onAppear {
-                    if results == nil, email.id == rows.last?.id {
-                        Task { await account.loadMore(mailboxId) }
+            if !pending.isEmpty {
+                Section("还没存到服务器") {
+                    ForEach(pending) { draft in
+                        Button {
+                            Feedback.selection()
+                            compose(
+                                ComposeRequest(
+                                    title: "草稿", message: draft.message, draftId: draft.replacing, pendingId: draft.id))
+                        } label: {
+                            PendingDraftRow(draft: draft)
+                        }
+                        .buttonStyle(.plain)
                     }
                 }
+            }
+            ForEach(rows) { email in
+                row(email)
+                    .swipeActions(edge: .leading) { leadingActions(email) }
+                    .swipeActions(edge: .trailing, allowsFullSwipe: true) { trailingActions(email) }
+                    .contextMenu { menu(email) }
+                    .onAppear {
+                        if results == nil, email.id == rows.last?.id {
+                            Task { await account.loadMore(mailboxId) }
+                        }
+                    }
             }
             if results == nil, page?.hasMore == true {
                 HStack {
@@ -59,8 +74,12 @@ struct MessageListView: View {
         }
         .onDisappear { account.endShowing(mailboxId) }
         .onChange(of: selection) {
-            opened = rows.first { $0.id == selection }
-            if opened != nil { Feedback.selection() }
+            guard let email = rows.first(where: { $0.id == selection }) else {
+                opened = nil
+                return
+            }
+            opened = OpenedEmail(email: email, mailboxId: context(email))
+            Feedback.selection()
         }
         .onChange(of: rows) {
             // The open email left this list (archived, deleted): close it.
@@ -104,7 +123,7 @@ struct MessageListView: View {
 
     @ViewBuilder
     private var emptyState: some View {
-        if rows.isEmpty, !account.isLoading(mailboxId), !isSearching {
+        if rows.isEmpty, pending.isEmpty, !account.isLoading(mailboxId), !isSearching {
             if results != nil {
                 EmptyState(title: "没有找到", systemImage: "magnifyingglass", detail: "换个关键词试试。")
             } else if page != nil {
@@ -131,10 +150,38 @@ struct MessageListView: View {
     }
 
     /// Where an action on this row applies: the list's mailbox, or for a
-    /// search result the mailbox the email is in.
+    /// search result a mailbox the email is in.
     private func context(_ email: Email) -> String {
-        if results == nil { return mailboxId }
+        if results == nil || email.isIn(mailboxId) { return mailboxId }
         return email.mailboxIds.keys.sorted().first ?? mailboxId
+    }
+
+    /// Drafts open in the composer, everything else in the reader.
+    @ViewBuilder
+    private func row(_ email: Email) -> some View {
+        let content = MessageRow(
+            email: email, threadCount: page?.threadCounts[email.threadId] ?? 1,
+            showsRecipients: isOutgoing && results == nil)
+        if email.isDraft {
+            Button {
+                Feedback.selection()
+                Task { await resume(email) }
+            } label: {
+                content.contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        } else {
+            content.tag(email.id)
+        }
+    }
+
+    private func resume(_ draft: Email) async {
+        do {
+            guard let full = try await account.fullEmail(draft.id) else { return }
+            compose(ComposeRequest(title: "草稿", message: account.resume(full), draftId: full.id))
+        } catch {
+            account.show(error)
+        }
     }
 
     private func afterAction() {
@@ -226,6 +273,34 @@ struct MessageListView: View {
         } label: {
             Label("删除", systemImage: "trash")
         }
+    }
+}
+
+/// A draft kept on the device until the server has it.
+private struct PendingDraftRow: View {
+    let draft: PendingDraft
+
+    var body: some View {
+        let names = draft.message.to.map(\.displayName)
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                Text(names.isEmpty ? "无收件人" : "发给 " + names.joined(separator: "、"))
+                    .lineLimit(1)
+                Spacer(minLength: 8)
+                Text(MailDateFormatter.listString(for: draft.savedAt))
+                    .font(.subheadline)
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+            }
+            Text(draft.message.subject.isEmpty ? "无主题" : draft.message.subject)
+                .font(.subheadline)
+                .lineLimit(1)
+        }
+        // Lines up with the text of the rows below (unread dot + spacing).
+        .padding(.leading, 18)
+        .padding(.vertical, 4)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
     }
 }
 

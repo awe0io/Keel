@@ -14,7 +14,7 @@ struct SessionTests {
         #expect(session.core.maxCallsInRequest == 16)
         #expect(session.core.maxObjectsInGet == 500)
         #expect(session.supports(Capability.submission))
-        #expect(session.supports(Capability.stalwart))
+        #expect(session.account("d333333", supports: Capability.stalwart))
     }
 
     @Test func anonymousSessionIsNotSignedIn() throws {
