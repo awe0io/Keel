@@ -480,7 +480,12 @@ struct SignInView: View {
             return
         }
         Feedback.success()
-        guard step == .email || step == .server else { return }
+        guard step == .email || step == .server else {
+            // Signing in again: the way the server offers now (its sign-in
+            // page may be gone, leaving the password).
+            step = model.usesPassword ? .password : .method
+            return
+        }
         justFound = true
         try? await Task.sleep(for: .milliseconds(reduceMotion ? 300 : 700))
         justFound = false
