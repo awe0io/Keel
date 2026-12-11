@@ -59,6 +59,22 @@ extension View {
     }
 }
 
+private struct HidesTabBarWhenCompact: ViewModifier {
+    @Environment(\.horizontalSizeClass) private var sizeClass
+
+    func body(content: Content) -> some View {
+        content.toolbar(sizeClass == .compact ? .hidden : .automatic, for: .tabBar)
+    }
+}
+
+extension View {
+    /// On iPhone the tabs stay on the first page of each; a list or a
+    /// message pushed over it has the screen's bottom to itself.
+    func hidesTabBarWhenCompact() -> some View {
+        modifier(HidesTabBarWhenCompact())
+    }
+}
+
 /// Glass shapes drawn together, so they render as one layer of glass.
 struct GlassGroup<Content: View>: View {
     var spacing: CGFloat = 4

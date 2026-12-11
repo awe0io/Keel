@@ -55,6 +55,9 @@ final class AccountModel {
     /// token sees mail only. Authorizing again turns the rest on.
     private(set) var needsManagementGrant = false
     private(set) var lastSync: Date?
+    /// Goes up whenever the server says mail changed, so pages that watch
+    /// mail of their own (the temporary address's) know to look again.
+    private(set) var mailChanges = 0
 
     /// Shown in place when the server cannot be reached.
     private(set) var connectionError: String?
@@ -298,6 +301,7 @@ final class AccountModel {
         if emailChanged {
             threadCache.removeAll()
             listsChanged = true
+            mailChanges += 1
         }
         // Pushes come in bursts: wait for a quiet moment, then refresh once
         // for everything that changed in between. Not cancelled midway, so a
@@ -412,6 +416,14 @@ final class AccountModel {
             loading.remove(mailboxId)
             await refreshList(mailboxId)
         }
+    }
+
+    /// Mail sent to one address since a moment, newest first.
+    func emails(to address: String, since date: Date) async throws -> [Email] {
+        guard let service else { throw NotConnected() }
+        // A minute's grace for the server's clock and this one disagreeing.
+        return try await service.emails(receivedSince: date.addingTimeInterval(-60))
+            .filter { TempMail.isAddressed($0, to: address) && !pendingDestroyThreads.contains($0.threadId) }
     }
 
     func search(_ text: String, position: Int = 0) async throws -> EmailPage {

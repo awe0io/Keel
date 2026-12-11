@@ -23,8 +23,6 @@ struct OpenedEmail: Equatable {
 /// Mailboxes → list → reader, three columns on iPad and a stack on iPhone.
 struct MailRootView: View {
     let account: AccountModel
-    @Environment(AppModel.self) private var app
-    @Environment(\.scenePhase) private var scenePhase
     @State private var selectedMailbox: String?
     @State private var selectedEmail: String?
     @State private var opened: OpenedEmail?
@@ -33,8 +31,6 @@ struct MailRootView: View {
     @State private var compactColumn: NavigationSplitViewColumn = .sidebar
     @State private var composing: ComposeRequest?
     @State private var showsSettings = false
-    /// This window, for the account's count of windows in the foreground.
-    @State private var sceneId = UUID()
 
     private var currentMailbox: String? { selectedMailbox ?? account.inbox?.id }
 
@@ -48,6 +44,7 @@ struct MailRootView: View {
                     compose: { composing = $0 }
                 )
                 .id(mailboxId)
+                .hidesTabBarWhenCompact()
             } else if let error = account.connectionError {
                 EmptyState(title: "连不上服务器", systemImage: "wifi.exclamationmark", detail: error)
             } else {
@@ -64,6 +61,7 @@ struct MailRootView: View {
                     }
                 )
                 .id(reading.email.threadId)
+                .hidesTabBarWhenCompact()
             } else {
                 EmptyState(title: "没有选中邮件", systemImage: "envelope")
             }
@@ -73,6 +71,47 @@ struct MailRootView: View {
         }
         .sheet(isPresented: $showsSettings) {
             SettingsView(account: account)
+        }
+        .onChange(of: selectedMailbox) {
+            selectedEmail = nil
+            opened = nil
+        }
+        .task(id: account.inbox?.id) {
+            // iPad lists the inbox beside the mailboxes. On iPhone a selected
+            // mailbox would push its list over them.
+            guard sizeClass == .regular else { return }
+            if selectedMailbox == nil, let inbox = account.inbox?.id { selectedMailbox = inbox }
+        }
+    }
+}
+
+enum AppTab: String {
+    case mail, temporary, masked
+}
+
+/// Mail, temporary addresses and masked addresses, a tab each. What keeps
+/// the account alive (push, badge, toasts) sits here, so it runs whichever
+/// tab the app opens on.
+struct AppTabsView: View {
+    let account: AccountModel
+    @Environment(AppModel.self) private var app
+    @Environment(\.scenePhase) private var scenePhase
+    /// Opens on mail every time.
+    @State private var tab = AppTab.mail
+    /// This window, for the account's count of windows in the foreground.
+    @State private var sceneId = UUID()
+
+    var body: some View {
+        TabView(selection: $tab) {
+            Tab("邮件", systemImage: "envelope", value: AppTab.mail) {
+                MailRootView(account: account)
+            }
+            Tab("临时邮箱", systemImage: "timer", value: AppTab.temporary) {
+                TempMailView(account: account)
+            }
+            Tab("隐藏地址", systemImage: "eye.slash", value: AppTab.masked) {
+                MaskedEmailsView(account: account)
+            }
         }
         .overlay(alignment: .top) {
             if let toast = account.toast {
@@ -86,16 +125,6 @@ struct MailRootView: View {
             account.setActive(phase == .active, scene: sceneId)
         }
         .onDisappear { account.setActive(false, scene: sceneId) }
-        .onChange(of: selectedMailbox) {
-            selectedEmail = nil
-            opened = nil
-        }
-        .task(id: account.inbox?.id) {
-            // iPad lists the inbox beside the mailboxes. On iPhone a selected
-            // mailbox would push its list over them.
-            guard sizeClass == .regular else { return }
-            if selectedMailbox == nil, let inbox = account.inbox?.id { selectedMailbox = inbox }
-        }
         .task(id: app.shouldRequestNotifications) {
             if app.shouldRequestNotifications {
                 await app.requestNotificationsAfterSignIn()

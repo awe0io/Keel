@@ -121,9 +121,13 @@ extension MailService {
         return MaskedEmail.sorted(try await client.send(builder).get(get).list, now: now)
     }
 
-    /// The server makes up the address. With `expiresAt` it is temporary.
-    public func createMaskedEmail(description: String, expiresAt: Date?) async throws -> MaskedEmail {
+    /// The server makes up the address, starting with `prefix` when given
+    /// (see `TempMail.randomPrefix`). With `expiresAt` it is temporary.
+    public func createMaskedEmail(
+        description: String, expiresAt: Date?, prefix: String? = nil
+    ) async throws -> MaskedEmail {
         var properties: [String: JSONValue] = [:]
+        if let prefix { properties["emailPrefix"] = .string(prefix) }
         let description = description.trimmingCharacters(in: .whitespacesAndNewlines)
         if !description.isEmpty { properties["description"] = .string(description) }
         if let expiresAt { properties["expiresAt"] = .string(JMAPCoding.formatDate(expiresAt)) }

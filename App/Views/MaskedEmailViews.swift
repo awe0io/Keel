@@ -2,82 +2,153 @@ import JMAP
 import KeelCore
 import SwiftUI
 
-/// How long a new masked address lasts. Lasting ones are for sites kept for
-/// years; temporary ones for a code or a one-off sign-up.
-enum MaskedLifetime: String, CaseIterable, Identifiable {
-    case forever, hour, day, week, month
+/// How long a new temporary address lasts: 15 minutes unless changed,
+/// enough for a sign-up code.
+enum TempLifetime: Int, CaseIterable, Identifiable {
+    case five = 5, ten = 10, fifteen = 15, half = 30, hour = 60, day = 1440
 
-    var id: String { rawValue }
+    static let storageKey = "tempMailMinutes"
+    static let standard = TempLifetime.fifteen
+
+    var id: Int { rawValue }
 
     var title: String {
         switch self {
-        case .forever: "不过期"
         case .hour: "1 小时"
         case .day: "1 天"
-        case .week: "7 天"
-        case .month: "30 天"
+        default: "\(rawValue) 分钟"
         }
     }
 
-    func expiry(from now: Date = Date()) -> Date? {
-        switch self {
-        case .forever: nil
-        case .hour: now.addingTimeInterval(3600)
-        case .day: now.addingTimeInterval(86_400)
-        case .week: now.addingTimeInterval(7 * 86_400)
-        case .month: now.addingTimeInterval(30 * 86_400)
-        }
+    func expiry(from now: Date = Date()) -> Date {
+        now.addingTimeInterval(TimeInterval(rawValue * 60))
     }
 }
 
 enum MaskedText {
-    /// "还剩 5 小时", or the day it ends when that is more than a week away.
+    /// "14:32" under an hour, "5:14:32" under a day, else "还剩 3 天".
+    static func countdown(until date: Date, now: Date = Date()) -> String {
+        let seconds = Int(date.timeIntervalSince(now).rounded(.up))
+        if seconds <= 0 { return "已过期" }
+        if seconds >= 86_400 { return "还剩 \(seconds / 86_400) 天" }
+        let h = seconds / 3600, m = seconds % 3600 / 60, s = seconds % 60
+        return h > 0
+            ? String(format: "%d:%02d:%02d", h, m, s)
+            : String(format: "%d:%02d", m, s)
+    }
+
+    /// "还剩 5 分钟", for a row that doesn't tick.
     static func remaining(until date: Date, now: Date = Date()) -> String {
         let seconds = date.timeIntervalSince(now)
         if seconds <= 0 { return "已过期" }
         if seconds < 3600 { return "还剩 \(max(1, Int(seconds / 60))) 分钟" }
         if seconds < 86_400 { return "还剩 \(Int(seconds / 3600)) 小时" }
-        if seconds < 7 * 86_400 { return "还剩 \(Int(seconds / 86_400)) 天" }
-        return deadline(date) + "到期"
-    }
-
-    /// "12月12日 20:30".
-    static func deadline(_ date: Date) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "zh_CN")
-        formatter.dateFormat = "M月d日 HH:mm"
-        return formatter.string(from: date)
+        return "还剩 \(Int(seconds / 86_400)) 天"
     }
 
     static func message(for error: Error) -> String {
         if case MailError.rejected(let rejection) = error, rejection.type == "overQuota" {
-            return "隐藏地址已经到上限了，删掉不用的再建。"
+            return "地址数量到服务器的上限了，删掉不用的再建。"
         }
         return error.localizedDescription
     }
 }
 
-/// Addresses that deliver here without showing the real one: lasting ones
-/// for sites, temporary ones that stop working after a while.
-struct MaskedEmailsView: View {
-    let service: MailService
-    @State private var addresses: [MaskedEmail]?
-    @State private var error: String?
-    @State private var creating: MaskedLifetime?
-    @State private var deleting: MaskedEmail?
-    @State private var copiedId: String?
-    /// Addresses whose switch is on its way to the server: one at a time,
-    /// so a quick on-off-on can't land out of order.
-    @State private var switching: Set<String> = []
-    /// Moves on by itself so a temporary address leaves its section and
-    /// counts down while the screen stays open.
-    @State private var now = Date()
+/// What a page built on Stalwart's management API shows before it can:
+/// connecting, a token that needs a second grant, or a server without it.
+struct ManagementGate<Content: View>: View {
+    let account: AccountModel
+    let feature: String
+    let systemImage: String
+    @ViewBuilder let content: (MailService) -> Content
+    @State private var granting = false
 
     var body: some View {
-        let all = addresses ?? []
-        let temporary = all.filter { $0.isTemporary && !$0.isExpired(at: now) }
-        let lasting = all.filter { !$0.isTemporary }
-        let expired = all.filter { $0.isExpired(at: now) }
+        if account.features.management, let service = account.service {
+            content(service)
+        } else if account.needsManagementGrant {
+            GeometryReader { proxy in
+                ContentUnavailableView {
+                    Label("要再授权一次", systemImage: systemImage)
+                } description: {
+                    Text("登录时 Keel 只请求了收发邮件的权限，\(feature)要完整的账号权限。")
+                } actions: {
+                    Button("再授权") { granting = true }
+                        .buttonStyle(.bordered)
+                        .buttonBorderShape(.capsule)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.top, proxy.size.height * 0.12)
+                .frame(maxHeight: .infinity, alignment: .top)
+            }
+            .sheet(isPresented: $granting) {
+                SignInView(existing: account.config, grantingManagement: true)
+            }
+        } else if account.service == nil {
+            if let error = account.connectionError {
+                EmptyState(title: "连不上服务器", systemImage: "wifi.exclamationmark", detail: error)
+            } else {
+                ProgressView()
+            }
+        } else {
+            EmptyState(title: "服务器没开放\(feature)", systemImage: systemImage, detail: "要 Stalwart 1.2 以上的服务器。")
+        }
+    }
+}
+
+// MARK: - Temporary addresses
+
+/// One tap makes a random address that stops working after a while; the
+/// mail sent to it, and the code in that mail, show up right below.
+struct TempMailView: View {
+    let account: AccountModel
+
+    var body: some View {
+        NavigationStack {
+            ManagementGate(account: account, feature: "临时邮箱", systemImage: "timer") { service in
+                TempMailPage(account: account, service: service)
+            }
+            .navigationTitle("临时邮箱")
+        }
+    }
+}
+
+private struct TempMailPage: View {
+    let account: AccountModel
+    let service: MailService
+    @AppStorage(TempLifetime.storageKey) private var minutes = TempLifetime.standard.rawValue
+    /// Temporary addresses, newest first; expired ones only until cleared.
+    @State private var addresses: [MaskedEmail]?
+    @State private var currentId: String?
+    @State private var mails: [Email] = []
+    @State private var error: String?
+    @State private var isMaking = false
+    @State private var copied: String?
+    @State private var reading: String?
+    @State private var composing: ComposeRequest?
+    /// The address whose mail has loaded once: a code after that is news.
+    @State private var loadedFor: String?
+    /// Bumped when the current address expires, to redraw the page.
+    @State private var expiredTick = 0
+
+    private var current: MaskedEmail? {
+        addresses?.first { $0.id == currentId } ?? addresses?.first
+    }
+
+    private var lifetime: TempLifetime { TempLifetime(rawValue: minutes) ?? .standard }
+
+    /// The newest code sent to the current address.
+    private var latestCode: (email: Email, code: String)? {
+        for email in mails {
+            if let code = VerificationCode.find(in: email) { return (email, code) }
+        }
+        return nil
+    }
+
+    var body: some View {
+        let _ = expiredTick
+        let now = Date()
+        let others = (addresses ?? []).filter { $0.id != current?.id && !$0.isExpired(at: now) }
         List {
             if let error {
                 Section {
@@ -85,47 +156,434 @@ struct MaskedEmailsView: View {
                         .listRowBackground(Color.red.opacity(0.12))
                 }
             }
-            if !temporary.isEmpty {
-                Section("临时地址") {
-                    ForEach(temporary) { row($0, now: now) }
+            Section {
+                card
+            }
+            Section {
+                Picker("有效期", selection: $minutes) {
+                    ForEach(TempLifetime.allCases) { option in
+                        Text(option.title).tag(option.rawValue)
+                    }
+                }
+                .pickerStyle(.menu)
+            } footer: {
+                Text("新地址能用多久。到期后发到那里的邮件会被退回，地址一小时后自动清掉。")
+            }
+            if let current {
+                Section("收到的邮件") {
+                    if mails.isEmpty {
+                        HStack(spacing: 12) {
+                            if !current.isExpired() { ProgressView() }
+                            Text(current.isExpired() ? "没有收到邮件" : "等邮件中，发到这个地址的会出现在这里")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        }
+                    } else {
+                        ForEach(mails, id: \.id) { mail in
+                            mailRow(mail)
+                        }
+                    }
                 }
             }
-            if !lasting.isEmpty {
-                Section("长期地址") {
-                    ForEach(lasting) { row($0, now: now) }
+            if !others.isEmpty {
+                Section("其他还能用的地址") {
+                    ForEach(others) { address in
+                        Button {
+                            Feedback.selection()
+                            currentId = address.id
+                            mails = []
+                        } label: {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(address.email)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                                    .foregroundStyle(Color.primary)
+                                if let expiresAt = address.expiresAt {
+                                    Text(MaskedText.remaining(until: expiresAt, now: now))
+                                        .font(.footnote)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .swipeActions {
+                            Button("作废", role: .destructive) { discard(address) }
+                        }
+                    }
                 }
             }
-            if !expired.isEmpty {
+        }
+        .toolbar {
+            if current != nil {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        Task { await make() }
+                    } label: {
+                        Label("换一个", systemImage: "arrow.clockwise")
+                    }
+                    .disabled(isMaking)
+                    .accessibilityIdentifier("new-temp-mail")
+                }
+            }
+        }
+        .overlay {
+            if addresses == nil && error == nil { ProgressView() }
+        }
+        .navigationDestination(item: $reading) { id in
+            if let mail = mails.first(where: { $0.id == id }) {
+                ThreadView(
+                    account: account, email: mail,
+                    mailboxId: mail.mailboxIds.first(where: \.value)?.key ?? account.inbox?.id ?? "",
+                    compose: { composing = $0 },
+                    close: { reading = nil })
+                .hidesTabBarWhenCompact()
+            }
+        }
+        .sheet(item: $composing) { request in
+            ComposeView(account: account, request: request)
+        }
+        .task { await load() }
+        .refreshable {
+            await load()
+            await loadMail()
+        }
+        .task(id: current?.id) {
+            // Pushes say when mail changes; this covers the moments without them.
+            while !Task.isCancelled {
+                await loadMail()
+                guard let current, !current.isExpired() else { return }
+                try? await Task.sleep(for: .seconds(8))
+            }
+        }
+        .task(id: current?.expiresAt) {
+            // Show the address as expired the moment it is.
+            guard let expiresAt = current?.expiresAt, expiresAt > Date() else { return }
+            try? await Task.sleep(for: .seconds(expiresAt.timeIntervalSinceNow + 0.5))
+            if !Task.isCancelled { expiredTick += 1 }
+        }
+        .onChange(of: account.mailChanges) {
+            Task { await loadMail() }
+        }
+    }
+
+    // MARK: Card
+
+    @ViewBuilder
+    private var card: some View {
+        if let current {
+            VStack(alignment: .leading, spacing: 14) {
+                Text(current.email)
+                    .font(.title3.weight(.semibold))
+                    .foregroundStyle(current.isExpired() ? Color.secondary : Color.primary)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("temp-mail-address")
+                countdown(current)
+                if let latest = latestCode, !current.isExpired() {
+                    codeBlock(latest.code)
+                }
+                if current.isExpired() {
+                    bigButton("生成新地址", systemImage: "plus") { Task { await make() } }
+                } else {
+                    bigButton(
+                        copied == current.email ? "已拷贝" : "拷贝地址",
+                        systemImage: copied == current.email ? "checkmark" : "doc.on.doc",
+                        prominent: latestCode == nil
+                    ) {
+                        copy(current.email)
+                    }
+                }
+            }
+            .padding(.vertical, 8)
+            .contextMenu {
+                Button {
+                    copy(current.email)
+                } label: {
+                    Label("拷贝地址", systemImage: "doc.on.doc")
+                }
+                Button(role: .destructive) {
+                    discard(current)
+                } label: {
+                    Label("作废这个地址", systemImage: "trash")
+                }
+            }
+        } else {
+            VStack(alignment: .leading, spacing: 14) {
+                Text("一个随机地址，拿去注册、收验证码，到期自动失效。对方看不到你的真实地址。")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                bigButton("生成临时邮箱", systemImage: "wand.and.stars") { Task { await make() } }
+                    .accessibilityIdentifier("make-temp-mail")
+            }
+            .padding(.vertical, 8)
+        }
+    }
+
+    private func countdown(_ address: MaskedEmail) -> some View {
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            let now = context.date
+            if let expiresAt = address.expiresAt {
+                let total = max(1, expiresAt.timeIntervalSince(address.createdAt ?? expiresAt.addingTimeInterval(-900)))
+                let left = max(0, expiresAt.timeIntervalSince(now))
+                let urgent = left < 60
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text(left > 0 ? "还能用" : "已过期，发到这里的邮件会被退回")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        if left > 0 {
+                            Text(MaskedText.countdown(until: expiresAt, now: now))
+                                .font(.subheadline.weight(.semibold))
+                                .monospacedDigit()
+                                .foregroundStyle(urgent ? Color.orange : Color.accentColor)
+                                .contentTransition(.numericText(countsDown: true))
+                        }
+                    }
+                    ProgressView(value: left, total: total)
+                        .tint(urgent ? .orange : .accentColor)
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel(left > 0 ? MaskedText.remaining(until: expiresAt, now: now) : "已过期")
+            }
+        }
+    }
+
+    /// The newest code, big, with its own button: the thing to copy now.
+    private func codeBlock(_ code: String) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("验证码")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                Text(code)
+                    .font(.system(size: 34, weight: .bold))
+                    .monospacedDigit()
+                    .textSelection(.enabled)
+                    .accessibilityIdentifier("temp-mail-code")
+            }
+            bigButton(
+                copied == code ? "已拷贝" : "拷贝验证码",
+                systemImage: copied == code ? "checkmark" : "doc.on.doc"
+            ) {
+                copy(code)
+            }
+        }
+        .transition(.opacity)
+    }
+
+    private func bigButton(
+        _ title: String, systemImage: String, prominent: Bool = true, action: @escaping () -> Void
+    ) -> some View {
+        Group {
+            if prominent {
+                Button(action: action) { buttonLabel(title, systemImage: systemImage) }
+                    .buttonStyle(.borderedProminent)
+            } else {
+                Button(action: action) { buttonLabel(title, systemImage: systemImage) }
+                    .buttonStyle(.bordered)
+            }
+        }
+        .buttonBorderShape(.capsule)
+        .disabled(isMaking)
+    }
+
+    private func buttonLabel(_ title: String, systemImage: String) -> some View {
+        ZStack {
+            Label(title, systemImage: systemImage).opacity(isMaking ? 0 : 1)
+            if isMaking { ProgressView() }
+        }
+        .font(.body.weight(.semibold))
+        .frame(maxWidth: .infinity, minHeight: 50)
+    }
+
+    // MARK: Mail
+
+    private func mailRow(_ mail: Email) -> some View {
+        let code = VerificationCode.find(in: mail)
+        return Button {
+            reading = mail.id
+        } label: {
+            HStack(alignment: .center, spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack {
+                        Text(mail.from?.first?.displayName ?? "未知发件人")
+                            .font(.body.weight(mail.isSeen ? .regular : .semibold))
+                            .lineLimit(1)
+                        Spacer()
+                        Text(MailDateFormatter.listString(for: mail.receivedAt))
+                            .font(.subheadline)
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                    }
+                    Text(mail.subject?.isEmpty == false ? mail.subject! : "无主题")
+                        .font(.subheadline)
+                        .lineLimit(1)
+                    if code == nil, let preview = mail.preview, !preview.isEmpty {
+                        Text(preview)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                    }
+                }
+                if let code {
+                    Button {
+                        copy(code)
+                    } label: {
+                        Text(copied == code ? "已拷贝" : code)
+                            .font(.subheadline.weight(.semibold))
+                            .monospacedDigit()
+                            .padding(.horizontal, 12)
+                            .frame(minHeight: 34)
+                            .background(Color.keelAccentSoft, in: Capsule())
+                            .foregroundStyle(Color.accentColor)
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel("拷贝验证码 \(code)")
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    // MARK: Actions
+
+    private func load() async {
+        do {
+            let all = try await service.maskedEmails()
+            let now = Date()
+            // Expired over an hour ago: nothing will arrive, and each one
+            // counts against the server's limit.
+            let stale = all.filter { $0.isTemporary && ($0.expiresAt ?? now) < now.addingTimeInterval(-3600) }
+            for address in stale { try? await service.destroyMaskedEmail(address.id) }
+            addresses = all
+                .filter { $0.isTemporary && !stale.contains($0) }
+                .sorted { ($0.createdAt ?? .distantPast) > ($1.createdAt ?? .distantPast) }
+            error = nil
+        } catch {
+            self.error = MaskedText.message(for: error)
+        }
+    }
+
+    private func loadMail() async {
+        guard let current else {
+            mails = []
+            return
+        }
+        let since = current.createdAt ?? (current.expiresAt ?? Date()).addingTimeInterval(-86_400)
+        guard let found = try? await account.emails(to: current.email, since: since),
+            current.id == self.current?.id
+        else { return }
+        let hadCode = latestCode?.code
+        withAnimation(Motion.standard) { mails = found }
+        if loadedFor == current.id, let code = latestCode?.code, code != hadCode {
+            Feedback.success()
+        }
+        loadedFor = current.id
+    }
+
+    private func make() async {
+        guard !isMaking else { return }
+        isMaking = true
+        defer { isMaking = false }
+        do {
+            let made = try await service.createMaskedEmail(
+                description: "临时邮箱", expiresAt: lifetime.expiry(), prefix: TempMail.randomPrefix())
+            withAnimation(Motion.standard) {
+                addresses = [made] + (addresses ?? [])
+                currentId = made.id
+                mails = []
+            }
+            error = nil
+            copy(made.email)
+        } catch {
+            Feedback.warning()
+            self.error = MaskedText.message(for: error)
+        }
+    }
+
+    private func discard(_ address: MaskedEmail) {
+        withAnimation(Motion.standard) {
+            addresses?.removeAll { $0.id == address.id }
+            if currentId == address.id {
+                currentId = nil
+                mails = []
+            }
+        }
+        Task {
+            do {
+                try await service.destroyMaskedEmail(address.id)
+            } catch {
+                await load()
+                self.error = MaskedText.message(for: error)
+            }
+        }
+    }
+
+    private func copy(_ text: String) {
+        UIPasteboard.general.string = text
+        Feedback.success()
+        copied = text
+        Task {
+            try? await Task.sleep(for: .seconds(1.5))
+            if copied == text { copied = nil }
+        }
+    }
+}
+
+// MARK: - Lasting addresses
+
+/// Addresses that deliver here without showing the real one, kept for the
+/// sites they were given to.
+struct MaskedEmailsView: View {
+    let account: AccountModel
+
+    var body: some View {
+        NavigationStack {
+            ManagementGate(account: account, feature: "隐藏地址", systemImage: "eye.slash") { service in
+                MaskedAddressList(service: service)
+            }
+            .navigationTitle("隐藏地址")
+        }
+    }
+}
+
+private struct MaskedAddressList: View {
+    let service: MailService
+    @State private var addresses: [MaskedEmail]?
+    @State private var error: String?
+    @State private var creating = false
+    @State private var deleting: MaskedEmail?
+    @State private var copiedId: String?
+    /// Addresses whose switch is on its way to the server: one at a time,
+    /// so a quick on-off-on can't land out of order.
+    @State private var switching: Set<String> = []
+
+    var body: some View {
+        let all = addresses ?? []
+        List {
+            if let error {
                 Section {
-                    ForEach(expired) { row($0, now: now) }
-                } header: {
-                    Text("已过期")
-                } footer: {
-                    Text("过期的地址不再收信，可以删掉。")
+                    StatusCard(color: .red, title: "出错了", detail: error)
+                        .listRowBackground(Color.red.opacity(0.12))
                 }
             }
             if !all.isEmpty {
                 Section {
+                    ForEach(all) { row($0) }
                 } footer: {
-                    Text("发到这些地址的邮件都进你的收件箱，对方看不到你的真实地址。轻点拷贝地址；不想再收就停用或删除。")
+                    Text("发到这些地址的邮件都进你的收件箱，对方看不到你的真实地址。轻点拷贝；不想再收就停用或删除。")
                 }
             }
         }
-        .navigationTitle("隐藏邮件地址")
-        .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                Menu {
-                    Button {
-                        creating = .forever
-                    } label: {
-                        Label("长期地址", systemImage: "envelope.badge.shield.half.filled")
-                    }
-                    Button {
-                        creating = .day
-                    } label: {
-                        Label("临时地址", systemImage: "timer")
-                    }
+                Button {
+                    creating = true
                 } label: {
                     Label("新建地址", systemImage: "plus")
                 }
@@ -137,7 +595,7 @@ struct MaskedEmailsView: View {
                 ProgressView()
             } else if addresses?.isEmpty == true && error == nil {
                 EmptyState(
-                    title: "还没有隐藏地址", systemImage: "envelope.badge.shield.half.filled",
+                    title: "还没有隐藏地址", systemImage: "eye.slash",
                     detail: "注册网站时用它代替真实地址，不想收了就停用。点右上角的 + 新建。")
             }
         }
@@ -147,30 +605,23 @@ struct MaskedEmailsView: View {
         ) { address in
             Button("删除 \(address.email)", role: .destructive) { delete(address) }
         }
-        .sheet(item: $creating, onDismiss: { Task { await load() } }) { lifetime in
-            NewMaskedEmailView(service: service, lifetime: lifetime)
+        .sheet(isPresented: $creating, onDismiss: { Task { await load() } }) {
+            NewMaskedEmailView(service: service)
         }
         .task { await load() }
-        .task {
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(15))
-                now = Date()
-            }
-        }
         .refreshable { await load() }
     }
 
-    private func row(_ address: MaskedEmail, now: Date) -> some View {
-        let works = address.enable && !address.isExpired(at: now)
-        return Button {
+    private func row(_ address: MaskedEmail) -> some View {
+        Button {
             copy(address)
         } label: {
             VStack(alignment: .leading, spacing: 2) {
                 Text(address.email)
-                    .foregroundStyle(works ? Color.primary : Color.secondary)
+                    .foregroundStyle(address.enable ? Color.primary : Color.secondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                Text(detail(address, now: now))
+                Text(detail(address))
                     .font(.footnote)
                     .foregroundStyle(copiedId == address.id ? Color.accentColor : Color.secondary)
                     .lineLimit(1)
@@ -182,11 +633,9 @@ struct MaskedEmailsView: View {
         .accessibilityHint("轻点拷贝地址")
         .swipeActions {
             Button("删除", role: .destructive) { deleting = address }
-            if !address.isExpired(at: now) {
-                Button(address.enable ? "停用" : "启用") { setEnabled(!address.enable, address) }
-                    .tint(address.enable ? .orange : .green)
-                    .disabled(switching.contains(address.id))
-            }
+            Button(address.enable ? "停用" : "启用") { setEnabled(!address.enable, address) }
+                .tint(address.enable ? .orange : .green)
+                .disabled(switching.contains(address.id))
         }
         .contextMenu {
             Button {
@@ -194,14 +643,12 @@ struct MaskedEmailsView: View {
             } label: {
                 Label("拷贝地址", systemImage: "doc.on.doc")
             }
-            if !address.isExpired(at: now) {
-                Button {
-                    setEnabled(!address.enable, address)
-                } label: {
-                    Label(address.enable ? "停用" : "启用", systemImage: address.enable ? "pause.circle" : "play.circle")
-                }
-                .disabled(switching.contains(address.id))
+            Button {
+                setEnabled(!address.enable, address)
+            } label: {
+                Label(address.enable ? "停用" : "启用", systemImage: address.enable ? "pause.circle" : "play.circle")
             }
+            .disabled(switching.contains(address.id))
             Button(role: .destructive) {
                 deleting = address
             } label: {
@@ -210,23 +657,17 @@ struct MaskedEmailsView: View {
         }
     }
 
-    private func detail(_ address: MaskedEmail, now: Date) -> String {
+    private func detail(_ address: MaskedEmail) -> String {
         if copiedId == address.id { return "已拷贝" }
         var parts = [address.description?.isEmpty == false ? address.description! : "未写用途"]
-        if address.isExpired(at: now) {
-            parts.append("已过期")
-        } else if !address.enable {
-            parts.append("已停用")
-        } else if let expiresAt = address.expiresAt {
-            parts.append(MaskedText.remaining(until: expiresAt, now: now))
-        }
+        if !address.enable { parts.append("已停用") }
         return parts.joined(separator: " · ")
     }
 
     private func load() async {
-        now = Date()
         do {
-            addresses = try await service.maskedEmails()
+            // Temporary ones live on their own tab.
+            addresses = try await service.maskedEmails().filter { !$0.isTemporary }
             error = nil
         } catch {
             self.error = MaskedText.message(for: error)
@@ -276,11 +717,9 @@ struct MaskedEmailsView: View {
     }
 }
 
-/// What a new address is for and how long it lasts, then the address,
-/// already copied.
+/// What a new lasting address is for, then the address, already copied.
 private struct NewMaskedEmailView: View {
     let service: MailService
-    @State var lifetime: MaskedLifetime
     @State private var purpose = ""
     @State private var made: MaskedEmail?
     @State private var isWorking = false
@@ -312,11 +751,7 @@ private struct NewMaskedEmailView: View {
                     } header: {
                         Text(made.description ?? "新地址")
                     } footer: {
-                        if let expiresAt = made.expiresAt {
-                            Text("\(MaskedText.deadline(expiresAt)) 自动失效，之后发到这里的邮件会被退回。")
-                        } else {
-                            Text("发到这里的邮件都进你的收件箱。不想再收就在列表里停用或删除。")
-                        }
+                        Text("发到这里的邮件都进你的收件箱。不想再收就在列表里停用或删除。")
                     }
                 } else {
                     Section {
@@ -324,17 +759,8 @@ private struct NewMaskedEmailView: View {
                             .focused($focused)
                             .submitLabel(.done)
                             .onSubmit { Task { await create() } }
-                        Picker("有效期", selection: $lifetime) {
-                            ForEach(MaskedLifetime.allCases) { option in
-                                Text(option.title).tag(option)
-                            }
-                        }
-                        .pickerStyle(.menu)
                     } footer: {
-                        Text(
-                            lifetime == .forever
-                                ? "长期有效，适合注册要一直用的网站。用途只有你自己看得到。"
-                                : "到期自动失效，适合收一次验证码。用途只有你自己看得到。")
+                        Text("长期有效，适合注册要一直用的网站。用途只有你自己看得到。")
                     }
                     Section {
                         Button {
@@ -356,7 +782,7 @@ private struct NewMaskedEmailView: View {
                     }
                 }
             }
-            .navigationTitle(lifetime == .forever ? "新建长期地址" : "新建临时地址")
+            .navigationTitle("新建隐藏地址")
             .navigationBarTitleDisplayMode(.inline)
             .onAppear { focused = true }
         }
@@ -368,7 +794,7 @@ private struct NewMaskedEmailView: View {
         isWorking = true
         defer { isWorking = false }
         do {
-            let address = try await service.createMaskedEmail(description: purpose, expiresAt: lifetime.expiry())
+            let address = try await service.createMaskedEmail(description: purpose, expiresAt: nil)
             made = address
             error = nil
             copy(address)

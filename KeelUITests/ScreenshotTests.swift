@@ -22,6 +22,7 @@ final class ScreenshotTests: XCTestCase {
     func testScreens() {
         for appearance in appearances { inbox(appearance) }
         for appearance in appearances { mailboxesAndSettings(appearance) }
+        for appearance in appearances { addresses(appearance) }
         for appearance in appearances { signIn(appearance) }
         // From here on, opening mail changes what is unread.
         for appearance in appearances { message(appearance) }
@@ -77,6 +78,23 @@ final class ScreenshotTests: XCTestCase {
         wait(for: app.navigationBars["设置"], "settings", in: appearance)
         settle()
         capture("3-settings", appearance)
+    }
+
+    /// The tabs beside mail: the demo account's temporary address with the
+    /// code sent to it, then its lasting masked addresses.
+    private func addresses(_ appearance: String) {
+        let app = launch(appearance)
+        let temporary = tab(app, "临时邮箱")
+        wait(for: temporary, "the tabs", in: appearance)
+        temporary.tap()
+        wait(for: app.staticTexts["temp-mail-code"], "the temporary address", in: appearance)
+        XCTAssertEqual(app.staticTexts["temp-mail-code"].label, "482913")
+        settle()
+        capture("8-temp-mail", appearance)
+        tab(app, "隐藏地址").tap()
+        wait(for: row(app, "论坛注册"), "the masked addresses", in: appearance)
+        settle()
+        capture("9-masked", appearance)
     }
 
     /// Welcome screen first, then one question at a time: the address (checked
@@ -181,6 +199,12 @@ final class ScreenshotTests: XCTestCase {
     private func row(_ app: XCUIApplication, _ text: String) -> XCUIElement {
         app.collectionViews.descendants(matching: .any)
             .matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
+    }
+
+    /// A tab: in the tab bar along the bottom on iPhone, at the top on iPad.
+    private func tab(_ app: XCUIApplication, _ name: String) -> XCUIElement {
+        let inBar = app.tabBars.buttons[name].firstMatch
+        return inBar.exists ? inBar : app.buttons[name].firstMatch
     }
 
     /// iPad: the sidebar button, unless the sidebar is already showing.

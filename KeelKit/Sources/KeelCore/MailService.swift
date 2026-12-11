@@ -236,6 +236,31 @@ public actor MailService {
         return try await query(filter: .object(filter), position: position, limit: limit)
     }
 
+    /// Every email received since `date`, newest first, each on its own
+    /// (not one per thread), from all mailboxes: a temporary address's mail
+    /// may land in junk. Filtered on the date alone, which the server knows
+    /// at once; its full-text index of recipients lags behind delivery.
+    public func emails(receivedSince date: Date, limit: Int = 50) async throws -> [Email] {
+        var builder = RequestBuilder()
+        let query = builder.call(
+            "Email/query",
+            [
+                "accountId": .string(accountId),
+                "filter": ["after": .string(JMAPCoding.formatDate(date))],
+                "sort": [["property": "receivedAt", "isAscending": false]],
+                "limit": .int(limit),
+            ],
+            as: QueryResponse.self)
+        let get = builder.call(
+            "Email/get",
+            Args.get(accountId: accountId, idsFrom: query.reference("/ids"), properties: Email.listProperties),
+            as: GetResponse<Email>.self)
+        let response = try await client.send(builder)
+        let order = try response.get(query).ids
+        let byId = Dictionary(try response.get(get).list.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        return order.compactMap { byId[$0] }
+    }
+
     private func query(filter: JSONValue, position: Int, limit: Int) async throws -> EmailPage {
         var builder = RequestBuilder()
         let query = builder.call(

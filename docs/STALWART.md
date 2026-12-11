@@ -101,6 +101,14 @@ Keel 的“标记为垃圾邮件”= 移进 Junk 并加 `$junk`；“不是垃�
 - 普通用户还能用 `x:AccountSettings`（`description`、`locale`）和 `x:AccountPassword`（改密码，含两步验证 `otpAuth`），Keel 暂时没用。
 - 自动回复用标准的 `VacationResponse`（RFC 8621 §8），单例 id `singleton`，`toDate` 不含当时：选“到 12 月 20 日结束”就存 21 日 0 点。
 
+## 隐藏地址（`x:MaskedEmail`，1.2.4 实测）
+
+- 普通用户的默认角色就能增删改查自己的。每人能建几个由 `x:Email` 单例的 `maxMaskedAddresses` 决定（默认 5），超了 `notCreated` 的 `type` 是 `overQuota`。
+- 地址由服务器生成：不给 `emailPrefix` 是 `16 位随机.24 位随机@域名`；给了是 `前缀.24 位随机@域名`，后面那段去不掉。前缀只收小写字母、数字和 `_`（带 `.`、`-` 或大写报 `invalidProperties`）。
+- `create` 的回应只有 `id` 和 `email`；`get` 把没设的字段写成 `null`。`expiresAt` 建了就不能改。
+- 过期的地址服务器不删，还占名额，客户端自己清。
+- 投到隐藏地址的邮件进收件人自己的邮箱，`To` 是隐藏地址。按 `to` 过滤的 `Email/query` 走全文索引，刚收到的信要过一阵才搜得到；要马上看到，按 `after`（收信时间）查再在本地比对收件人。
+
 ## 本地临时服务器
 
 `scripts/dev-stalwart.sh start` 用恢复模式起一个 Stalwart：
