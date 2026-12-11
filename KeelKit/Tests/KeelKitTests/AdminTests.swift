@@ -381,7 +381,7 @@ struct AdminSelfTests {
     }
 
     @Test func locksItsOwnRights() {
-        #expect(me.lockedFields("x:Account", id: "c") == ["roles", "permissions", "memberGroupIds"])
+        #expect(me.lockedFields("x:Account", id: "c") == ["roles", "permissions", "memberGroupIds", "domainId"])
         #expect(me.lockedFields("x:Account", id: "d") == ["roles", "permissions"])
         #expect(me.lockedFields("x:Role", id: "b").contains("enabledPermissions"))
         #expect(me.lockedFields("x:Account", id: "b").isEmpty)

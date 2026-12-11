@@ -87,11 +87,12 @@ public struct AdminSelf: Sendable, Equatable {
     }
 
     /// Fields shown but not changed from Keel: what gives this item's
-    /// rights to the signed-in account.
+    /// rights to the signed-in account. The account's own domain is one:
+    /// moved, the new domain wouldn't be protected until the admin reloads.
     public func lockedFields(_ objectName: String, id: String) -> Set<String> {
         switch objectName {
         case "x:Account" where id == accountId:
-            return ["roles", "permissions", "memberGroupIds"]
+            return ["roles", "permissions", "memberGroupIds", "domainId"]
         case "x:Account" where groupIds.contains(id):
             return ["roles", "permissions"]
         case "x:Role" where roleIds.contains(id):
@@ -102,7 +103,7 @@ public struct AdminSelf: Sendable, Equatable {
     }
 
     /// The footer under locked fields.
-    public static let lockedNote = "你自己的角色和权限要用网页后台或别的管理员账号改，免得把自己锁在外面。"
+    public static let lockedNote = "你自己的域名、角色和权限要用网页后台或别的管理员账号改，免得把自己锁在外面。"
 
     /// `{"b": true}`, or a plain list.
     private static func ids(_ value: JSONValue?) -> Set<String> {
