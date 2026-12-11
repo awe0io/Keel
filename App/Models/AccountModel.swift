@@ -473,6 +473,13 @@ final class AccountModel {
         return found
     }
 
+    /// For requests made outside this model (the temporary addresses'):
+    /// a rejection stops everything, as one here does, before asking again
+    /// with rejected credentials gets the address banned.
+    func noteFailure(_ error: Error) {
+        if case JMAPError.unauthorized = error { needsSignIn = true }
+    }
+
     /// The code in an email's whole text, for one whose preview cut it off.
     /// Throws when the mail couldn't be read, so it can be tried again;
     /// nil means it was read and holds no code.

@@ -41,8 +41,9 @@ final class TempMailStore {
         self.account = account
     }
 
+    /// Nil once the credentials were rejected: nothing more is asked.
     private var service: MailService? {
-        account.features.management ? account.service : nil
+        account.features.management && !account.needsSignIn ? account.service : nil
     }
 
     var live: [MaskedEmail] {
@@ -101,6 +102,7 @@ final class TempMailStore {
             }
             error = nil
         } catch {
+            account.noteFailure(error)
             self.error = MaskedText.message(for: error)
         }
     }
@@ -139,11 +141,16 @@ final class TempMailStore {
     }
 
     /// A code past the 256 characters of the preview: read the whole text
-    /// of the newest few mails that had none, once each.
+    /// of the newest few mails to each address that had none, once each.
+    /// Per address, so a busy one doesn't keep another's code hidden.
     private func findCodesInBodies() async {
-        let unread = mails.prefix(8).filter {
-            VerificationCode.find(in: $0) == nil && !bodyChecked.contains($0.id)
+        var seen: Set<String> = []
+        let unread = (addresses ?? []).flatMap { address in
+            mails(for: address).prefix(3).filter {
+                VerificationCode.find(in: $0) == nil && !bodyChecked.contains($0.id)
+            }
         }
+        .filter { seen.insert($0.id).inserted }
         for mail in unread {
             let code: String?
             do {
@@ -190,6 +197,7 @@ final class TempMailStore {
             error = nil
             copy(new.email)
         } catch {
+            account.noteFailure(error)
             Feedback.warning()
             self.error = MaskedText.message(for: error)
         }
@@ -206,6 +214,7 @@ final class TempMailStore {
                 try await service.destroyMaskedEmail(address.id)
             } catch {
                 // Still there: show it again, and why.
+                account.noteFailure(error)
                 discarded.remove(address.id)
                 await load()
                 self.error = MaskedText.message(for: error)
