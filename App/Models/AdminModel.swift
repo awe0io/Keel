@@ -24,6 +24,8 @@ final class AdminModel {
     let account: AccountModel
     let mail: MailService
     private(set) var access: AdminAccess?
+    /// What the signed-in account's rights stand on, kept out of reach.
+    private(set) var me: AdminSelf?
     private(set) var error: String?
     private(set) var isLoading = false
     /// `"x:Domain#b"` → `"example.com"`.
@@ -54,11 +56,31 @@ final class AdminModel {
         do {
             async let schema = AdminSchemaStore.shared.schema(using: service.client)
             async let account = service.accountInfo()
-            access = AdminAccess(schema: try await schema, account: try await account)
+            async let me = ownAccount()
+            let loaded = AdminAccess(schema: try await schema, account: try await account)
+            // Before anything shows: nothing is deletable until it is known
+            // what the account stands on.
+            self.me = await me
+            access = loaded
             error = nil
         } catch {
             self.error = error.localizedDescription
         }
+    }
+
+    /// Not readable (an account that can't list accounts, the recovery
+    /// admin): the account itself is still protected.
+    private func ownAccount() async -> AdminSelf {
+        await AdminSelf.load(accountId: service.accountId, using: service)
+    }
+
+    /// Why this item can't be deleted here; nil when it can.
+    func protection(_ objectName: String, id: String) -> String? {
+        (me ?? AdminSelf(accountId: service.accountId)).protection(objectName, id: id)
+    }
+
+    func lockedFields(_ objectName: String, id: String) -> Set<String> {
+        (me ?? AdminSelf(accountId: service.accountId)).lockedFields(objectName, id: id)
     }
 
     // MARK: Names for ids

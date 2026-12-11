@@ -337,3 +337,60 @@ struct AdminSchemaStoreTests {
         #expect(AdminSchemaStore.cacheKey("/api/schema/../../x") == "x")
     }
 }
+
+@Suite("Admin self-protection")
+struct AdminSelfTests {
+    /// Account "c" in domain "b" and group "d", with role "b".
+    private let me = AdminSelf(accountId: "c", domainId: "b", roleIds: ["b"], groupIds: ["d"])
+
+    /// As 1.2.4 returns them, read the way Keel reads them: the account,
+    /// its groups, the roles, the roles those extend
+    /// (`scripts/capture-fixtures.py admin_self`). The user has role "d" and
+    /// is in group "c", whose role "c" extends role "b".
+    @Test func readsWhatTheAccountStandsOn() throws {
+        let fixture = try JMAPCoding.decoder.decode(JSONValue.self, from: Fixture.data("admin_self.json"))
+        func list(_ key: String) -> [JSONValue] {
+            fixture[key]?["methodResponses"]?.arrayValue?.first?.arrayValue?[1]["list"]?.arrayValue ?? []
+        }
+        let account = try #require(list("account").first)
+        var me = AdminSelf(accountId: try #require(account["id"]?.stringValue), account: account)
+        #expect(me == AdminSelf(accountId: "d", domainId: "b", roleIds: ["d"], groupIds: ["c"]))
+        for group in list("groups") { me.include(group: group) }
+        #expect(me.roleIds == ["c", "d"])
+        #expect(me.include(roles: list("roles")) == ["b"])
+        #expect(me.include(roles: list("extended")).isEmpty)
+        #expect(me.roleIds == ["b", "c", "d"])
+
+        // A built-in role names no role objects.
+        let user = try #require(list("builtin").first)
+        #expect(user["roles"]?["@type"]?.stringValue == "User")
+        #expect(AdminSelf(accountId: "b", account: user).roleIds.isEmpty)
+        // The recovery admin has no account of its own.
+        #expect(AdminSelf(accountId: "d333333", account: nil) == AdminSelf(accountId: "d333333"))
+    }
+
+    @Test func keepsItsFoundationsFromBeingDeleted() {
+        #expect(me.protection("x:Account", id: "c") != nil)
+        #expect(me.protection("x:Account", id: "d") != nil)
+        #expect(me.protection("x:Domain", id: "b") != nil)
+        #expect(me.protection("x:Role", id: "b") != nil)
+        // Ids are per object: another account "b" is fair game.
+        #expect(me.protection("x:Account", id: "b") == nil)
+        #expect(me.protection("x:Domain", id: "c") == nil)
+        #expect(me.protection("x:MailingList", id: "c") == nil)
+    }
+
+    @Test func locksItsOwnRights() {
+        #expect(me.lockedFields("x:Account", id: "c") == ["roles", "permissions", "memberGroupIds", "domainId"])
+        #expect(me.lockedFields("x:Account", id: "d") == ["roles", "permissions"])
+        #expect(me.lockedFields("x:Role", id: "b").contains("enabledPermissions"))
+        #expect(me.lockedFields("x:Account", id: "b").isEmpty)
+        // Each locked name is a real field.
+        for name in me.lockedFields("x:Account", id: "c") {
+            #expect(schema.fields["x:UserAccount"]?.properties[name] != nil, "\(name)")
+        }
+        for name in me.lockedFields("x:Role", id: "b") {
+            #expect(schema.fields["x:Role"]?.properties[name] != nil, "\(name)")
+        }
+    }
+}

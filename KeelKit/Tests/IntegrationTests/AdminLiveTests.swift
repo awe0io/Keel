@@ -100,4 +100,51 @@ struct AdminUserLiveTests {
         #expect(access.navigation().map(\.name) == ["Account"])
         #expect(access.isVisible("x:ApiKey"))
     }
+
+    /// Keel keeps an admin from deleting or demoting the account it signed
+    /// in with, found by id: the session's account id is its `x:Account` id.
+    @Test func sharesItsIdWithItsAdminAccount() async throws {
+        let mine = try #require(try await LiveServer.userClient().fetchSession().mailAccountId)
+        let client = LiveServer.client()
+        let session = try await client.fetchSession()
+        let admin = AdminService(client: client, accountId: try #require(session.mailAccountId))
+        let accounts = try await admin.get("x:Account", ids: [mine], properties: ["name"])
+        let name = try #require(LiveServer.user?.0.split(separator: "@").first.map(String.init))
+        #expect(accounts.first?["name"]?.stringValue == name)
+    }
+
+    /// Rights can come through a group's role and the roles it extends:
+    /// those are protected too.
+    @Test func followsRolesThroughGroupsAndRoles() async throws {
+        let client = LiveServer.client()
+        let session = try await client.fetchSession()
+        let admin = AdminService(client: client, accountId: try #require(session.mailAccountId))
+        let lin = try #require(try await LiveServer.userClient().fetchSession().mailAccountId)
+        let domain = try #require(
+            try await admin.get("x:Account", ids: [lin], properties: ["domainId"]).first?["domainId"]?.stringValue)
+        let suffix = UUID().uuidString.prefix(6).lowercased()
+
+        let base = try #require(try await admin.create("x:Role", ["description": "base"])["id"]?.stringValue)
+        let ops = try #require(
+            try await admin.create("x:Role", ["description": "ops", "roleIds": [base: true]])["id"]?.stringValue)
+        let group = try #require(
+            try await admin.create("x:Account", [
+                "@type": "Group", "name": .string("ops-\(suffix)"), "domainId": .string(domain),
+                "roles": ["@type": "Custom", "roleIds": [ops: true]],
+            ])["id"]?.stringValue)
+        let user = try #require(
+            try await admin.create("x:Account", [
+                "@type": "User", "name": .string("chief-\(suffix)"), "domainId": .string(domain),
+                "memberGroupIds": [group: true],
+            ])["id"]?.stringValue)
+
+        let me = await AdminSelf.load(accountId: user, using: admin)
+        #expect(me.domainId == domain)
+        #expect(me.groupIds == [group])
+        #expect(me.roleIds == [ops, base])
+        #expect(me.protection("x:Role", id: base) != nil)
+
+        try await admin.destroy("x:Account", ids: [user, group])
+        try await admin.destroy("x:Role", ids: [ops, base])
+    }
 }
