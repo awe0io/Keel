@@ -549,21 +549,9 @@ struct MailServiceTests {
     @Test func aRetryFindsTheMessageAlreadySent() async throws {
         let transport = fixtureServer { sent in
             if sent.methodNames == ["Mailbox/get"] { return try renumbered("mailbox_get.json") }
-            if sent.methodNames == ["Email/query", "Email/get"] {
-                let json: JSONValue = [
-                    "methodResponses": [
-                        ["Email/query", ["accountId": "d333333", "queryState": "q", "canCalculateChanges": false,
-                                         "position": 0, "ids": ["e9", "e8", "e7"]], "c0"],
-                        ["Email/get", ["accountId": "d333333", "state": "s", "notFound": [], "list": [
-                            ["id": "e9", "mailboxIds": ["e": true], "messageId": ["abc@example.org"]],
-                            ["id": "e8", "mailboxIds": ["d": true], "messageId": ["abc@example.org"]],
-                            ["id": "e7", "mailboxIds": ["e": true], "messageId": ["other@example.org"]],
-                        ]], "c1"],
-                    ],
-                    "sessionState": "12a06551",
-                ]
-                return try JMAPCoding.encoder.encode(json)
-            }
+            // Captured: sent with this Message-ID, a copy of it left in
+            // Drafts, and an unrelated draft (`capture-fixtures.py sent_lookup`).
+            if sent.methodNames == ["Email/query", "Email/get"] { return try renumbered("email_sent_lookup.json") }
             let json: JSONValue = [
                 "methodResponses": [["Email/set", ["accountId": "d333333"], "c0"]], "sessionState": "12a06551",
             ]
@@ -572,14 +560,14 @@ struct MailServiceTests {
         var message = OutgoingMessage(
             identityId: "i1", from: EmailAddress(email: "me@example.org"),
             to: [EmailAddress(email: "you@example.org")], subject: "Hi", body: "Hello", replyingTo: "e1")
-        message.messageId = "abc@example.org"
+        message.messageId = "retry-1@keel.test"
         let outcome = try await service(transport).send(message, replacingDraft: "old", mayHaveSent: true)
         #expect(outcome == .alreadySent)
         let requests = transport.requests.compactMap(SentRequest.init)
         #expect(!requests.contains { $0.call("EmailSubmission/set") != nil })
         let followUp = try #require(requests.last)
         #expect(followUp.calls.first?.arguments["update"]?["e1"]?["keywords/$answered"] == .bool(true))
-        #expect(followUp.calls.first?.arguments["destroy"] == ["old", "e8"])
+        #expect(followUp.calls.first?.arguments["destroy"] == ["old", "eaaaaab"])
     }
 
     @Test func theMessageIdTravelsWithTheMessage() {

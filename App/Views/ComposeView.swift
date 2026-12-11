@@ -16,8 +16,9 @@ struct ComposeView: View {
     @State private var draftId: String?
     @State private var isSending = false
     @State private var didSend = false
-    /// A try ended without the server's answer: it may have gone out.
-    @State private var mayHaveSent = false
+    /// The last try, when it ended without the server's answer: it may
+    /// have gone out.
+    @State private var unanswered: OutgoingMessage?
     @State private var error: String?
     @FocusState private var focus: Field?
     @Environment(\.dismiss) private var dismiss
@@ -244,12 +245,27 @@ struct ComposeView: View {
         // Fixed before the first try, so a retry can tell whether that one
         // went out after all.
         if message.messageId == nil { message.messageId = OutgoingMessage.newMessageId(from: message.from) }
+        let attempt = current
         do {
-            try await account.send(current, replacingDraft: draftId, pending: pendingId, mayHaveSent: mayHaveSent)
+            let outcome = try await account.send(
+                attempt, replacingDraft: draftId, pending: pendingId, mayHaveSent: unanswered != nil)
+            if outcome == .alreadySent, let earlier = unanswered, earlier != attempt {
+                // The version before the edits went out; the edits did not.
+                // They stay here, as a new message, for the user to send.
+                unanswered = nil
+                draftId = nil
+                message.messageId = OutgoingMessage.newMessageId(from: message.from)
+                Feedback.warning()
+                self.error = "改动之前的那一版其实已经发出去了。要把改过的这一版也发出去，再点一次发送。"
+                return
+            }
+            if outcome == .alreadySent { account.toast = Toast(message: "刚才那次其实已经发出去了，没有再发一遍") }
             didSend = true
             dismiss()
         } catch {
-            if MailService.mayHaveSent(after: error) { mayHaveSent = true }
+            // Kept from the first unanswered try: that is the one that may
+            // be out there.
+            if unanswered == nil, MailService.mayHaveSent(after: error) { unanswered = attempt }
             // Saved but not sent: the next try replaces that copy.
             if case MailError.notSubmitted(_, let saved?) = error { draftId = saved }
             Feedback.warning()

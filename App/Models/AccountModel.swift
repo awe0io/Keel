@@ -823,16 +823,17 @@ final class AccountModel {
     /// `draftId` is the server draft the composer opened, `pendingId` the
     /// device copy it came from, if any. `mayHaveSent`: an earlier try of
     /// this message ended without an answer.
+    @discardableResult
     func send(
         _ message: OutgoingMessage, replacingDraft draftId: String?, pending pendingId: UUID?, mayHaveSent: Bool
-    ) async throws {
+    ) async throws -> MailService.SendOutcome {
         guard let service else { throw NotConnected() }
         sending += 1
         defer { sending -= 1 }
         let replaced = serverDraftId(draftId, pending: pendingId)
+        let outcome: MailService.SendOutcome
         do {
-            let outcome = try await service.send(message, replacingDraft: replaced, mayHaveSent: mayHaveSent)
-            if outcome == .alreadySent { toast = Toast(message: "刚才那次其实已经发出去了，没有再发一遍") }
+            outcome = try await service.send(message, replacingDraft: replaced, mayHaveSent: mayHaveSent)
         } catch MailError.notSubmitted(let reason, let saved?) {
             // Saved to Drafts but not sent: that copy is the one to replace
             // from now on.
@@ -843,6 +844,7 @@ final class AccountModel {
         Feedback.success()
         threadCache.removeAll()
         Task { await refreshAll() }
+        return outcome
     }
 
     // MARK: Drafts
