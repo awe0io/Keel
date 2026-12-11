@@ -20,6 +20,10 @@ struct MessageListView: View {
     /// Bumped by every search and by clearing the field; answers to an
     /// older one are dropped.
     @State private var searchGeneration = 0
+    /// The search field shows only once the search button is tapped, so it
+    /// never pops in under the title on its own.
+    @State private var showsSearch = false
+    @State private var searchFocused = false
 
     @State private var filter: MailFilter = .all
     @State private var filtered: EmailPage?
@@ -125,7 +129,11 @@ struct MessageListView: View {
         .listStyle(.plain)
         .overlay { emptyState }
         .navigationTitle(mailbox.map(MailboxTree.title(for:)) ?? "")
-        .searchable(text: $query, prompt: "搜索全部邮件")
+        .modifier(SearchOnDemand(isOn: showsSearch, text: $query, isPresented: $searchFocused))
+        .onChange(of: searchFocused) {
+            // Cancelled: the field goes away again.
+            if !searchFocused { showsSearch = false }
+        }
         .onSubmit(of: .search) { Task { await search() } }
         .onChange(of: query) {
             guard query.isEmpty else { return }
@@ -179,6 +187,22 @@ struct MessageListView: View {
             }
         }
         .toolbar {
+            if !showsSearch {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        Feedback.selection()
+                        showsSearch = true
+                        // Once the field is there, focus it.
+                        Task { @MainActor in
+                            await Task.yield()
+                            searchFocused = true
+                        }
+                    } label: {
+                        Label("搜索", systemImage: "magnifyingglass")
+                    }
+                    .accessibilityIdentifier("search-button")
+                }
+            }
             ToolbarItemGroup(placement: .bottomBar) {
                 Spacer()
                 if !status.isEmpty {
@@ -678,6 +702,23 @@ private struct FilterBar: View {
         .buttonStyle(.plain)
         .accessibilityIdentifier("filter-\(item.rawValue)")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+
+/// The search field under the title, there only while searching.
+private struct SearchOnDemand: ViewModifier {
+    let isOn: Bool
+    @Binding var text: String
+    @Binding var isPresented: Bool
+
+    func body(content: Content) -> some View {
+        if isOn {
+            content.searchable(
+                text: $text, isPresented: $isPresented, placement: .navigationBarDrawer(displayMode: .always),
+                prompt: "搜索全部邮件")
+        } else {
+            content
+        }
     }
 }
 
