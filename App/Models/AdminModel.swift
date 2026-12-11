@@ -57,8 +57,11 @@ final class AdminModel {
             async let schema = AdminSchemaStore.shared.schema(using: service.client)
             async let account = service.accountInfo()
             async let me = ownAccount()
-            access = AdminAccess(schema: try await schema, account: try await account)
+            let loaded = AdminAccess(schema: try await schema, account: try await account)
+            // Before anything shows: nothing is deletable until it is known
+            // what the account stands on.
             self.me = await me
+            access = loaded
             error = nil
         } catch {
             self.error = error.localizedDescription
