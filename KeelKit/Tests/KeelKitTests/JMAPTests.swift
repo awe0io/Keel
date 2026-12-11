@@ -286,13 +286,26 @@ struct DroppedConnectionTests {
 
 @Suite("Masked addresses")
 struct MaskedEmailTests {
-    @Test func decodesWhatTheServerLeavesOut() throws {
-        let json = #"{"id": "m1", "email": "quiet_fox@keel.test", "createdAt": "2026-12-10T09:30:00Z"}"#
-        let address = try JMAPCoding.decoder.decode(MaskedEmail.self, from: Data(json.utf8))
-        #expect(address.enable)
-        #expect(address.description == nil)
-        #expect(!address.isTemporary)
-        #expect(!address.isExpired())
+    /// `masked_emails.json`: what Stalwart 1.2.4 returns from
+    /// `x:MaskedEmail/get` for a lasting address, a disabled temporary one
+    /// and one made with nothing set (captured by `scripts/capture-fixtures.py`).
+    @Test func decodesWhatTheServerReturns() throws {
+        let arguments = try Fixture.arguments("masked_emails.json", "x:MaskedEmail/get")
+        let list = try arguments.decode(GetResponse<MaskedEmail>.self).list
+        let byPurpose = Dictionary(uniqueKeysWithValues: list.map { ($0.description ?? "", $0) })
+
+        let lasting = try #require(byPurpose["论坛注册"])
+        #expect(lasting.enable && !lasting.isTemporary && lasting.email.hasSuffix("@keel.test"))
+        #expect(lasting.createdAt != nil)
+
+        let temporary = try #require(byPurpose["收验证码"])
+        #expect(!temporary.enable && temporary.isTemporary)
+        let made = try #require(temporary.createdAt), expires = try #require(temporary.expiresAt)
+        #expect(expires.timeIntervalSince(made) == 86_400)
+        #expect(!temporary.isExpired(at: made) && temporary.isExpired(at: expires))
+
+        let bare = try #require(byPurpose[""])
+        #expect(bare.description == nil && bare.enable && bare.expiresAt == nil && bare.forDomain == nil)
     }
 
     @Test func sortsTemporaryThenLastingThenExpired() {

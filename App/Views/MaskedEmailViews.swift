@@ -66,9 +66,14 @@ struct MaskedEmailsView: View {
     @State private var creating: MaskedLifetime?
     @State private var deleting: MaskedEmail?
     @State private var copiedId: String?
+    /// Addresses whose switch is on its way to the server: one at a time,
+    /// so a quick on-off-on can't land out of order.
+    @State private var switching: Set<String> = []
+    /// Moves on by itself so a temporary address leaves its section and
+    /// counts down while the screen stays open.
+    @State private var now = Date()
 
     var body: some View {
-        let now = Date()
         let all = addresses ?? []
         let temporary = all.filter { $0.isTemporary && !$0.isExpired(at: now) }
         let lasting = all.filter { !$0.isTemporary }
@@ -146,6 +151,12 @@ struct MaskedEmailsView: View {
             NewMaskedEmailView(service: service, lifetime: lifetime)
         }
         .task { await load() }
+        .task {
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(15))
+                now = Date()
+            }
+        }
         .refreshable { await load() }
     }
 
@@ -174,6 +185,7 @@ struct MaskedEmailsView: View {
             if !address.isExpired(at: now) {
                 Button(address.enable ? "停用" : "启用") { setEnabled(!address.enable, address) }
                     .tint(address.enable ? .orange : .green)
+                    .disabled(switching.contains(address.id))
             }
         }
         .contextMenu {
@@ -188,6 +200,7 @@ struct MaskedEmailsView: View {
                 } label: {
                     Label(address.enable ? "停用" : "启用", systemImage: address.enable ? "pause.circle" : "play.circle")
                 }
+                .disabled(switching.contains(address.id))
             }
             Button(role: .destructive) {
                 deleting = address
@@ -211,6 +224,7 @@ struct MaskedEmailsView: View {
     }
 
     private func load() async {
+        now = Date()
         do {
             addresses = try await service.maskedEmails()
             error = nil
@@ -230,10 +244,14 @@ struct MaskedEmailsView: View {
     }
 
     private func setEnabled(_ enabled: Bool, _ address: MaskedEmail) {
-        guard let index = addresses?.firstIndex(where: { $0.id == address.id }) else { return }
+        guard !switching.contains(address.id),
+            let index = addresses?.firstIndex(where: { $0.id == address.id })
+        else { return }
         addresses?[index].enable = enabled
+        switching.insert(address.id)
         Feedback.selection()
         Task {
+            defer { switching.remove(address.id) }
             do {
                 try await service.setMaskedEmail(address.id, enabled: enabled)
             } catch {

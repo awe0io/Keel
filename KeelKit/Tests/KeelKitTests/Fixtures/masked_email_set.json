@@ -1,0 +1,25 @@
+{
+  "methodResponses": [
+    [
+      "x:MaskedEmail/set",
+      {
+        "accountId": "b",
+        "created": {
+          "bare": {
+            "email": "ok43oc1eotxgpi1u.a7t789xkqcq32dtqw3dvqxue@keel.test",
+            "id": "jszw7zdmabqa"
+          },
+          "lasting": {
+            "email": "xpmj90ts4ac5hwld.a7t789xfva0w19uihjda8n2u@keel.test",
+            "id": "jszw7zdkaaqa"
+          },
+          "temporary": {
+            "email": "xcwbue6xhb2ybklh.a7t789xfvbk99xgt3srqr0wm@keel.test",
+            "id": "jszw7zdkabaa"
+          }
+        }
+      },
+      "c"
+    ]
+  ]
+}

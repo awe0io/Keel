@@ -492,6 +492,7 @@ def main():
 
     capture_admin()
     capture_mail_rules()
+    capture_masked_emails()
     capture_admin_self()
 
 
@@ -573,6 +574,48 @@ def capture_mail_rules():
     got = call(["x:MailRule/get", {"accountId": account, "ids": ids}, "g"])
     save("mail_rules.json", got)
     call(["x:MailRule/set", {"accountId": account, "destroy": ids}, "d"])
+
+
+def capture_masked_emails():
+    """x:MaskedEmail/get as the demo user reads it: one lasting address made
+    with only a description, one temporary address made disabled, and one
+    made with nothing at all, to see what the server leaves out. The
+    addresses are removed again afterwards."""
+    user = os.environ.get("KEEL_STALWART_USER", "lin@keel.test:keel-demo-pass")
+    auth = "Basic " + base64.b64encode(user.encode()).decode()
+
+    def call(*calls):
+        req = urllib.request.Request(
+            BASE + "/jmap/",
+            data=json.dumps({"using": USING + ["urn:stalwart:jmap"], "methodCalls": list(calls)}).encode(),
+            method="POST")
+        req.add_header("Authorization", auth)
+        req.add_header("Content-Type", "application/json")
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            return json.loads(resp.read())
+
+    req = urllib.request.Request(BASE + "/jmap/session")
+    req.add_header("Authorization", auth)
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            session = json.loads(resp.read())
+    except urllib.error.HTTPError as err:
+        print(f"skipped masked_emails.json ({err.code}): run scripts/demo-account.py --no-mail first")
+        return
+    account = session["primaryAccounts"]["urn:ietf:params:jmap:mail"]
+    expires = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 86_400))
+    created = call(["x:MaskedEmail/set", {"accountId": account, "create": {
+        "lasting": {"description": "论坛注册"},
+        "temporary": {"description": "收验证码", "expiresAt": expires, "enable": False},
+        "bare": {},
+    }}, "c"])["methodResponses"][0][1]
+    if created.get("notCreated"):
+        sys.exit(f"could not make the sample addresses: {created['notCreated']}")
+    save("masked_email_set.json", {"methodResponses": [["x:MaskedEmail/set", created, "c"]]})
+    ids = [created["created"][key]["id"] for key in ("lasting", "temporary", "bare")]
+    got = call(["x:MaskedEmail/get", {"accountId": account, "ids": ids}, "g"])
+    save("masked_emails.json", got)
+    call(["x:MaskedEmail/set", {"accountId": account, "destroy": ids}, "d"])
 
 
 def capture_admin_self():
