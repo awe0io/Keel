@@ -476,7 +476,8 @@ final class AccountModel {
     /// nil means it was read and holds no code.
     func verificationCode(inBodyOf email: Email) async throws -> String? {
         guard let service, !needsSignIn else { throw NotConnected() }
-        let full = try await service.email(email.id)
+        // Gone from the server: nothing more to read in it.
+        guard let full = try await service.email(email.id) else { return nil }
         return VerificationCode.find(subject: full.subject, text: ReplyComposer.plainText(of: full))
     }
 
