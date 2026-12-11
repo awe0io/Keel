@@ -342,6 +342,30 @@ def seed_mail():
         }
     jmap([["Email/import", {"accountId": account, "emails": emails}, "i"]], me)
     print(f"Imported {len(emails)} messages for {EMAIL}.")
+    seed_masked(account, me, boxes["inbox"])
+
+
+def seed_masked(account, me, inbox):
+    """Two lasting masked addresses, and a temporary one (a day, so it
+    outlasts a screenshot run) with a sign-up code sent to it."""
+    using = ("urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail", "urn:stalwart:jmap")
+    expires = (datetime.now(timezone.utc) + timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    created = jmap([["x:MaskedEmail/set", {"accountId": account, "create": {
+        "forum": {"description": "论坛注册", "emailPrefix": "forum"},
+        "shop": {"description": "网购", "emailPrefix": "shop"},
+        "temp": {"description": "临时邮箱", "emailPrefix": "calm_otter27", "expiresAt": expires},
+    }}, "c"]], me, using)[0]["created"]
+    temp = created["temp"]["email"]
+    code = message(
+        "Notion <notify@mail.notion.example>", "Your Notion signup code", datetime.now(timezone.utc),
+        "Here is your login code: 482913\n\nIt expires in 10 minutes.\n", to=temp)
+    status, raw = http("POST", f"/jmap/upload/{account}/", code, me, "message/rfc822")
+    if status not in (200, 201):
+        sys.exit(f"Upload failed ({status}): {raw!r}")
+    jmap([["Email/import", {"accountId": account, "emails": {"code": {
+        "blobId": json.loads(raw)["blobId"], "mailboxIds": {inbox: True}, "keywords": {},
+    }}}, "i"]], me)
+    print(f"Made masked addresses for {EMAIL}; the temporary one is {temp}.")
 
 
 def main():

@@ -121,9 +121,13 @@ extension MailService {
         return MaskedEmail.sorted(try await client.send(builder).get(get).list, now: now)
     }
 
-    /// The server makes up the address. With `expiresAt` it is temporary.
-    public func createMaskedEmail(description: String, expiresAt: Date?) async throws -> MaskedEmail {
+    /// The server makes up the address, starting with `prefix` when given
+    /// (see `TempMail.randomPrefix`). With `expiresAt` it is temporary.
+    public func createMaskedEmail(
+        description: String, expiresAt: Date?, prefix: String? = nil
+    ) async throws -> MaskedEmail {
         var properties: [String: JSONValue] = [:]
+        if let prefix { properties["emailPrefix"] = .string(prefix) }
         let description = description.trimmingCharacters(in: .whitespacesAndNewlines)
         if !description.isEmpty { properties["description"] = .string(description) }
         if let expiresAt { properties["expiresAt"] = .string(JMAPCoding.formatDate(expiresAt)) }
@@ -152,6 +156,25 @@ extension MailService {
     /// Mail to the address is turned away from now on.
     public func destroyMaskedEmail(_ id: String) async throws {
         try await manage("MaskedEmail", ["destroy": .strings([id])])
+    }
+
+    /// Removes the temporary addresses Keel made that expired before
+    /// `cutoff`, in one request, and returns their ids. Expired ones still
+    /// count against the server's limit.
+    @discardableResult
+    public func clearExpiredTemporaryAddresses(
+        among addresses: [MaskedEmail]? = nil, before cutoff: Date = Date()
+    ) async throws -> Set<String> {
+        let all: [MaskedEmail]
+        if let addresses {
+            all = addresses
+        } else {
+            all = try await maskedEmails()
+        }
+        let ids = all.filter { TempMail.isOurs($0) && ($0.expiresAt ?? cutoff) < cutoff }.map(\.id)
+        guard !ids.isEmpty else { return [] }
+        try await manage("MaskedEmail", ["destroy": .strings(ids)])
+        return Set(ids)
     }
 
     @discardableResult

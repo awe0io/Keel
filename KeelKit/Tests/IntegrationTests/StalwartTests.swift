@@ -28,10 +28,12 @@ enum LiveServer {
     }
 
     /// Imports one message into the inbox and returns its id.
-    static func importMessage(_ mail: MailService, subject: String) async throws -> String {
+    static func importMessage(
+        _ mail: MailService, subject: String, to recipient: String = "tester@example.org"
+    ) async throws -> String {
         let raw = """
             From: Live Test <live@example.org>\r
-            To: tester@example.org\r
+            To: \(recipient)\r
             Subject: \(subject)\r
             Message-ID: <\(UUID().uuidString)@example.org>\r
             Date: Thu, 10 Dec 2026 09:00:00 +0000\r
@@ -385,6 +387,31 @@ struct LiveServerSettingsTests {
         try await mail.destroyMaskedEmail(lasting.id)
         listed = try await mail.maskedEmails()
         #expect(!listed.contains { $0.id == temporary.id || $0.id == lasting.id })
+    }
+
+    @Test func temporaryAddressGetsItsCode() async throws {
+        let mail = try await LiveServer.userMail()
+        let start = Date().addingTimeInterval(-60)
+        let prefix = TempMail.randomPrefix()
+        let address = try await mail.createMaskedEmail(
+            description: TempMail.marker, expiresAt: Date().addingTimeInterval(900), prefix: prefix)
+        defer { Task { try? await mail.destroyMaskedEmail(address.id) } }
+        #expect(address.email.hasPrefix(prefix + "."))
+
+        let id = try await LiveServer.importMessage(mail, subject: "你的验证码是 482913", to: address.email)
+        let received = try await mail.emails(receivedSince: start)
+        let email = try #require(received.first { $0.id == id })
+        #expect(TempMail.isAddressed(email, to: address.email.uppercased()))
+        #expect(VerificationCode.find(in: email) == "482913")
+        #expect(!received.contains { $0.id != id && TempMail.isAddressed($0, to: address.email) })
+
+        // Expired ones go in one request; others, and lasting ones, stay.
+        let gone = try await mail.createMaskedEmail(
+            description: TempMail.marker, expiresAt: Date().addingTimeInterval(2))
+        try await Task.sleep(for: .seconds(3))
+        let cleared = try await mail.clearExpiredTemporaryAddresses()
+        #expect(cleared.contains(gone.id) && !cleared.contains(address.id))
+        #expect(try await mail.maskedEmails().contains { $0.id == gone.id } == false)
     }
 
     @Test func appPasswordsWorkUntilRevoked() async throws {

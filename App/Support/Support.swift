@@ -1,8 +1,19 @@
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 /// Haptics, all through one switch (Settings → 触感反馈).
 @MainActor
+/// Copies stay on this device (no Handoff to the Mac), and a code
+/// clears itself once it is no use.
+enum Clipboard {
+    static func copy(_ text: String, expiresIn seconds: TimeInterval? = nil) {
+        var options: [UIPasteboard.OptionsKey: Any] = [.localOnly: true]
+        if let seconds { options[.expirationDate] = Date().addingTimeInterval(seconds) }
+        UIPasteboard.general.setItems([[UTType.utf8PlainText.identifier: text]], options: options)
+    }
+}
+
 enum Feedback {
     static let key = "haptics"
 
@@ -56,6 +67,22 @@ extension View {
         } else {
             self.background(.ultraThinMaterial, in: Capsule())
         }
+    }
+}
+
+private struct HidesTabBarWhenCompact: ViewModifier {
+    @Environment(\.horizontalSizeClass) private var sizeClass
+
+    func body(content: Content) -> some View {
+        content.toolbar(sizeClass == .compact ? .hidden : .automatic, for: .tabBar)
+    }
+}
+
+extension View {
+    /// On iPhone the tabs stay on the first page of each; a list or a
+    /// message pushed over it has the screen's bottom to itself.
+    func hidesTabBarWhenCompact() -> some View {
+        modifier(HidesTabBarWhenCompact())
     }
 }
 

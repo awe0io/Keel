@@ -54,7 +54,12 @@ final class AccountModel {
     /// Signed in with OAuth before Keel asked for Stalwart's own scope: the
     /// token sees mail only. Authorizing again turns the rest on.
     private(set) var needsManagementGrant = false
+    /// Whether `needsManagementGrant` has been worked out for this connection.
+    private(set) var managementChecked = false
     private(set) var lastSync: Date?
+    /// Goes up whenever the server says mail changed, so pages that watch
+    /// mail of their own (the temporary address's) know to look again.
+    private(set) var mailChanges = 0
 
     /// Shown in place when the server cannot be reached.
     private(set) var connectionError: String?
@@ -85,6 +90,9 @@ final class AccountModel {
     private var threadCache: [String: [Email]] = [:]
     private var pushTask: Task<Void, Never>?
     private var connectTask: Task<Void, Never>?
+    /// Which `connect()` is current: one replaced by `reconnect(with:)`
+    /// leaves the account alone when it finishes.
+    private var connectGeneration = 0
     /// The next try after connecting failed (offline at launch, server away).
     private var reconnectTask: Task<Void, Never>?
     private var reconnectDelay: Double = 2
@@ -156,10 +164,13 @@ final class AccountModel {
         guard connectTask == nil else { return }
         reconnectTask?.cancel()
         reconnectTask = nil
+        connectGeneration += 1
+        let generation = connectGeneration
         connectTask = Task {
-            defer { connectTask = nil }
+            defer { if generation == connectGeneration { connectTask = nil } }
             do {
                 let service = try await MailService.connect(config, store: store)
+                guard generation == connectGeneration, !Task.isCancelled else { return }
                 self.service = service
                 connectionError = nil
                 needsSignIn = false
@@ -167,19 +178,26 @@ final class AccountModel {
                 // From the session already fetched: the admin row shows now,
                 // not after every mailbox has loaded.
                 features = await service.serverFeatures()
+                // Before the mail: pages that need the grant say so right
+                // away instead of "not on this server" for a few seconds.
+                needsManagementGrant = await lacksManagementGrant()
+                managementChecked = true
                 await refreshAll()
+                // Rejected meanwhile: ask nothing more with these credentials.
+                guard !needsSignIn, generation == connectGeneration else { return }
                 if isActive { startPush() }
                 identities = (try? await service.identities()) ?? []
                 quotas = (try? await service.quotas()) ?? []
-                needsManagementGrant = await lacksManagementGrant()
             } catch JMAPError.unauthorized {
                 // Final: retrying wrong credentials gets the address banned.
+                guard generation == connectGeneration else { return }
                 needsSignIn = true
             } catch let error where error.isCancellation {
                 // Nothing failed. Stopped on purpose (the account went
                 // away): that's it. Dropped some other way: try again.
                 if !Task.isCancelled { scheduleReconnect() }
             } catch {
+                guard generation == connectGeneration else { return }
                 connectionError = error.localizedDescription
                 scheduleReconnect()
             }
@@ -250,7 +268,14 @@ final class AccountModel {
         service = nil
         needsSignIn = false
         needsManagementGrant = false
+        managementChecked = false
         connectionError = nil
+        // A connection still under way uses the old credentials: drop it,
+        // or `connect()` would wait on it and keep them.
+        connectTask?.cancel()
+        connectTask = nil
+        reconnectTask?.cancel()
+        reconnectTask = nil
         connect()
     }
 
@@ -298,6 +323,7 @@ final class AccountModel {
         if emailChanged {
             threadCache.removeAll()
             listsChanged = true
+            mailChanges += 1
         }
         // Pushes come in bursts: wait for a quiet moment, then refresh once
         // for everything that changed in between. Not cancelled midway, so a
@@ -323,6 +349,8 @@ final class AccountModel {
         await flushDrafts(announce: false)
         await refreshMailboxes()
         for id in visible { await refreshList(id) }
+        // Pages that keep their own lists (temporary mail) look again too.
+        mailChanges += 1
     }
 
     // MARK: Mailboxes
@@ -412,6 +440,55 @@ final class AccountModel {
             loading.remove(mailboxId)
             await refreshList(mailboxId)
         }
+    }
+
+    /// Mail sent to one address since a moment, newest first. Everything
+    /// received since is read page by page (up to 500) and matched here: a
+    /// code can arrive after plenty of other mail. Not what is in the trash:
+    /// deleted from there, it is gone from here too.
+    func emails(to address: String, since date: Date) async throws -> [Email] {
+        guard let service, !needsSignIn else { throw NotConnected() }
+        let trash = mailbox(role: .trash)?.id
+        var found: [Email] = []
+        var position = 0
+        let pageSize = 100
+        do {
+            while position < 500 {
+                // A minute's grace for the server's clock and this one disagreeing.
+                let page = try await service.emails(
+                    receivedSince: date.addingTimeInterval(-60), position: position, limit: pageSize)
+                found += page.filter { email in
+                    TempMail.isAddressed(email, to: address) && !pendingDestroyThreads.contains(email.threadId)
+                        && !(trash.map { email.isIn($0) } ?? false)
+                }
+                if page.count < pageSize { break }
+                position += pageSize
+            }
+        } catch JMAPError.unauthorized {
+            // Stop here, as every other request does: asking again with
+            // rejected credentials gets the address banned.
+            needsSignIn = true
+            throw JMAPError.unauthorized
+        }
+        return found
+    }
+
+    /// The code in an email's whole text, for one whose preview cut it off.
+    /// Throws when the mail couldn't be read, so it can be tried again;
+    /// nil means it was read and holds no code.
+    func verificationCode(inBodyOf email: Email) async throws -> String? {
+        guard let service, !needsSignIn else { throw NotConnected() }
+        let fetched: Email?
+        do {
+            fetched = try await service.email(email.id)
+        } catch JMAPError.unauthorized {
+            // As in emails(to:since:): no more asking with rejected credentials.
+            needsSignIn = true
+            throw JMAPError.unauthorized
+        }
+        // Gone from the server: nothing more to read in it.
+        guard let full = fetched else { return nil }
+        return VerificationCode.find(subject: full.subject, text: ReplyComposer.plainText(of: full))
     }
 
     func search(_ text: String, position: Int = 0) async throws -> EmailPage {

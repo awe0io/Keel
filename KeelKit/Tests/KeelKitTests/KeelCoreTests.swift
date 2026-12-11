@@ -850,3 +850,57 @@ struct MailFilterTests {
         #expect(!MailFilter.attachments.matches(unread) && MailFilter.attachments.matches(flaggedWithFile))
     }
 }
+
+@Suite("Temporary addresses")
+struct TempMailTests {
+    @Test func prefixesAreWhatStalwartTakes() {
+        var generator = SystemRandomNumberGenerator()
+        for _ in 0..<200 {
+            let prefix = TempMail.randomPrefix(using: &generator)
+            #expect(prefix.allSatisfy { $0.isASCII && ($0.isLowercase || $0.isNumber || $0 == "_") })
+            #expect(prefix.contains("_") && prefix.count <= 16)
+        }
+    }
+
+    @Test func findsTheAddressAmongRecipients() {
+        let email = Email(
+            id: "e", threadId: "t", mailboxIds: [:], receivedAt: Date(),
+            to: [EmailAddress(email: "me@keel.test")],
+            cc: [EmailAddress(name: "临时", email: "Calm_Otter27.A7T@keel.test")])
+        #expect(TempMail.isAddressed(email, to: "calm_otter27.a7t@keel.test"))
+        #expect(!TempMail.isAddressed(email, to: "other@keel.test"))
+    }
+
+    @Test(arguments: [
+        ("您的验证码为482913，5分钟内有效", nil, "482913"),
+        ("[GitHub] Please verify your device", "Verification code: 482913 If you did not try to sign in", "482913"),
+        ("G-482913 is your Google verification code", nil, "482913"),
+        ("Your code is 123 456", nil, "123456"),
+        ("Sign in to Slack", "Your confirmation code is K7M2QX. Enter it in your browser", "K7M2QX"),
+        ("認証コード", "あなたの認証コードは 5839 です。", "5839"),
+        ("Welcome to Notion", "Here is your login code: 9921-3345", "99213345"),
+        ("Verify your email", "Click the link below to verify your email address. Code 004512", "004512"),
+        ("Your verification code is 2026", nil, "2026"),
+        ("Sign in", "Your code is:\n123 456\n\nThanks", "123456"),
+        ("登录", "验证码：\nK7M2QX", "K7M2QX"),
+        ("验证码：2000", nil, "2000"),
+    ] as [(String, String?, String)])
+    func findsTheCode(subject: String, text: String?, code: String) {
+        #expect(VerificationCode.find(subject: subject, text: text) == code)
+    }
+
+    @Test func onlyKeelsExpiringAddressesAreTemporary() {
+        let ours = MaskedEmail(id: "a", email: "a@x", description: TempMail.marker, expiresAt: Date())
+        let elsewhere = MaskedEmail(id: "b", email: "b@x", description: "活动报名", expiresAt: Date())
+        let lasting = MaskedEmail(id: "c", email: "c@x", description: TempMail.marker)
+        #expect(TempMail.isOurs(ours))
+        #expect(!TempMail.isOurs(elsewhere))
+        #expect(!TempMail.isOurs(lasting))
+    }
+
+    @Test func leavesOtherMailAlone() {
+        #expect(VerificationCode.find(subject: "Keel 周报 · 第 12 期", text: "这周发生了三件事：推送更省电、草稿不丢") == nil)
+        #expect(VerificationCode.find(subject: "你的 12 月账单", text: "你好，本月共消费 1280 元") == nil)
+        #expect(VerificationCode.find(subject: "Your 2026 verification code", text: nil) == nil)
+    }
+}
