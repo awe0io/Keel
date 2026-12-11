@@ -39,8 +39,12 @@ struct MessageListView: View {
         guard filter != .all else { return account.page(mailboxId)?.emails ?? [] }
         var list = filtered?.emails ?? []
         if let pinned = pinnedRow, !list.contains(where: { $0.id == pinned.id }) {
-            let index = list.firstIndex(where: { $0.receivedAt < pinned.receivedAt }) ?? list.endIndex
-            list.insert(pinned, at: index)
+            if let sameThread = list.firstIndex(where: { $0.threadId == pinned.threadId }) {
+                list[sameThread] = pinned
+            } else {
+                let index = list.firstIndex(where: { $0.receivedAt < pinned.receivedAt }) ?? list.endIndex
+                list.insert(pinned, at: index)
+            }
         }
         return list
     }
@@ -323,8 +327,8 @@ struct MessageListView: View {
         do {
             let next = try await account.filteredEmails(in: mailboxId, filter: active, position: offset)
             guard generation == filterGeneration, filter == active, var merged = filtered else { return }
-            let known = Set(merged.emails.map(\.id))
-            merged.emails += next.emails.filter { !known.contains($0.id) }
+            let knownThreads = Set(merged.emails.map(\.threadId))
+            merged.emails += next.emails.filter { !knownThreads.contains($0.threadId) }
             merged.threadCounts.merge(next.threadCounts) { _, new in new }
             merged.total = next.emails.isEmpty ? offset : next.total
             filtered = merged
@@ -422,8 +426,8 @@ struct MessageListView: View {
             // Cleared, or a new search replaced these meanwhile. Merged into
             // the results as they are now: a flag set meanwhile stays.
             guard generation == searchGeneration, var merged = results else { return }
-            let known = Set(merged.emails.map(\.id))
-            merged.emails += next.emails.filter { !known.contains($0.id) }
+            let knownThreads = Set(merged.emails.map(\.threadId))
+            merged.emails += next.emails.filter { !knownThreads.contains($0.threadId) }
             merged.threadCounts.merge(next.threadCounts) { _, new in new }
             merged.total = next.total
             results = merged

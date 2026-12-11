@@ -96,7 +96,7 @@ struct MailRootView: View {
                 await app.requestNotificationsAfterSignIn()
             }
         }
-        .onChange(of: account.inbox?.unreadEmails) {
+        .onChange(of: account.inbox?.unreadEmails, initial: true) {
             Task { await app.syncBadge() }
         }
     }
