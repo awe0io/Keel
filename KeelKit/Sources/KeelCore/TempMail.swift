@@ -79,12 +79,16 @@ public enum VerificationCode {
     private static func near(_ text: String) -> String? {
         let range = NSRange(text.startIndex..., in: text)
         // Whichever comes first: "验证码 482913" or "482913 is your code".
-        let matches = [after, before].compactMap { $0.firstMatch(in: text, range: range) }
-        for match in matches.sorted(by: { $0.range.location < $1.range.location }) {
+        let matches = [(after, true), (before, false)].compactMap { regex, labelled in
+            regex.firstMatch(in: text, range: range).map { ($0, labelled) }
+        }
+        for (match, labelled) in matches.sorted(by: { $0.0.range.location < $1.0.range.location }) {
             let code = (text as NSString).substring(with: match.range(at: 1))
             let clean = code.filter { $0 != " " && $0 != "-" }
-            // Plain words ("CODE", "PIN") are not codes; years are not either.
-            if clean.allSatisfy(\.isLetter) || isYear(clean) { continue }
+            // Plain words ("CODE", "PIN") are not codes. A year before the
+            // word ("your 2026 verification") is not either; right after it
+            // ("验证码：2026") it is the code.
+            if clean.allSatisfy(\.isLetter) || (!labelled && isYear(clean)) { continue }
             return clean
         }
         return nil

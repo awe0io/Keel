@@ -880,6 +880,8 @@ struct TempMailTests {
         ("認証コード", "あなたの認証コードは 5839 です。", "5839"),
         ("Welcome to Notion", "Here is your login code: 9921-3345", "99213345"),
         ("Verify your email", "Click the link below to verify your email address. Code 004512", "004512"),
+        ("Your verification code is 2026", nil, "2026"),
+        ("验证码：2000", nil, "2000"),
     ] as [(String, String?, String)])
     func findsTheCode(subject: String, text: String?, code: String) {
         #expect(VerificationCode.find(subject: subject, text: text) == code)

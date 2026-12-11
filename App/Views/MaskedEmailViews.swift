@@ -497,8 +497,15 @@ private struct TempMailPage: View {
         isMaking = true
         defer { isMaking = false }
         do {
-            let made = try await service.createMaskedEmail(
-                description: "临时邮箱", expiresAt: lifetime.expiry(), prefix: TempMail.randomPrefix())
+            let made: MaskedEmail
+            do {
+                made = try await create()
+            } catch MailError.rejected(let rejection) where rejection.type == "overQuota" {
+                // Addresses that expired while the page stayed open still
+                // count: clear them, then try once more.
+                await load()
+                made = try await create()
+            }
             withAnimation(Motion.standard) {
                 addresses = [made] + (addresses ?? [])
                 currentId = made.id
@@ -510,6 +517,11 @@ private struct TempMailPage: View {
             Feedback.warning()
             self.error = MaskedText.message(for: error)
         }
+    }
+
+    private func create() async throws -> MaskedEmail {
+        try await service.createMaskedEmail(
+            description: "临时邮箱", expiresAt: lifetime.expiry(), prefix: TempMail.randomPrefix())
     }
 
     private func discard(_ address: MaskedEmail) {
