@@ -41,6 +41,7 @@ struct EmptyState: View {
             .padding(.top, proxy.size.height * 0.12)
             .frame(maxHeight: .infinity, alignment: .top)
         }
+        .allowsHitTesting(false)
     }
 }
 
@@ -78,6 +79,47 @@ struct UndoBar: View {
         .padding(.leading, 20)
         .padding(.trailing, 8)
         .padding(.vertical, 8)
+        .floatingGlass(in: Capsule())
+        .padding(.horizontal, 16)
+        .padding(.bottom, 8)
+        .transition(.move(edge: .bottom).combined(with: .opacity))
+    }
+}
+
+/// Shown at the bottom of the message list when the device has no network
+/// path, with a direct link to the app's system settings page.
+struct OfflineBar: View {
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "wifi.slash")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.red)
+            Text("离线，检查网络连接")
+                .font(.subheadline)
+                .lineLimit(1)
+            Spacer(minLength: 8)
+            Button {
+                Feedback.selection()
+                if let url = URL(string: UIApplication.openSettingsURLString) {
+                    openURL(url)
+                }
+            } label: {
+                Text("设置")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Color.accentColor)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 5)
+                    .background(Color.keelAccentSoft, in: Capsule())
+                    .padding(.vertical, 8)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.leading, 16)
+        .padding(.trailing, 8)
+        .frame(minHeight: 44)
         .floatingGlass(in: Capsule())
         .padding(.horizontal, 16)
         .padding(.bottom, 8)

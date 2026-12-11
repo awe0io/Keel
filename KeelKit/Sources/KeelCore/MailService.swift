@@ -1,6 +1,56 @@
 import Foundation
 import JMAP
 
+/// Quick filters on a mailbox listing.
+public enum MailFilter: String, CaseIterable, Sendable, Equatable {
+    case all
+    case unread
+    case flagged
+    case attachments
+
+    public var title: String {
+        switch self {
+        case .all: "全部"
+        case .unread: "未读"
+        case .flagged: "旗标"
+        case .attachments: "附件"
+        }
+    }
+
+    public var symbol: String? {
+        switch self {
+        case .all: nil
+        case .unread: "envelope.badge"
+        case .flagged: "flag"
+        case .attachments: "paperclip"
+        }
+    }
+
+    public func matches(_ email: Email) -> Bool {
+        switch self {
+        case .all: true
+        case .unread: !email.isSeen
+        case .flagged: email.isFlagged
+        case .attachments: email.hasAttachment
+        }
+    }
+
+    func jmapFilter(in mailboxId: String) -> JSONValue {
+        var object: [String: JSONValue] = ["inMailbox": .string(mailboxId)]
+        switch self {
+        case .all:
+            break
+        case .unread:
+            object["notKeyword"] = .string(Keyword.seen)
+        case .flagged:
+            object["hasKeyword"] = .string(Keyword.flagged)
+        case .attachments:
+            object["hasAttachment"] = .bool(true)
+        }
+        return .object(object)
+    }
+}
+
 /// One page of a mailbox (or search) listing.
 public struct EmailPage: Sendable, Equatable, Codable {
     public var emails: [Email]
@@ -171,8 +221,10 @@ public actor MailService {
     // MARK: Listing
 
     /// A page of a mailbox, newest first, one row per thread.
-    public func emails(in mailboxId: String, position: Int = 0, limit: Int = 50) async throws -> EmailPage {
-        try await query(filter: ["inMailbox": .string(mailboxId)], position: position, limit: limit)
+    public func emails(
+        in mailboxId: String, filter: MailFilter = .all, position: Int = 0, limit: Int = 50
+    ) async throws -> EmailPage {
+        try await query(filter: filter.jmapFilter(in: mailboxId), position: position, limit: limit)
     }
 
     /// Full-text search, in one mailbox or everywhere.

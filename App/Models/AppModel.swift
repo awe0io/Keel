@@ -2,6 +2,7 @@ import Foundation
 import JMAP
 import KeelCore
 import Observation
+import UserNotifications
 
 /// The signed-in accounts and the one on screen. Only the account on screen
 /// connects; the others wait with their cache until they are picked.
@@ -11,6 +12,9 @@ final class AppModel {
     let store: AccountStore
     private(set) var accounts: [AccountModel] = []
     private(set) var currentId: UUID?
+    /// Set once a user signs in so notification permission is asked after the
+    /// inbox appears, never before sign-in.
+    private(set) var shouldRequestNotifications = false
 
     private static let currentKey = "currentAccount"
 
@@ -54,6 +58,11 @@ final class AppModel {
         }
         try store.save(config, credential: credential)
         accounts.append(AccountModel(config: config, store: store))
+        #if DEBUG
+        if UITestLaunch.current == nil { shouldRequestNotifications = true }
+        #else
+        shouldRequestNotifications = true
+        #endif
         select(config.id)
     }
 
@@ -80,5 +89,36 @@ final class AppModel {
             currentId = accounts.first?.config.id
             UserDefaults.standard.set(currentId?.uuidString, forKey: Self.currentKey)
         }
+        Task { await syncBadge() }
+    }
+
+    /// Asks for notification permission once the signed-in inbox is on screen,
+    /// then updates the home-screen unread badge if granted.
+    func requestNotificationsAfterSignIn() async {
+        guard shouldRequestNotifications else { return }
+        shouldRequestNotifications = false
+        #if DEBUG
+        if UITestLaunch.current != nil { return }
+        #endif
+        try? await Task.sleep(for: .milliseconds(600))
+        let center = UNUserNotificationCenter.current()
+        let settings = await center.notificationSettings()
+        if settings.authorizationStatus == .notDetermined {
+            _ = try? await center.requestAuthorization(options: [.alert, .sound, .badge])
+        }
+        await syncBadge()
+    }
+
+    /// Keeps the app icon badge in step with inbox unread counts when allowed.
+    func syncBadge() async {
+        #if DEBUG
+        if UITestLaunch.current != nil { return }
+        #endif
+        guard accounts.isEmpty || accounts.contains(where: { $0.inbox != nil }) else { return }
+        let center = UNUserNotificationCenter.current()
+        let settings = await center.notificationSettings()
+        guard settings.badgeSetting == .enabled else { return }
+        let unread = accounts.compactMap { $0.inbox?.unreadEmails }.reduce(0, +)
+        try? await center.setBadgeCount(unread)
     }
 }

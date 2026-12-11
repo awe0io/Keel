@@ -23,6 +23,7 @@ struct OpenedEmail: Equatable {
 /// Mailboxes → list → reader, three columns on iPad and a stack on iPhone.
 struct MailRootView: View {
     let account: AccountModel
+    @Environment(AppModel.self) private var app
     @Environment(\.scenePhase) private var scenePhase
     @State private var selectedMailbox: String?
     @State private var selectedEmail: String?
@@ -89,6 +90,14 @@ struct MailRootView: View {
         }
         .task(id: account.inbox?.id) {
             if selectedMailbox == nil, let inbox = account.inbox?.id { selectedMailbox = inbox }
+        }
+        .task(id: app.shouldRequestNotifications) {
+            if app.shouldRequestNotifications {
+                await app.requestNotificationsAfterSignIn()
+            }
+        }
+        .onChange(of: account.inbox?.unreadEmails, initial: true) {
+            Task { await app.syncBadge() }
         }
     }
 }

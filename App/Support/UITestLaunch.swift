@@ -11,6 +11,7 @@ struct UITestLaunch {
     var email: String
     var password: String
     var signsIn: Bool
+    var startsOffline: Bool
     var colorScheme: ColorScheme
 
     static let current: UITestLaunch? = {
@@ -21,6 +22,7 @@ struct UITestLaunch {
             email: env["KEEL_UITEST_EMAIL"] ?? "",
             password: env["KEEL_UITEST_PASSWORD"] ?? "",
             signsIn: env["KEEL_UITEST_SIGNED_OUT"] == nil,
+            startsOffline: env["KEEL_UITEST_OFFLINE"] != nil,
             colorScheme: env["KEEL_UITEST_APPEARANCE"] == "dark" ? .dark : .light
         )
     }()
