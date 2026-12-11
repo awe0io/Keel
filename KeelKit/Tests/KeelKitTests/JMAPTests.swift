@@ -226,3 +226,60 @@ struct CancellationTests {
         }
     }
 }
+
+@Suite("Dropped connections")
+struct DroppedConnectionTests {
+    final class Counter: @unchecked Sendable {
+        private let lock = NSLock()
+        private var value = 0
+        func next() -> Int { lock.withLock { value += 1; return value } }
+    }
+
+    /// Fails the first `failures` JMAP requests the way a connection iOS
+    /// kept while in the background does.
+    func client(failures: Int) -> (JMAPClient, MockTransport) {
+        let count = Counter()
+        let transport = MockTransport { request in
+            guard request.httpMethod == "POST" else { return (200, try Fixture.data("session.json")) }
+            if count.next() <= failures { throw URLError(.networkConnectionLost) }
+            let answer: JSONValue = ["methodResponses": .array([]), "sessionState": .string("s")]
+            return (200, try JMAPCoding.encoder.encode(answer))
+        }
+        let client = JMAPClient(
+            sessionURL: fixtureSessionURL, authenticator: BasicAuthenticator(username: "u", password: "p"),
+            transport: transport)
+        return (client, transport)
+    }
+
+    func posts(_ transport: MockTransport) -> Int {
+        transport.requests.filter { $0.httpMethod == "POST" }.count
+    }
+
+    @Test func readsAreTriedAgain() async throws {
+        let (client, transport) = client(failures: 2)
+        var builder = RequestBuilder()
+        _ = builder.call("Email/query", ["accountId": .string("a")], as: QueryResponse.self)
+        _ = builder.call("Email/get", ["accountId": .string("a")], as: QueryResponse.self)
+        #expect(builder.isReadOnly)
+        _ = try await client.send(builder)
+        #expect(posts(transport) == 3)
+    }
+
+    @Test func readsGiveUpAfterTwoMoreTries() async {
+        let (client, transport) = client(failures: 5)
+        var builder = RequestBuilder()
+        _ = builder.call("Mailbox/get", ["accountId": .string("a")], as: QueryResponse.self)
+        await #expect(throws: JMAPError.transport("没有网络连接")) { try await client.send(builder) }
+        #expect(posts(transport) == 3)
+    }
+
+    @Test func changesAreNotSentTwice() async {
+        let (client, transport) = client(failures: 1)
+        var builder = RequestBuilder()
+        _ = builder.call("Email/get", ["accountId": .string("a")], as: QueryResponse.self)
+        _ = builder.call("Email/set", ["accountId": .string("a")], as: SetResponse.self)
+        #expect(!builder.isReadOnly)
+        await #expect(throws: JMAPError.transport("没有网络连接")) { try await client.send(builder) }
+        #expect(posts(transport) == 1)
+    }
+}

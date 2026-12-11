@@ -155,7 +155,7 @@ public actor JMAPClient {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.httpBody = try builder.body()
-        let data = try await perform(request)
+        let data = try await perform(request, followRedirects: true, safeToRepeat: builder.isReadOnly).0
         let response: Response
         do {
             response = try JMAPCoding.decoder.decode(Response.self, from: data)
@@ -254,16 +254,20 @@ public actor JMAPClient {
     }
 
     /// Sends a request with credentials, retrying once if the authenticator
-    /// can recover from a 401.
-    private func perform(_ original: URLRequest, followRedirects: Bool) async throws -> (Data, HTTPURLResponse) {
+    /// can recover from a 401. `safeToRepeat` (by default: a GET) means
+    /// sending it twice does no harm, so a dropped connection is tried again.
+    private func perform(
+        _ original: URLRequest, followRedirects: Bool, safeToRepeat: Bool? = nil
+    ) async throws -> (Data, HTTPURLResponse) {
+        let repeatable = safeToRepeat ?? ((original.httpMethod ?? "GET") == "GET")
         var request = original
         var header = try await authenticator.authorizationHeader()
         request.setValue(header, forHTTPHeaderField: "Authorization")
-        var (data, response) = try await send(request, followRedirects: followRedirects)
+        var (data, response) = try await send(request, followRedirects: followRedirects, repeatable: repeatable)
         if response.statusCode == 401, try await authenticator.recoverFromUnauthorized(rejected: header) {
             header = try await authenticator.authorizationHeader()
             request.setValue(header, forHTTPHeaderField: "Authorization")
-            (data, response) = try await send(request, followRedirects: followRedirects)
+            (data, response) = try await send(request, followRedirects: followRedirects, repeatable: repeatable)
         }
         switch response.statusCode {
         case 200..<300:
@@ -278,15 +282,47 @@ public actor JMAPClient {
         }
     }
 
-    private func send(_ request: URLRequest, followRedirects: Bool) async throws -> (Data, HTTPURLResponse) {
-        do {
-            return try await transport.data(for: request, followRedirects: followRedirects)
-        } catch let error as JMAPError {
-            throw error
-        } catch let error as URLError where error.code == .cancelled {
-            throw JMAPError.cancelled
-        } catch let error as URLError {
-            throw JMAPError.transport(Self.describe(error))
+    private func send(
+        _ request: URLRequest, followRedirects: Bool, repeatable: Bool
+    ) async throws -> (Data, HTTPURLResponse) {
+        var retries = 0
+        while true {
+            do {
+                return try await transport.data(for: request, followRedirects: followRedirects)
+            } catch let error as URLError where repeatable && retries < Self.retryDelays.count
+                && Self.isDroppedConnection(error)
+            {
+                // Back from the background, iOS often still holds a
+                // connection the network already dropped: the first request
+                // on it fails although the server is fine.
+                try await Task.sleep(for: Self.retryDelays[retries])
+                retries += 1
+                continue
+            } catch {
+                throw Self.mapped(error)
+            }
+        }
+    }
+
+    static let retryDelays: [Duration] = [.milliseconds(300), .seconds(1)]
+
+    /// Failures a moment later may not repeat: a stale connection, a
+    /// network that is still coming back.
+    static func isDroppedConnection(_ error: URLError) -> Bool {
+        switch error.code {
+        case .networkConnectionLost, .notConnectedToInternet, .cannotConnectToHost, .cannotFindHost,
+            .dnsLookupFailed:
+            return true
+        default:
+            return false
+        }
+    }
+
+    private static func mapped(_ error: Error) -> Error {
+        switch error {
+        case let error as URLError where error.code == .cancelled: return JMAPError.cancelled
+        case let error as URLError: return JMAPError.transport(describe(error))
+        default: return error
         }
     }
 
