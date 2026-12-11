@@ -76,56 +76,7 @@ struct MessageListView: View {
     }
 
     var body: some View {
-        List(selection: $selection) {
-            if showsFilters {
-                FilterBar(selected: filter) { picked in
-                    pickFilter(picked)
-                }
-                .listRowInsets(EdgeInsets())
-                .listRowSeparator(.hidden)
-                .listRowBackground(Color.clear)
-                .selectionDisabled()
-            }
-            if !pending.isEmpty {
-                Section("还没存到服务器") {
-                    ForEach(pending) { draft in
-                        Button {
-                            Feedback.selection()
-                            compose(
-                                ComposeRequest(
-                                    title: "草稿", message: draft.message, draftId: draft.replacing, pendingId: draft.id))
-                        } label: {
-                            PendingDraftRow(draft: draft)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-            }
-            ForEach(rows) { email in
-                row(email)
-                    .swipeActions(edge: .leading) { leadingActions(email) }
-                    .swipeActions(edge: .trailing, allowsFullSwipe: true) { trailingActions(email) }
-                    .contextMenu { menu(email) }
-                    .onAppear {
-                        guard email.id == rows.last?.id else { return }
-                        if results != nil {
-                            Task { await searchMore() }
-                        } else if filter != .all {
-                            Task { await filterMore() }
-                        } else {
-                            Task { await account.loadMore(mailboxId) }
-                        }
-                    }
-            }
-            if hasMoreRows {
-                HStack {
-                    Spacer()
-                    ProgressView()
-                    Spacer()
-                }
-                .listRowSeparator(.hidden)
-            }
-        }
+        list
         .listStyle(.plain)
         .overlay { emptyState }
         .navigationTitle(mailbox.map(MailboxTree.title(for:)) ?? "")
@@ -186,42 +137,7 @@ struct MessageListView: View {
                 self.selection = nil
             }
         }
-        .toolbar {
-            if !showsSearch {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        Feedback.selection()
-                        showsSearch = true
-                        // Once the field is there, focus it.
-                        Task { @MainActor in
-                            await Task.yield()
-                            searchFocused = true
-                        }
-                    } label: {
-                        Label("搜索", systemImage: "magnifyingglass")
-                    }
-                    .accessibilityIdentifier("search-button")
-                }
-            }
-            ToolbarItemGroup(placement: .bottomBar) {
-                Spacer()
-                if !status.isEmpty {
-                    Text(status)
-                        .font(.caption)
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        // The bottom bar squeezed it to "更…".
-                        .fixedSize()
-                    Spacer()
-                }
-                Button {
-                    compose(ComposeRequest(title: "新邮件", message: account.newMessage()))
-                } label: {
-                    Label("写邮件", systemImage: "square.and.pencil")
-                }
-            }
-        }
+        .toolbar { toolbarItems }
         .safeAreaInset(edge: .bottom) {
             VStack(spacing: 0) {
                 if let undo = account.undo {
@@ -234,6 +150,97 @@ struct MessageListView: View {
         }
         .animation(Motion.standard, value: account.undo?.id)
         .animation(Motion.standard, value: network.isOnline)
+    }
+
+    private var list: some View {
+        List(selection: $selection) {
+            if showsFilters {
+                FilterBar(selected: filter) { picked in
+                    pickFilter(picked)
+                }
+                .listRowInsets(EdgeInsets())
+                .listRowSeparator(.hidden)
+                .listRowBackground(Color.clear)
+                .selectionDisabled()
+            }
+            if !pending.isEmpty {
+                Section("还没存到服务器") {
+                    ForEach(pending) { draft in
+                        Button {
+                            Feedback.selection()
+                            compose(
+                                ComposeRequest(
+                                    title: "草稿", message: draft.message, draftId: draft.replacing, pendingId: draft.id))
+                        } label: {
+                            PendingDraftRow(draft: draft)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            ForEach(rows) { email in
+                row(email)
+                    .swipeActions(edge: .leading) { leadingActions(email) }
+                    .swipeActions(edge: .trailing, allowsFullSwipe: true) { trailingActions(email) }
+                    .contextMenu { menu(email) }
+                    .onAppear {
+                        guard email.id == rows.last?.id else { return }
+                        if results != nil {
+                            Task { await searchMore() }
+                        } else if filter != .all {
+                            Task { await filterMore() }
+                        } else {
+                            Task { await account.loadMore(mailboxId) }
+                        }
+                    }
+            }
+            if hasMoreRows {
+                HStack {
+                    Spacer()
+                    ProgressView()
+                    Spacer()
+                }
+                .listRowSeparator(.hidden)
+            }
+        }
+    }
+
+    @ToolbarContentBuilder
+    private var toolbarItems: some ToolbarContent {
+        if !showsSearch {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    Feedback.selection()
+                    showsSearch = true
+                    // Once the field is there, focus it.
+                    Task { @MainActor in
+                        await Task.yield()
+                        searchFocused = true
+                    }
+                } label: {
+                    Label("搜索", systemImage: "magnifyingglass")
+                }
+                .accessibilityIdentifier("search-button")
+            }
+        }
+        ToolbarItemGroup(placement: .bottomBar) {
+            Spacer()
+            if !status.isEmpty {
+                Text(status)
+                    .font(.caption)
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    // The bottom bar squeezed it to "更…".
+                    .fixedSize()
+                Spacer()
+            }
+            Button {
+                compose(ComposeRequest(title: "新邮件", message: account.newMessage()))
+            } label: {
+                Label("写邮件", systemImage: "square.and.pencil")
+            }
+        }
     }
 
     private var status: String {
