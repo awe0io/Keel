@@ -478,8 +478,16 @@ final class AccountModel {
     /// nil means it was read and holds no code.
     func verificationCode(inBodyOf email: Email) async throws -> String? {
         guard let service, !needsSignIn else { throw NotConnected() }
+        let fetched: Email?
+        do {
+            fetched = try await service.email(email.id)
+        } catch JMAPError.unauthorized {
+            // As in emails(to:since:): no more asking with rejected credentials.
+            needsSignIn = true
+            throw JMAPError.unauthorized
+        }
         // Gone from the server: nothing more to read in it.
-        guard let full = try await service.email(email.id) else { return nil }
+        guard let full = fetched else { return nil }
         return VerificationCode.find(subject: full.subject, text: ReplyComposer.plainText(of: full))
     }
 

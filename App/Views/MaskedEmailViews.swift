@@ -577,7 +577,9 @@ private struct TempMailPage: View {
             do {
                 code = try await account.verificationCode(inBodyOf: mail)
             } catch {
-                // Not read (offline, say): try again on the next fetch.
+                // Signed out: stop. Otherwise (offline, say) try again on
+                // the next fetch.
+                if account.needsSignIn { return }
                 continue
             }
             bodyChecked.insert(mail.id)
