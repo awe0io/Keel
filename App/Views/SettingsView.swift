@@ -91,6 +91,7 @@ struct AccountSettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var confirmsSignOut = false
     @State private var reauthenticating = false
+    @State private var grantingManagement = false
     @State private var vacationOn: Bool?
 
     var body: some View {
@@ -126,7 +127,7 @@ struct AccountSettingsView: View {
                 }
             }
 
-            if let service = account.service, account.features != .none {
+            if let service = account.service, account.features != .none || account.needsManagementGrant {
                 Section {
                     if account.features.vacation {
                         NavigationLink {
@@ -144,6 +145,8 @@ struct AccountSettingsView: View {
                     if account.features.management {
                         NavigationLink("收信规则") { RulesView(account: account, service: service) }
                         NavigationLink("应用密码") { AppPasswordsView(service: service) }
+                    } else if account.needsManagementGrant {
+                        Button("再授权一次，开启收信规则和应用密码") { grantingManagement = true }
                     }
                 } header: {
                     Text("服务器")
@@ -175,6 +178,9 @@ struct AccountSettingsView: View {
         }
         .sheet(isPresented: $reauthenticating) {
             SignInView(existing: account.config)
+        }
+        .sheet(isPresented: $grantingManagement) {
+            SignInView(existing: account.config, grantingManagement: true)
         }
         .task(id: account.features) {
             // Again on the way back from the automatic reply.

@@ -212,6 +212,41 @@ struct LiveServerSettingsTests {
         #expect(await mail.serverFeatures() == ServerFeatures(vacation: true, management: true))
     }
 
+    /// Signed in through the browser, the token carries scopes: without
+    /// Stalwart's own the session has no `urn:stalwart:jmap`, so no rules,
+    /// app passwords or admin. The login page's JSON call stands in for the
+    /// browser.
+    @Test func offersTheSettingsAfterAnOAuthSignIn() async throws {
+        let base = try #require(LiveServer.baseURL)
+        let user = try #require(LiveServer.user)
+        let oauth = OAuthClient()
+        let metadata = try await oauth.metadata(for: base)
+        let clientId = try await oauth.register(with: metadata)
+        let pkce = PKCE.generate()
+        let url = oauth.authorizationURL(
+            metadata: metadata, clientId: clientId, pkce: pkce, state: "s1", loginHint: user.0)
+
+        var login = URLRequest(url: base.appending(path: "api/auth"))
+        login.httpMethod = "POST"
+        login.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        login.httpBody = try JSONSerialization.data(withJSONObject: [
+            "type": "authCode", "accountName": user.0, "accountSecret": user.1,
+            "query": try #require(url.query(percentEncoded: true)), "consent": true,
+        ])
+        let (data, _) = try await URLSession.shared.data(for: login)
+        let reply = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let location = try #require(reply["location"] as? String, "login replied \(reply)")
+        let code = try OAuthClient.code(from: try #require(URL(string: location)), state: "s1", issuer: metadata.issuer)
+        let tokens = try await oauth.exchange(code: code, pkce: pkce, clientId: clientId, metadata: metadata)
+
+        let client = JMAPClient(
+            sessionURL: base.appending(path: "jmap/session"),
+            authenticator: BearerAuthenticator(token: tokens.accessToken))
+        let session = try await client.fetchSession()
+        let mail = MailService(client: client, accountId: try #require(session.mailAccountId))
+        #expect(await mail.serverFeatures() == ServerFeatures(vacation: true, management: true))
+    }
+
     @Test func savesTheVacationResponse() async throws {
         let mail = try await LiveServer.userMail()
         var vacation = try await mail.vacationResponse()

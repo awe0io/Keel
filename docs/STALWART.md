@@ -45,6 +45,10 @@
 - **回调地址规则**：公共客户端只能用回环地址（`http://127.0.0.1/<path>`）或**带点的私有 scheme**。`keel://oauth` 会被拒（`invalid_redirect_uri`），Keel 用 `one.darker.keel:/oauth/callback`。
 - PKCE 只支持 `S256`，公共客户端必须带。
 - scope：邮件用 `urn:ietf:params:oauth:scope:mail`，加 `openid`。通讯录、日历以后再加 `…:contacts`、`…:calendars`。`offline_access` 可带可不带，刷新令牌总会给。
+- **还要 `urn:stalwart:oauth:scope:full`**（元数据的 `scopes_supported` 里有才带）。没有它，Stalwart 把 `urn:stalwart:jmap` 从会话里删掉，令牌的权限也只剩各 scope 列出的那些（1.2.3 实测：普通用户 132 项，带上后 260 项，和密码登录一样）。结果是收信规则、应用密码、管理后台全都不显示。
+  - 匿名动态注册（`swc1.` 无状态客户端）可以申请 `full`；只有存进服务器的注册客户端才要超级用户。
+  - 令牌的 `scope` 照申请的写回来。刷新令牌沿用原来的授权，补 scope 只能重新授权，Keel 每次登录都重新注册客户端。
+  - 密码登录没有 scope 限制，所以只用密码的测试测不出来；`offersTheSettingsAfterAnOAuthSignIn` 用登录页的 JSON 接口（`POST /api/auth`，`{"type":"authCode","accountName","accountSecret","query","consent":true}`，返回 `location`）代替浏览器走一遍。
 - 令牌：访问令牌默认 1 小时；刷新令牌默认 30 天**空闲**过期，每次刷新都换新的。**重复使用旧的刷新令牌会让整个授权作废**（`invalid_grant`），所以刷新必须串行，新令牌先存进钥匙串再用。
 - 授权响应带 `iss` 参数（`authorization_response_iss_parameter_supported: true`），要校验。
 

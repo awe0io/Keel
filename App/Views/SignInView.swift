@@ -20,6 +20,7 @@ struct SignInView: View {
     @State private var welcome: String?
     @FocusState private var focus: Step?
     private let isAdding: Bool
+    private let grantsManagement: Bool
 
     enum Step: Hashable {
         case email, server, method, username, password
@@ -27,12 +28,14 @@ struct SignInView: View {
 
     /// With `existing`, signs that account in again (in a sheet): same
     /// account id, so its cache and the drafts kept on the device stay.
-    /// `adding`: one more account, in a sheet.
-    init(existing: AccountConfig? = nil, adding: Bool = false) {
+    /// `adding`: one more account, in a sheet. `grantingManagement`: signed
+    /// in, but the token sees mail only; authorizing again asks for more.
+    init(existing: AccountConfig? = nil, adding: Bool = false, grantingManagement: Bool = false) {
         let model = SignInModel(existing: existing)
         _model = State(initialValue: model)
         _step = State(initialValue: existing == nil ? .email : (model.usesPassword ? .password : .method))
         isAdding = adding
+        grantsManagement = grantingManagement
     }
 
     var body: some View {
@@ -218,7 +221,12 @@ struct SignInView: View {
                 hint(for: .server)
             case .method:
                 if model.existing != nil {
-                    heading("重新登录", model.isWorking && model.found == nil ? "正在连接服务器。" : "登录过期了，再登录一次就好。")
+                    let connecting = model.isWorking && model.found == nil
+                    if grantsManagement {
+                        heading("再授权一次", connecting ? "正在连接服务器。" : "这次会请求完整的账号权限。同意后，收信规则、应用密码和服务器管理就都能用了。")
+                    } else {
+                        heading("重新登录", connecting ? "正在连接服务器。" : "登录过期了，再登录一次就好。")
+                    }
                 } else {
                     heading("找到你的 Stalwart 了", serverLine)
                 }

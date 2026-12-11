@@ -97,7 +97,7 @@
 
 ## 权限和版本
 
-- 入口：账号的 `accountCapabilities` 里有 `urn:stalwart:jmap` 才显示管理后台。
+- 入口：账号的 `accountCapabilities` 里有 `urn:stalwart:jmap` 才显示管理后台。OAuth 登录的令牌要带 `urn:stalwart:oauth:scope:full` 才有这项（见 `docs/STALWART.md`）；旧版 Keel 登录、令牌只有邮件权限的，入口那一行先引导再授权一次。
 - 每个链接看 `permissionPrefix + "Get"` 在不在 `/api/account` 的权限里。没有可见链接的分组整组隐藏。
   - 普通用户一般只剩“我的账号”这一棵：设置、密码、通行密钥、应用密码、API 密钥、已授权应用、收信规则、黑白名单、休假回复、Sieve、隐藏地址、归档、垃圾邮件样本、公钥。
 - 新建、修改、删除按钮按对应权限显示。
