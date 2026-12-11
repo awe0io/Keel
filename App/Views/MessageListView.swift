@@ -23,6 +23,10 @@ struct MessageListView: View {
 
     @State private var filter: MailFilter = .all
     @State private var filtered: EmailPage?
+    /// An open message that stopped matching `filter` while being read (e.g. an
+    /// unread thread marked read on open), kept separate from `filtered` so
+    /// server totals and pagination offsets stay exact.
+    @State private var pinnedRow: Email?
     @State private var isFiltering = false
     @State private var isFilteringMore = false
     @State private var filterGeneration = 0
@@ -30,7 +34,22 @@ struct MessageListView: View {
     private var mailbox: Mailbox? { account.mailbox(id: mailboxId) }
     private var activeFilterPage: EmailPage? { filter == .all ? account.page(mailboxId) : filtered }
     private var page: EmailPage? { results ?? activeFilterPage }
-    private var rows: [Email] { page?.emails ?? [] }
+    private var rows: [Email] {
+        if let results { return results.emails }
+        guard filter != .all else { return account.page(mailboxId)?.emails ?? [] }
+        var list = filtered?.emails ?? []
+        if let pinned = pinnedRow, !list.contains(where: { $0.id == pinned.id }) {
+            let index = list.firstIndex(where: { $0.receivedAt < pinned.receivedAt }) ?? list.endIndex
+            list.insert(pinned, at: index)
+        }
+        return list
+    }
+    private var hasMoreRows: Bool {
+        if let results { return results.hasMore }
+        guard filter != .all else { return account.page(mailboxId)?.hasMore == true }
+        guard let filtered, let total = filtered.total else { return false }
+        return filtered.position + filtered.emails.filter(filter.matches).count < total
+    }
     private var isOutgoing: Bool { mailbox?.role == "sent" || mailbox?.role == "drafts" }
     private var showsFilters: Bool {
         results == nil && query.isEmpty && (filter != .all || !(account.page(mailboxId)?.emails.isEmpty ?? true))
@@ -90,7 +109,7 @@ struct MessageListView: View {
                         }
                     }
             }
-            if page?.hasMore == true {
+            if hasMoreRows {
                 HStack {
                     Spacer()
                     ProgressView()
@@ -117,6 +136,7 @@ struct MessageListView: View {
             if results != nil {
                 await search()
             } else if filter != .all {
+                pinnedRow = nil
                 await account.pullToRefresh(mailboxId)
                 await loadFilter(keepSelection: false)
             } else {
@@ -140,6 +160,7 @@ struct MessageListView: View {
             Task { await loadFilter(keepSelection: true) }
         }
         .onChange(of: selection) {
+            if selection != pinnedRow?.id { pinnedRow = nil }
             guard let email = rows.first(where: { $0.id == selection }) else {
                 opened = nil
                 return
@@ -237,6 +258,7 @@ struct MessageListView: View {
         filterGeneration += 1
         selection = nil
         opened = nil
+        pinnedRow = nil
         filter = next
         filtered = nil
         isFilteringMore = false
@@ -256,14 +278,16 @@ struct MessageListView: View {
         defer { if generation == filterGeneration { isFiltering = false } }
         let limit = max(50, min(filtered?.emails.count ?? 0, 200))
         do {
-            var found = try await account.filteredEmails(in: mailboxId, filter: active, limit: limit)
+            let found = try await account.filteredEmails(in: mailboxId, filter: active, limit: limit)
             guard generation == filterGeneration, filter == active else { return }
-            // Keep the open message in the list while it is being read so
-            // marking an unread thread read on open does not close the reader.
+            // Keep the open message pinned separately while it is being read so
+            // marking an unread thread read on open does not close the reader
+            // or distort `filtered`'s pagination count and offset.
             if keepSelection,
                 let selectedId = selection,
-                let openRow = filtered?.emails.first(where: { $0.id == selectedId }),
                 !found.emails.contains(where: { $0.id == selectedId }),
+                let openRow = filtered?.emails.first(where: { $0.id == selectedId })
+                    ?? (pinnedRow?.id == selectedId ? pinnedRow : nil),
                 !account.pendingDestroyThreads.contains(openRow.threadId)
             {
                 let mainPage = account.page(mailboxId)
@@ -275,10 +299,12 @@ struct MessageListView: View {
                     if let updated = mainPage?.emails.first(where: { $0.id == kept.id }) {
                         kept.keywords = updated.keywords
                     }
-                    let index = found.emails.firstIndex(where: { $0.receivedAt < kept.receivedAt })
-                        ?? found.emails.endIndex
-                    found.emails.insert(kept, at: index)
+                    pinnedRow = kept
+                } else {
+                    pinnedRow = nil
                 }
+            } else {
+                pinnedRow = nil
             }
             filtered = found
         } catch {
@@ -288,7 +314,7 @@ struct MessageListView: View {
     }
 
     private func filterMore() async {
-        guard filter != .all, let current = filtered, current.hasMore, !isFilteringMore else { return }
+        guard filter != .all, let current = filtered, hasMoreRows, !isFilteringMore else { return }
         let active = filter
         let generation = filterGeneration
         isFilteringMore = true
@@ -300,7 +326,7 @@ struct MessageListView: View {
             let known = Set(merged.emails.map(\.id))
             merged.emails += next.emails.filter { !known.contains($0.id) }
             merged.threadCounts.merge(next.threadCounts) { _, new in new }
-            merged.total = next.total
+            merged.total = next.emails.isEmpty ? offset : next.total
             filtered = merged
         } catch {
             account.show(error)
@@ -346,6 +372,15 @@ struct MessageListView: View {
                 syncKeywords(&current.emails[index])
             }
             filtered = current
+        }
+
+        if var pinned = pinnedRow {
+            if removedThreads.contains(pinned.threadId) {
+                pinnedRow = nil
+            } else {
+                syncKeywords(&pinned)
+                pinnedRow = pinned
+            }
         }
 
         if var current = results {
@@ -407,8 +442,11 @@ struct MessageListView: View {
     /// Drafts open in the composer, everything else in the reader.
     @ViewBuilder
     private func row(_ email: Email) -> some View {
+        let count = page?.threadCounts[email.threadId]
+            ?? account.page(mailboxId)?.threadCounts[email.threadId]
+            ?? 1
         let content = MessageRow(
-            email: email, threadCount: page?.threadCounts[email.threadId] ?? 1,
+            email: email, threadCount: count,
             showsRecipients: isOutgoing && results == nil)
         if email.isDraft {
             Button {
@@ -451,6 +489,10 @@ struct MessageListView: View {
             }
             filtered = current
         }
+        if var pinned = pinnedRow, pinned.threadId == threadId {
+            change(&pinned)
+            pinnedRow = pinned
+        }
     }
 
     private func setSeen(_ seen: Bool, _ email: Email) {
@@ -479,6 +521,7 @@ struct MessageListView: View {
             return
         }
         if filter != .all, var current = filtered {
+            if pinnedRow?.threadId == email.threadId { pinnedRow = nil }
             let before = current.emails.count
             current.emails.removeAll { $0.threadId == email.threadId }
             let dropped = before - current.emails.count
