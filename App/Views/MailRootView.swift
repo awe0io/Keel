@@ -111,7 +111,9 @@ struct AppTabsView: View {
                 MailRootView(account: account)
             }
             Tab("临时邮箱", systemImage: "timer", value: AppTab.temporary) {
+                // A store per account: another account's addresses never show.
                 TempMailView(account: account)
+                    .id(ObjectIdentifier(account))
             }
             Tab("隐藏地址", systemImage: "eye.slash", value: AppTab.masked) {
                 MaskedEmailsView(account: account)

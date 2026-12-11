@@ -98,10 +98,19 @@ final class ScreenshotTests: XCTestCase {
         let temporary = tab(app, "临时邮箱")
         wait(for: temporary, "the tabs", in: appearance)
         temporary.tap()
-        wait(for: app.staticTexts["temp-mail-code"], "the temporary address", in: appearance)
-        XCTAssertEqual(app.staticTexts["temp-mail-code"].label, "482913")
+        // The list: each address with the newest code at the end of its row.
+        let code = app.buttons["temp-mail-code"].firstMatch
+        wait(for: code, "the temporary address", in: appearance)
+        XCTAssertEqual(code.label, "拷贝验证码 482913")
         settle()
         capture("8-temp-mail", appearance)
+        // One address: the whole of it, its time left, the mail sent to it.
+        row(app, "calm_otter27").tap()
+        wait(for: app.staticTexts["temp-mail-address"], "the temporary address's page", in: appearance)
+        settle()
+        capture("8b-temp-address", appearance)
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        wait(for: code, "the temporary addresses after going back", in: appearance)
         tab(app, "隐藏地址").tap()
         wait(for: row(app, "论坛注册"), "the masked addresses", in: appearance)
         settle()

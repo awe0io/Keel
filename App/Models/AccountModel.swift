@@ -442,11 +442,11 @@ final class AccountModel {
         }
     }
 
-    /// Mail sent to one address since a moment, newest first. Everything
+    /// Mail sent to any of these addresses since a moment, newest first. Everything
     /// received since is read page by page (up to 500) and matched here: a
     /// code can arrive after plenty of other mail. Not what is in the trash:
     /// deleted from there, it is gone from here too.
-    func emails(to address: String, since date: Date) async throws -> [Email] {
+    func emails(to addresses: [String], since date: Date) async throws -> [Email] {
         guard let service, !needsSignIn else { throw NotConnected() }
         let trash = mailbox(role: .trash)?.id
         var found: [Email] = []
@@ -458,7 +458,7 @@ final class AccountModel {
                 let page = try await service.emails(
                     receivedSince: date.addingTimeInterval(-60), position: position, limit: pageSize)
                 found += page.filter { email in
-                    TempMail.isAddressed(email, to: address) && !pendingDestroyThreads.contains(email.threadId)
+                    addresses.contains { TempMail.isAddressed(email, to: $0) } && !pendingDestroyThreads.contains(email.threadId)
                         && !(trash.map { email.isIn($0) } ?? false)
                 }
                 if page.count < pageSize { break }
