@@ -103,8 +103,8 @@
 - 新建、修改、删除按钮按对应权限显示。
 - 社区版上隐藏 `enterprise: true` 的字段和对象。
 - 不让管理员把自己锁在外面（`AdminSelf`）。Stalwart 自己不拦：1.2.4 上实测，管理员能删掉自己的账号，也能把自己的角色改成普通用户、把权限改成 `Inherit`，之后手机上就改不回来了。
-  - 会话里的账号 id 就是 `x:Account` 的 id（`sharesItsIdWithItsAdminAccount` 测着）。打开后台时读自己的 `domainId`、`roles.roleIds`、`memberGroupIds`；读不到（普通用户、恢复模式的管理员）就只护着账号本身。
-  - 不能删：自己的账号、自己所在的群组、自己的域名、自己用着的自定义角色。列表里没有删除，详情页的删除按钮变灰，下面写原因；批量删除跳过它们，并说明留下了几项。
+  - 会话里的账号 id 就是 `x:Account` 的 id（`sharesItsIdWithItsAdminAccount` 测着）。打开后台时读自己的 `domainId`、`roles.roleIds`、`memberGroupIds`，再读所在群组的 `roles.roleIds`，再顺着角色的 `roleIds` 一层层往下读，直到没有新的（`AdminSelf.load`）。读不到（普通用户、恢复模式的管理员）就只护着账号本身。
+  - 不能删：自己的账号、自己所在的群组、自己的域名、自己用着的自定义角色（直接给的、群组给的、别的角色带进来的都算）。列表里没有删除，详情页的删除按钮变灰，下面写原因；批量删除跳过它们，并说明留下了几项。
   - 只读：自己账号的 `roles`、`permissions`、`memberGroupIds`；自己所在群组的 `roles`、`permissions`；自己用着的角色的 `enabledPermissions`、`disabledPermissions`、`roleIds`。分组下面写一句为什么。
 - 改错就会连不上服务器的设置留给网页后台，Keel 里不显示（`AdminAccess.webOnly`）：
   - 网络设置、监听、网络服务；HTTP 和 HTTP 安全；JMAP 限制、推送、WebSocket。

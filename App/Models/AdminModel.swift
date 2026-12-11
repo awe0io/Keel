@@ -68,9 +68,7 @@ final class AdminModel {
     /// Not readable (an account that can't list accounts, the recovery
     /// admin): the account itself is still protected.
     private func ownAccount() async -> AdminSelf {
-        let id = service.accountId
-        let item = try? await service.get("x:Account", ids: [id], properties: AdminSelf.properties).first
-        return AdminSelf(accountId: id, account: item)
+        await AdminSelf.load(accountId: service.accountId, using: service)
     }
 
     /// Why this item can't be deleted here; nil when it can.

@@ -1,7 +1,8 @@
 import JMAP
 
 /// What the signed-in account's rights stand on: the account itself, its
-/// domain, its custom roles and the groups it is in. Stalwart lets an admin
+/// domain, the groups it is in, and every custom role it gets, directly,
+/// through a group or through another role. Stalwart lets an admin
 /// delete any of them, or take away their own roles and permissions, and
 /// then nothing on the phone can undo it. Keel keeps those out of reach.
 ///
@@ -31,6 +32,43 @@ public struct AdminSelf: Sendable, Equatable {
 
     /// The properties `init(accountId:account:)` reads.
     public static let properties = ["domainId", "roles", "memberGroupIds"]
+
+    /// The custom roles of a group the account is in (its `roles`).
+    public mutating func include(group: JSONValue) {
+        roleIds.formUnion(Self.ids(group["roles"]?["roleIds"]))
+    }
+
+    /// The roles these roles extend (their `roleIds`). Returns the ones not
+    /// known yet, to read next.
+    @discardableResult
+    public mutating func include(roles: [JSONValue]) -> Set<String> {
+        let extended = roles.reduce(into: Set<String>()) { $0.formUnion(Self.ids($1["roleIds"])) }
+        let new = extended.subtracting(roleIds)
+        roleIds.formUnion(new)
+        return new
+    }
+
+    /// Reads all of it: the account, its groups' roles, and the roles those
+    /// extend, as deep as they go. What can't be read is left out; the
+    /// account itself is always protected.
+    public static func load(accountId: String, using service: AdminService) async -> AdminSelf {
+        guard let account = try? await service.get("x:Account", ids: [accountId], properties: properties).first
+        else { return AdminSelf(accountId: accountId) }
+        var me = AdminSelf(accountId: accountId, account: account)
+        if !me.groupIds.isEmpty,
+            let groups = try? await service.get("x:Account", ids: me.groupIds.sorted(), properties: ["roles"])
+        {
+            for group in groups { me.include(group: group) }
+        }
+        var next = me.roleIds
+        // A cycle ends: only roles not seen yet are read again.
+        while !next.isEmpty,
+            let roles = try? await service.get("x:Role", ids: next.sorted(), properties: ["roleIds"])
+        {
+            next = me.include(roles: roles)
+        }
+        return me
+    }
 
     /// Why this item can't be deleted from Keel; nil when it can.
     public func protection(_ objectName: String, id: String) -> String? {

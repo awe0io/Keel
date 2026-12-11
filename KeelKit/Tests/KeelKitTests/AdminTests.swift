@@ -340,19 +340,31 @@ struct AdminSchemaStoreTests {
 
 @Suite("Admin self-protection")
 struct AdminSelfTests {
-    /// The account as `x:Account/get` returns it (1.2.4).
-    private let me = AdminSelf(
-        accountId: "c",
-        account: [
-            "id": "c", "domainId": "b", "memberGroupIds": ["d": true],
-            "roles": ["@type": "Custom", "roleIds": ["b": true]],
-        ])
+    /// Account "c" in domain "b" and group "d", with role "b".
+    private let me = AdminSelf(accountId: "c", domainId: "b", roleIds: ["b"], groupIds: ["d"])
 
-    @Test func readsWhatTheAccountStandsOn() {
-        #expect(me == AdminSelf(accountId: "c", domainId: "b", roleIds: ["b"], groupIds: ["d"]))
-        // The built-in roles name no role objects.
-        let admin = AdminSelf(accountId: "c", account: ["domainId": "b", "roles": ["@type": "Admin"]])
-        #expect(admin.roleIds.isEmpty)
+    /// As 1.2.4 returns them, read the way Keel reads them: the account,
+    /// its groups, the roles, the roles those extend
+    /// (`scripts/capture-fixtures.py admin_self`). The user has role "d" and
+    /// is in group "c", whose role "c" extends role "b".
+    @Test func readsWhatTheAccountStandsOn() throws {
+        let fixture = try JMAPCoding.decoder.decode(JSONValue.self, from: Fixture.data("admin_self.json"))
+        func list(_ key: String) -> [JSONValue] {
+            fixture[key]?["methodResponses"]?.arrayValue?.first?.arrayValue?[1]["list"]?.arrayValue ?? []
+        }
+        let account = try #require(list("account").first)
+        var me = AdminSelf(accountId: try #require(account["id"]?.stringValue), account: account)
+        #expect(me == AdminSelf(accountId: "d", domainId: "b", roleIds: ["d"], groupIds: ["c"]))
+        for group in list("groups") { me.include(group: group) }
+        #expect(me.roleIds == ["c", "d"])
+        #expect(me.include(roles: list("roles")) == ["b"])
+        #expect(me.include(roles: list("extended")).isEmpty)
+        #expect(me.roleIds == ["b", "c", "d"])
+
+        // A built-in role names no role objects.
+        let user = try #require(list("builtin").first)
+        #expect(user["roles"]?["@type"]?.stringValue == "User")
+        #expect(AdminSelf(accountId: "b", account: user).roleIds.isEmpty)
         // The recovery admin has no account of its own.
         #expect(AdminSelf(accountId: "d333333", account: nil) == AdminSelf(accountId: "d333333"))
     }

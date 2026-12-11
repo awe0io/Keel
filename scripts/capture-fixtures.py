@@ -492,6 +492,7 @@ def main():
 
     capture_admin()
     capture_mail_rules()
+    capture_admin_self()
 
 
 def capture_admin():
@@ -572,6 +573,52 @@ def capture_mail_rules():
     got = call(["x:MailRule/get", {"accountId": account, "ids": ids}, "g"])
     save("mail_rules.json", got)
     call(["x:MailRule/set", {"accountId": account, "destroy": ids}, "d"])
+
+
+def capture_admin_self():
+    """What an account's rights stand on, as the admin reads it: a user with
+    a role of its own, in a group whose role extends another role. Read the
+    way Keel reads them (account, then groups, then roles), then removed."""
+    using = ["urn:ietf:params:jmap:core", "urn:stalwart:jmap"]
+    account = next(iter(json.loads(http("GET", "/jmap/session")[1])["accounts"]))
+
+    def call(*calls):
+        responses = jmap(*calls, using=using)
+        for name, args, _ in responses["methodResponses"]:
+            if name == "error" or args.get("notCreated") or args.get("notDestroyed"):
+                sys.exit(f"admin_self: {json.dumps(args, ensure_ascii=False)}")
+        return responses
+
+    def created(response, key):
+        return response["methodResponses"][0][1]["created"][key]["id"]
+
+    domains = call(["x:Domain/get", {"accountId": account, "ids": None, "properties": ["name"]}, "d"])
+    domain = domains["methodResponses"][0][1]["list"][0]["id"]
+    # Accounts with a built-in role (the demo user): no role objects.
+    builtin = call(["x:Account/get", {"accountId": account, "ids": None,
+                    "properties": ["domainId", "roles", "memberGroupIds"]}, "a"])
+    audit = created(call(["x:Role/set", {"accountId": account, "create": {"r": {
+        "description": "审计", "enabledPermissions": {"sysDomainGet": True}}}}, "r"]), "r")
+    ops = created(call(["x:Role/set", {"accountId": account, "create": {"r": {
+        "description": "运维", "roleIds": {audit: True}}}}, "r"]), "r")
+    duty = created(call(["x:Role/set", {"accountId": account, "create": {"r": {
+        "description": "值班", "enabledPermissions": {"sysAccountGet": True}}}}, "r"]), "r")
+    group = created(call(["x:Account/set", {"accountId": account, "create": {"g": {
+        "@type": "Group", "name": "ops", "domainId": domain,
+        "roles": {"@type": "Custom", "roleIds": {ops: True}}}}}, "g"]), "g")
+    user = created(call(["x:Account/set", {"accountId": account, "create": {"u": {
+        "@type": "User", "name": "chief", "domainId": domain,
+        "roles": {"@type": "Custom", "roleIds": {duty: True}}, "memberGroupIds": {group: True}}}}, "u"]), "u")
+    save("admin_self.json", {
+        "builtin": builtin,
+        "account": call(["x:Account/get", {"accountId": account, "ids": [user],
+                         "properties": ["domainId", "roles", "memberGroupIds"]}, "a"]),
+        "groups": call(["x:Account/get", {"accountId": account, "ids": [group], "properties": ["roles"]}, "g"]),
+        "roles": call(["x:Role/get", {"accountId": account, "ids": [ops, duty], "properties": ["roleIds"]}, "r"]),
+        "extended": call(["x:Role/get", {"accountId": account, "ids": [audit], "properties": ["roleIds"]}, "r"]),
+    })
+    call(["x:Account/set", {"accountId": account, "destroy": [user, group]}, "d"])
+    call(["x:Role/set", {"accountId": account, "destroy": [duty, ops, audit]}, "d"])
 
 
 if __name__ == "__main__":

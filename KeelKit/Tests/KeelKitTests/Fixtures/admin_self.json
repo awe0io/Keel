@@ -1,0 +1,121 @@
+{
+  "account": {
+    "methodResponses": [
+      [
+        "x:Account/get",
+        {
+          "accountId": "d333333",
+          "list": [
+            {
+              "domainId": "b",
+              "id": "d",
+              "memberGroupIds": {
+                "c": true
+              },
+              "roles": {
+                "@type": "Custom",
+                "roleIds": {
+                  "d": true
+                }
+              }
+            }
+          ],
+          "notFound": []
+        },
+        "a"
+      ]
+    ],
+    "sessionState": "12a06551"
+  },
+  "builtin": {
+    "methodResponses": [
+      [
+        "x:Account/get",
+        {
+          "accountId": "d333333",
+          "list": [
+            {
+              "domainId": "b",
+              "id": "b",
+              "memberGroupIds": {},
+              "roles": {
+                "@type": "User"
+              }
+            }
+          ],
+          "notFound": []
+        },
+        "a"
+      ]
+    ],
+    "sessionState": "12a06551"
+  },
+  "extended": {
+    "methodResponses": [
+      [
+        "x:Role/get",
+        {
+          "accountId": "d333333",
+          "list": [
+            {
+              "id": "b",
+              "roleIds": {}
+            }
+          ],
+          "notFound": []
+        },
+        "r"
+      ]
+    ],
+    "sessionState": "12a06551"
+  },
+  "groups": {
+    "methodResponses": [
+      [
+        "x:Account/get",
+        {
+          "accountId": "d333333",
+          "list": [
+            {
+              "id": "c",
+              "roles": {
+                "@type": "Custom",
+                "roleIds": {
+                  "c": true
+                }
+              }
+            }
+          ],
+          "notFound": []
+        },
+        "g"
+      ]
+    ],
+    "sessionState": "12a06551"
+  },
+  "roles": {
+    "methodResponses": [
+      [
+        "x:Role/get",
+        {
+          "accountId": "d333333",
+          "list": [
+            {
+              "id": "c",
+              "roleIds": {
+                "b": true
+              }
+            },
+            {
+              "id": "d",
+              "roleIds": {}
+            }
+          ],
+          "notFound": []
+        },
+        "r"
+      ]
+    ],
+    "sessionState": "12a06551"
+  }
+}
