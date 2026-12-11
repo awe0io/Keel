@@ -299,10 +299,17 @@ struct MessageListView: View {
                 !account.pendingDestroyThreads.contains(openRow.threadId)
             {
                 let mainPage = account.page(mailboxId)
-                let stillInMailbox = mainPage == nil
-                    || mainPage!.emails.contains(where: { $0.threadId == openRow.threadId })
-                    || mainPage!.hasMore
-                if stillInMailbox {
+                let stillInMailbox: Bool
+                if found.emails.contains(where: { $0.threadId == openRow.threadId }) {
+                    stillInMailbox = true
+                } else if found.queryState == nil {
+                    // Offline filtering can only verify threads in the cached mailbox page.
+                    stillInMailbox = mainPage?.emails.contains(where: { $0.threadId == openRow.threadId }) == true
+                } else {
+                    stillInMailbox = try await account.containsThread(openRow.threadId, in: mailboxId)
+                }
+                guard generation == filterGeneration, filter == active else { return }
+                if stillInMailbox, selection == selectedId, !account.pendingDestroyThreads.contains(openRow.threadId) {
                     var kept = openRow
                     if let updated = mainPage?.emails.first(where: { $0.id == kept.id }) {
                         kept.keywords = updated.keywords

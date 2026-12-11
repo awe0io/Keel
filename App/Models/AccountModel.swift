@@ -449,6 +449,12 @@ final class AccountModel {
         return EmailPage(emails: slice, threadCounts: counts, position: position, total: cached.count, queryState: nil)
     }
 
+    func containsThread(_ threadId: String, in mailboxId: String) async throws -> Bool {
+        guard let service else { throw NotConnected() }
+        let ids = try await service.emailIds(inThread: threadId, mailbox: mailboxId)
+        return !ids.isEmpty
+    }
+
     // MARK: Reading
 
     func thread(_ threadId: String) async throws -> [Email] {
