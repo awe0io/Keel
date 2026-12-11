@@ -349,6 +349,8 @@ final class AccountModel {
         await flushDrafts(announce: false)
         await refreshMailboxes()
         for id in visible { await refreshList(id) }
+        // Pages that keep their own lists (temporary mail) look again too.
+        mailChanges += 1
     }
 
     // MARK: Mailboxes
