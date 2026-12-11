@@ -12,7 +12,7 @@ let package = Package(
     targets: [
         .target(name: "JMAP"),
         .target(name: "KeelCore", dependencies: ["JMAP"]),
-        .target(name: "KeelAdmin", dependencies: ["JMAP"]),
+        .target(name: "KeelAdmin", dependencies: ["JMAP"], resources: [.copy("Resources/admin-zh.json")]),
         .testTarget(
             name: "KeelKitTests",
             dependencies: ["JMAP", "KeelCore", "KeelAdmin"],

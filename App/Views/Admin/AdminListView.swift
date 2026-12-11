@@ -74,7 +74,7 @@ struct AdminListView: View {
                 massActionWarning, isPresented: Binding { massAction != nil } set: { if !$0 { massAction = nil } },
                 titleVisibility: .visible, presenting: massAction
             ) { action in
-                Button(AdminText.zh(action.label), role: action.kind == .delete ? .destructive : nil) {
+                Button(action.label, role: action.kind == .delete ? .destructive : nil) {
                     Task { await run(massAction: action) }
                 }
             }
@@ -155,7 +155,7 @@ struct AdminListView: View {
 
     @ViewBuilder
     private func menuItem(_ action: ItemAction, id: String) -> some View {
-        let label = AdminText.zh(action.label)
+        let label = action.label
         switch action.kind {
         case .view:
             if let target = action.objectName {
@@ -196,7 +196,7 @@ struct AdminListView: View {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     ForEach(Array(actions.enumerated()), id: \.offset) { _, action in
-                        Button(AdminText.zh(action.label), role: action.kind == .delete ? .destructive : nil) {
+                        Button(action.label, role: action.kind == .delete ? .destructive : nil) {
                             massAction = action
                         }
                     }

@@ -69,7 +69,7 @@ struct AdminFieldSections: View {
                         }
                     } header: {
                         if let title = section.title, !title.isEmpty {
-                            Text(AdminText.zh(title))
+                            Text(title)
                         }
                     } footer: {
                         if editable && shown.contains(where: { locked.contains($0.name) }) {
@@ -444,10 +444,10 @@ private struct AdminVariantList: View {
 
     var body: some View {
         List(variants) { variant in
-            NavigationLink(AdminText.zh(variant.label)) {
+            NavigationLink(variant.label) {
                 AdminCreateForm(
                     model: model, viewName: view.viewName, objectName: view.objectName, type: variant.name,
-                    preset: preset, verb: verb, title: AdminText.zh(variant.label), done: done)
+                    preset: preset, verb: verb, title: variant.label, done: done)
             }
         }
         .navigationTitle(verb == "执行" ? "操作" : "选择类型")

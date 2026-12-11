@@ -296,11 +296,6 @@ struct AdminValueTests {
         let draft = AdminDraft(["name": "x", "secret": .string(maskedSecret), "id": "tmp"])
         #expect(draft.creation == ["name": "x"])
     }
-
-    @Test func translatesTheNavigation() {
-        #expect(AdminText.zh("Domains") == "域名")
-        #expect(AdminText.zh("Something new") == "Something new")
-    }
 }
 
 @Suite("Admin schema store")
