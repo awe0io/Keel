@@ -323,8 +323,8 @@ private struct TempMailList: View {
                         }
                     }
                 } label: {
-                    Label(lifetime.title, systemImage: "timer")
-                        .labelStyle(.titleAndIcon)
+                    // Words, not just an icon: what a new address will last.
+                    Text("\(Image(systemName: "timer")) \(lifetime.title)")
                 }
                 .accessibilityLabel("新地址的有效期，\(lifetime.title)")
                 .accessibilityIdentifier("temp-mail-lifetime")
@@ -451,26 +451,26 @@ private struct TempAddressRow: View {
         }
     }
 
+    /// "还剩 14 分钟 · 等邮件中". Redrawn with the store's tick (every 15
+    /// seconds), not every second: a list of ticking rows keeps VoiceOver
+    /// and the system busy for nothing. The address's page counts seconds.
     private func status(count: Int, isExpired: Bool) -> some View {
-        // "还剩 14:32", ticking.
-        TimelineView(.periodic(from: .now, by: 1)) { context in
-            let now = context.date
-            let mail = count == 0 ? (isExpired ? "没有收到邮件" : "等邮件中") : "\(count) 封邮件"
-            Group {
-                if store.copied == address.email {
-                    Text("已拷贝").foregroundStyle(Color.accentColor)
-                } else if let expiresAt = address.expiresAt, !isExpired {
-                    let left = expiresAt.timeIntervalSince(now)
-                    Text("还剩 \(MaskedText.countdown(until: expiresAt, now: now)) · \(mail)")
-                        .foregroundStyle(left < 60 ? Color.orange : Color.secondary)
-                } else {
-                    Text(mail).foregroundStyle(.secondary)
-                }
+        let _ = store.tick
+        let mail = count == 0 ? (isExpired ? "没有收到邮件" : "等邮件中") : "\(count) 封邮件"
+        return Group {
+            if store.copied == address.email {
+                Text("已拷贝").foregroundStyle(Color.accentColor)
+            } else if let expiresAt = address.expiresAt, !isExpired {
+                let left = expiresAt.timeIntervalSinceNow
+                Text("\(left < 60 ? "不到 1 分钟" : MaskedText.remaining(until: expiresAt)) · \(mail)")
+                    .foregroundStyle(left < 120 ? Color.orange : Color.secondary)
+            } else {
+                Text(mail).foregroundStyle(.secondary)
             }
-            .font(.footnote)
-            .monospacedDigit()
-            .lineLimit(1)
         }
+        .font(.footnote)
+        .monospacedDigit()
+        .lineLimit(1)
     }
 }
 
