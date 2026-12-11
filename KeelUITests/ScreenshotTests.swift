@@ -83,7 +83,17 @@ final class ScreenshotTests: XCTestCase {
     /// The tabs beside mail: the demo account's temporary address with the
     /// code sent to it, then its lasting masked addresses.
     private func addresses(_ appearance: String) {
-        let app = launch(appearance)
+        let app: XCUIApplication
+        if isPad {
+            app = launch(appearance)
+        } else {
+            // iPhone: no tabs over a mailbox's list; back on the mailboxes, they return.
+            app = launchToInbox(appearance)
+            XCTAssertFalse(tab(app, "临时邮箱").isHittable)
+            app.navigationBars.buttons.element(boundBy: 0).tap()
+            wait(for: row(app, "收件箱"), "the mailboxes after going back", in: appearance)
+            settle()
+        }
         let temporary = tab(app, "临时邮箱")
         wait(for: temporary, "the tabs", in: appearance)
         temporary.tap()
