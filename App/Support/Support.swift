@@ -43,6 +43,34 @@ extension View {
             self.background(.ultraThinMaterial, in: shape)
         }
     }
+
+    /// A filter chip: Liquid Glass, tinted with the accent while selected.
+    @ViewBuilder
+    func chipGlass(selected: Bool) -> some View {
+        if #available(iOS 26.0, *) {
+            self.glassEffect(
+                selected ? .regular.tint(Color.accentColor.opacity(0.22)).interactive() : .regular.interactive(),
+                in: Capsule())
+        } else if selected {
+            self.background(Color.keelAccentSoft, in: Capsule())
+        } else {
+            self.background(.ultraThinMaterial, in: Capsule())
+        }
+    }
+}
+
+/// Glass shapes drawn together, so they render as one layer of glass.
+struct GlassGroup<Content: View>: View {
+    var spacing: CGFloat = 4
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        if #available(iOS 26.0, *) {
+            GlassEffectContainer(spacing: spacing) { content }
+        } else {
+            content
+        }
+    }
 }
 
 extension Color {
