@@ -1,0 +1,48 @@
+{
+  "methodResponses": [
+    [
+      "x:MaskedEmail/get",
+      {
+        "accountId": "b",
+        "list": [
+          {
+            "createdAt": "2026-12-11T12:58:22Z",
+            "createdBy": null,
+            "description": "论坛注册",
+            "email": "xpmj90ts4ac5hwld.a7t789xfva0w19uihjda8n2u@keel.test",
+            "enable": true,
+            "expiresAt": null,
+            "forDomain": null,
+            "id": "jszw7zdkaaqa",
+            "url": null
+          },
+          {
+            "createdAt": "2026-12-11T12:58:22Z",
+            "createdBy": null,
+            "description": "收验证码",
+            "email": "xcwbue6xhb2ybklh.a7t789xfvbk99xgt3srqr0wm@keel.test",
+            "enable": false,
+            "expiresAt": "2026-12-12T12:58:22Z",
+            "forDomain": null,
+            "id": "jszw7zdkabaa",
+            "url": null
+          },
+          {
+            "createdAt": "2026-12-11T12:58:22Z",
+            "createdBy": null,
+            "description": null,
+            "email": "ok43oc1eotxgpi1u.a7t789xkqcq32dtqw3dvqxue@keel.test",
+            "enable": true,
+            "expiresAt": null,
+            "forDomain": null,
+            "id": "jszw7zdmabqa",
+            "url": null
+          }
+        ],
+        "notFound": []
+      },
+      "g"
+    ]
+  ],
+  "sessionState": "2116971e"
+}

@@ -361,6 +361,32 @@ struct LiveServerSettingsTests {
         #expect(try await mail.mailRules().contains { $0.id == id } == false)
     }
 
+    @Test func makesSwitchesAndDeletesMaskedAddresses() async throws {
+        let mail = try await LiveServer.userMail()
+        let expiry = Date().addingTimeInterval(3600)
+        let temporary = try await mail.createMaskedEmail(description: "Keel 测试", expiresAt: expiry)
+        let lasting = try await mail.createMaskedEmail(description: "", expiresAt: nil)
+        #expect(temporary.email.contains("@"))
+        #expect(lasting.email.contains("@"))
+        #expect(temporary.email != lasting.email)
+
+        var listed = try await mail.maskedEmails()
+        let found = try #require(listed.first { $0.id == temporary.id })
+        #expect(found.description == "Keel 测试")
+        #expect(found.isTemporary)
+        #expect(abs(found.expiresAt!.timeIntervalSince(expiry)) < 2)
+        #expect(listed.first { $0.id == lasting.id }?.isTemporary == false)
+
+        try await mail.setMaskedEmail(lasting.id, enabled: false)
+        listed = try await mail.maskedEmails()
+        #expect(listed.first { $0.id == lasting.id }?.enable == false)
+
+        try await mail.destroyMaskedEmail(temporary.id)
+        try await mail.destroyMaskedEmail(lasting.id)
+        listed = try await mail.maskedEmails()
+        #expect(!listed.contains { $0.id == temporary.id || $0.id == lasting.id })
+    }
+
     @Test func appPasswordsWorkUntilRevoked() async throws {
         let mail = try await LiveServer.userMail()
         let created = try await mail.createAppPassword(named: "Keel 测试")

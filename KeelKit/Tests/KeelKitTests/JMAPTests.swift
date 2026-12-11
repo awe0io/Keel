@@ -283,3 +283,40 @@ struct DroppedConnectionTests {
         #expect(posts(transport) == 1)
     }
 }
+
+@Suite("Masked addresses")
+struct MaskedEmailTests {
+    /// `masked_emails.json`: what Stalwart 1.2.4 returns from
+    /// `x:MaskedEmail/get` for a lasting address, a disabled temporary one
+    /// and one made with nothing set (captured by `scripts/capture-fixtures.py`).
+    @Test func decodesWhatTheServerReturns() throws {
+        let arguments = try Fixture.arguments("masked_emails.json", "x:MaskedEmail/get")
+        let list = try arguments.decode(GetResponse<MaskedEmail>.self).list
+        let byPurpose = Dictionary(uniqueKeysWithValues: list.map { ($0.description ?? "", $0) })
+
+        let lasting = try #require(byPurpose["论坛注册"])
+        #expect(lasting.enable && !lasting.isTemporary && lasting.email.hasSuffix("@keel.test"))
+        #expect(lasting.createdAt != nil)
+
+        let temporary = try #require(byPurpose["收验证码"])
+        #expect(!temporary.enable && temporary.isTemporary)
+        let made = try #require(temporary.createdAt), expires = try #require(temporary.expiresAt)
+        #expect(expires.timeIntervalSince(made) == 86_400)
+        #expect(!temporary.isExpired(at: made) && temporary.isExpired(at: expires))
+
+        let bare = try #require(byPurpose[""])
+        #expect(bare.description == nil && bare.enable && bare.expiresAt == nil && bare.forDomain == nil)
+    }
+
+    @Test func sortsTemporaryThenLastingThenExpired() {
+        let now = Date(timeIntervalSince1970: 1_000_000)
+        let addresses = [
+            MaskedEmail(id: "old", email: "a@x", createdAt: now.addingTimeInterval(-500)),
+            MaskedEmail(id: "gone", email: "b@x", expiresAt: now.addingTimeInterval(-10)),
+            MaskedEmail(id: "later", email: "c@x", expiresAt: now.addingTimeInterval(7200)),
+            MaskedEmail(id: "new", email: "d@x", createdAt: now.addingTimeInterval(-5)),
+            MaskedEmail(id: "soon", email: "e@x", expiresAt: now.addingTimeInterval(60)),
+        ]
+        #expect(MaskedEmail.sorted(addresses, now: now).map(\.id) == ["soon", "later", "new", "old", "gone"])
+    }
+}

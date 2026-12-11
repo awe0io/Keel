@@ -145,8 +145,9 @@ struct AccountSettingsView: View {
                     if account.features.management {
                         NavigationLink("收信规则") { RulesView(account: account, service: service) }
                         NavigationLink("应用密码") { AppPasswordsView(service: service) }
+                        NavigationLink("隐藏邮件地址") { MaskedEmailsView(service: service) }
                     } else if account.needsManagementGrant {
-                        Button("再授权一次，开启收信规则和应用密码") { grantingManagement = true }
+                        Button("再授权一次，开启收信规则、应用密码和隐藏地址") { grantingManagement = true }
                     }
                 } header: {
                     Text("服务器")
