@@ -42,6 +42,8 @@ struct AdminFieldSections: View {
     let editable: Bool
     /// Show secrets in clear (right after the server made them).
     var revealsSecrets = false
+    /// Shown, not changed: what gives the signed-in account its rights.
+    var locked: Set<String> = []
 
     var body: some View {
         if let schema = model.schema,
@@ -60,13 +62,18 @@ struct AdminFieldSections: View {
                                 AdminFieldRow(
                                     model: model, formField: formField, field: field,
                                     value: $value.member(formField.name),
-                                    editable: editable && field.isEditable(creating: creating),
+                                    editable: editable && field.isEditable(creating: creating)
+                                        && !locked.contains(formField.name),
                                     revealsSecrets: revealsSecrets)
                             }
                         }
                     } header: {
                         if let title = section.title, !title.isEmpty {
                             Text(AdminText.zh(title))
+                        }
+                    } footer: {
+                        if editable && shown.contains(where: { locked.contains($0.name) }) {
+                            Text(AdminSelf.lockedNote)
                         }
                     }
                 }
@@ -117,11 +124,17 @@ struct AdminFormView: View {
     }
 
     /// Items opened from a list can be deleted; a view that only shows part
-    /// of an item (its DNS zone) cannot.
-    private var canDestroy: Bool {
+    /// of an item (its DNS zone) cannot. Neither can what the signed-in
+    /// account stands on (`protection`).
+    private var mayDestroy: Bool {
         guard let view, let access = model.access, view.kind == .object else { return false }
         let isListView = viewName == view.objectName || model.schema?.lists[viewName] != nil
         return isListView && access.can(.destroy, view)
+    }
+
+    private var protection: String? {
+        guard let view else { return nil }
+        return model.protection(view.objectName, id: id)
     }
 
     private var current: Binding<JSONValue> {
@@ -159,11 +172,14 @@ struct AdminFormView: View {
             if let view, draft != nil {
                 AdminFieldSections(
                     model: model, viewName: viewName, objectName: view.objectName, value: current, creating: false,
-                    editable: canUpdate && !needsReload)
-                if canDestroy {
+                    editable: canUpdate && !needsReload, locked: model.lockedFields(view.objectName, id: id))
+                if mayDestroy {
                     Section {
                         Button("删除", role: .destructive) { confirmsDelete = true }
                             .frame(maxWidth: .infinity)
+                            .disabled(protection != nil)
+                    } footer: {
+                        if let protection { Text(protection) }
                     }
                 }
             }
@@ -351,7 +367,7 @@ struct AdminFormView: View {
     }
 
     private func delete() async {
-        guard let view else { return }
+        guard let view, protection == nil else { return }
         saveTask?.cancel()
         deleteError = nil
         do {

@@ -100,4 +100,16 @@ struct AdminUserLiveTests {
         #expect(access.navigation().map(\.name) == ["Account"])
         #expect(access.isVisible("x:ApiKey"))
     }
+
+    /// Keel keeps an admin from deleting or demoting the account it signed
+    /// in with, found by id: the session's account id is its `x:Account` id.
+    @Test func sharesItsIdWithItsAdminAccount() async throws {
+        let mine = try #require(try await LiveServer.userClient().fetchSession().mailAccountId)
+        let client = LiveServer.client()
+        let session = try await client.fetchSession()
+        let admin = AdminService(client: client, accountId: try #require(session.mailAccountId))
+        let accounts = try await admin.get("x:Account", ids: [mine], properties: ["name"])
+        let name = try #require(LiveServer.user?.0.split(separator: "@").first.map(String.init))
+        #expect(accounts.first?["name"]?.stringValue == name)
+    }
 }

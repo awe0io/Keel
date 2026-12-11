@@ -337,3 +337,48 @@ struct AdminSchemaStoreTests {
         #expect(AdminSchemaStore.cacheKey("/api/schema/../../x") == "x")
     }
 }
+
+@Suite("Admin self-protection")
+struct AdminSelfTests {
+    /// The account as `x:Account/get` returns it (1.2.4).
+    private let me = AdminSelf(
+        accountId: "c",
+        account: [
+            "id": "c", "domainId": "b", "memberGroupIds": ["d": true],
+            "roles": ["@type": "Custom", "roleIds": ["b": true]],
+        ])
+
+    @Test func readsWhatTheAccountStandsOn() {
+        #expect(me == AdminSelf(accountId: "c", domainId: "b", roleIds: ["b"], groupIds: ["d"]))
+        // The built-in roles name no role objects.
+        let admin = AdminSelf(accountId: "c", account: ["domainId": "b", "roles": ["@type": "Admin"]])
+        #expect(admin.roleIds.isEmpty)
+        // The recovery admin has no account of its own.
+        #expect(AdminSelf(accountId: "d333333", account: nil) == AdminSelf(accountId: "d333333"))
+    }
+
+    @Test func keepsItsFoundationsFromBeingDeleted() {
+        #expect(me.protection("x:Account", id: "c") != nil)
+        #expect(me.protection("x:Account", id: "d") != nil)
+        #expect(me.protection("x:Domain", id: "b") != nil)
+        #expect(me.protection("x:Role", id: "b") != nil)
+        // Ids are per object: another account "b" is fair game.
+        #expect(me.protection("x:Account", id: "b") == nil)
+        #expect(me.protection("x:Domain", id: "c") == nil)
+        #expect(me.protection("x:MailingList", id: "c") == nil)
+    }
+
+    @Test func locksItsOwnRights() {
+        #expect(me.lockedFields("x:Account", id: "c") == ["roles", "permissions", "memberGroupIds"])
+        #expect(me.lockedFields("x:Account", id: "d") == ["roles", "permissions"])
+        #expect(me.lockedFields("x:Role", id: "b").contains("enabledPermissions"))
+        #expect(me.lockedFields("x:Account", id: "b").isEmpty)
+        // Each locked name is a real field.
+        for name in me.lockedFields("x:Account", id: "c") {
+            #expect(schema.fields["x:UserAccount"]?.properties[name] != nil, "\(name)")
+        }
+        for name in me.lockedFields("x:Role", id: "b") {
+            #expect(schema.fields["x:Role"]?.properties[name] != nil, "\(name)")
+        }
+    }
+}

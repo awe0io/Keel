@@ -142,7 +142,7 @@ struct AdminListView: View {
             AdminItemRow(model: model, viewName: viewName, item: item)
         }
         .swipeActions {
-            if can(.destroy) {
+            if mayDelete(id) {
                 Button("删除", role: .destructive) { deleting = id }
             }
         }
@@ -173,7 +173,7 @@ struct AdminListView: View {
                 Button(label) { Task { await setProperties(action.properties, on: [id]) } }
             }
         case .delete:
-            if can(.destroy) {
+            if mayDelete(id) {
                 Button(label, role: .destructive) { deleting = id }
             }
         case .separator:
@@ -237,6 +237,12 @@ struct AdminListView: View {
     }
 
     // MARK: Data
+
+    /// Not what the signed-in account stands on: the form says why.
+    private func mayDelete(_ id: String) -> Bool {
+        guard can(.destroy), let view else { return false }
+        return model.protection(view.objectName, id: id) == nil
+    }
 
     private func rowTitle(_ id: String) -> String {
         guard let item = items[id] else { return id }
@@ -329,6 +335,8 @@ struct AdminListView: View {
 
     private func delete(_ targets: [String]) async {
         guard let view else { return }
+        let targets = targets.filter { model.protection(view.objectName, id: $0) == nil }
+        guard !targets.isEmpty else { return }
         do {
             try await model.service.destroy(view.objectName, ids: targets)
             ids.removeAll { targets.contains($0) }
@@ -365,21 +373,31 @@ struct AdminListView: View {
 
     private func run(massAction action: ItemAction) async {
         guard let view else { return }
+        var kept = 0
+        var failure: String?
         do {
             let all = try await model.service.allIds(view.objectName, filter: loadedFilter)
             switch action.kind {
             case .delete:
-                try await model.service.destroy(view.objectName, ids: all)
-                await forget(all)
+                // Everything but what the signed-in account stands on.
+                let doomed = all.filter { model.protection(view.objectName, id: $0) == nil }
+                kept = all.count - doomed.count
+                try await model.service.destroy(view.objectName, ids: doomed)
+                await forget(doomed)
             case .setProperty: try await model.service.update(view.objectName, ids: all, action.properties)
             default: return
             }
             Feedback.success()
         } catch {
             Feedback.warning()
-            self.error = error.localizedDescription
+            failure = error.localizedDescription
         }
         await load(reset: true)
+        if let failure {
+            error = failure
+        } else if kept > 0 {
+            error = "留下了 \(kept) 项：你自己的账号，和你的权限靠着的域名、群组、角色，不能在这里删。"
+        }
     }
 }
 
