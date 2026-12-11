@@ -89,7 +89,8 @@ final class ScreenshotTests: XCTestCase {
         } else {
             // iPhone: no tabs over a mailbox's list; back on the mailboxes, they return.
             app = launchToInbox(appearance)
-            XCTAssertFalse(tab(app, "临时邮箱").isHittable)
+            let hiddenTab = tab(app, "临时邮箱")
+            XCTAssertFalse(hiddenTab.exists && hiddenTab.isHittable, "the tabs show over a mailbox's list")
             app.navigationBars.buttons.element(boundBy: 0).tap()
             wait(for: row(app, "收件箱"), "the mailboxes after going back", in: appearance)
             settle()
