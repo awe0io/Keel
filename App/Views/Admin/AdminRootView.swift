@@ -56,7 +56,7 @@ private struct AdminHomeView: View {
                             AdminNavigationRow(model: model, item: item, showsIcon: true)
                         }
                     } header: {
-                        Text(AdminText.zh(layout.name))
+                        Text(AdminText.navigation(layout.name))
                     } footer: {
                         if layout.name == "Settings" {
                             Text("监听端口、HTTP、TLS 证书、登录方式、数据存储、自动封禁这类改错就会连不上服务器的设置不在这里，要改请用 Stalwart 网页后台。")
@@ -94,7 +94,7 @@ private struct AdminGroupView: View {
             ForEach(Array(items.enumerated()), id: \.offset) { _, item in
                 switch item {
                 case .container(let name, _, let children):
-                    Section(AdminText.zh(name)) {
+                    Section(AdminText.navigation(name)) {
                         ForEach(Array(children.enumerated()), id: \.offset) { _, child in
                             AdminNavigationRow(model: model, item: child, showsIcon: false)
                         }
@@ -118,13 +118,13 @@ private struct AdminNavigationRow: View {
         switch item {
         case .link(let name, let icon, let viewName):
             NavigationLink {
-                AdminPageView(model: model, viewName: viewName, title: AdminText.zh(name))
+                AdminPageView(model: model, viewName: viewName, title: AdminText.navigation(name))
             } label: {
                 label(name, icon)
             }
         case .container(let name, let icon, let items):
             NavigationLink {
-                AdminGroupView(model: model, title: AdminText.zh(name), items: items)
+                AdminGroupView(model: model, title: AdminText.navigation(name), items: items)
             } label: {
                 label(name, icon)
             }
@@ -134,9 +134,9 @@ private struct AdminNavigationRow: View {
     @ViewBuilder
     private func label(_ name: String, _ icon: String?) -> some View {
         if showsIcon {
-            Label(AdminText.zh(name), systemImage: AdminIcon.symbol(icon))
+            Label(AdminText.navigation(name), systemImage: AdminIcon.symbol(icon))
         } else {
-            Text(AdminText.zh(name))
+            Text(AdminText.navigation(name))
         }
     }
 }

@@ -53,7 +53,7 @@ struct AdminFieldRow: View {
     let editable: Bool
     var revealsSecrets = false
 
-    private var label: String { AdminText.zh(formField.label) }
+    private var label: String { formField.label }
     private var summary: String { model.schema?.summary(value, type: field.type) ?? "" }
 
     var body: some View {
@@ -459,7 +459,7 @@ struct AdminEnumPicker: View {
                 Text("无").tag("")
             }
             ForEach(cases) { option in
-                Text(AdminText.zh(option.label)).tag(option.name)
+                Text(option.label).tag(option.name)
             }
         }
     }
@@ -724,15 +724,14 @@ struct AdminObjectEditor: View {
                     if editable {
                         Picker("类型", selection: type) {
                             ForEach(variants) { variant in
-                                Text(AdminText.zh(variant.label)).tag(variant.name)
+                                Text(variant.label).tag(variant.name)
                             }
                         }
                         .pickerStyle(.menu)
                     } else {
                         LabeledContent(
                             "类型",
-                            value: value.typeName.flatMap { model.schema?.variantLabel(of: objectName, type: $0) }
-                                .map(AdminText.zh) ?? "—")
+                            value: value.typeName.flatMap { model.schema?.variantLabel(of: objectName, type: $0) } ?? "—")
                     }
                 }
             }
@@ -846,7 +845,7 @@ struct AdminObjectListEditor: View {
         guard let schema = model.schema else { return "第 \(index + 1) 项" }
         var parts: [String] = []
         if let type = item.typeName {
-            parts.append(AdminText.zh(schema.variantLabel(of: objectName, type: type) ?? type))
+            parts.append(schema.variantLabel(of: objectName, type: type) ?? type)
         }
         if let form = schema.form(for: objectName, objectName: objectName, type: item.typeName) {
             let first = form.sections.flatMap(\.fields).lazy.compactMap { formField -> String? in
@@ -929,7 +928,7 @@ struct AdminSetEditor: View {
                 value = .idSet(next)
             } label: {
                 HStack {
-                    Text(AdminText.zh(option.label)).foregroundStyle(Color.primary)
+                    Text(option.label).foregroundStyle(Color.primary)
                     Spacer()
                     if members.contains(option.name) {
                         Image(systemName: "checkmark").foregroundStyle(Color.accentColor).fontWeight(.semibold)
@@ -1006,7 +1005,7 @@ struct AdminMapEditor: View {
 
     private func keyText(_ key: String) -> String {
         switch keyType {
-        case .enumeration(let name, _): return AdminText.zh(model.schema?.enumLabel(name, value: key) ?? key)
+        case .enumeration(let name, _): return model.schema?.enumLabel(name, value: key) ?? key
         case .objectId(let target, _): return model.label(target, id: key) ?? key
         default: return key
         }
@@ -1036,7 +1035,7 @@ struct AdminMapEditor: View {
             }
         }
         .alert("添加", isPresented: $addingKey) {
-            TextField(keyLabel.map(AdminText.zh) ?? "名称", text: $newKey)
+            TextField(keyLabel ?? "名称", text: $newKey)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
             Button("添加") { add(newKey) }
@@ -1060,7 +1059,7 @@ struct AdminMapEditor: View {
             let remaining = (model.schema?.enumCases(name) ?? []).filter { value[$0.name] == nil }
             Menu {
                 ForEach(remaining) { option in
-                    Button(AdminText.zh(option.label)) { add(option.name) }
+                    Button(option.label) { add(option.name) }
                 }
             } label: {
                 Label("添加", systemImage: "plus")

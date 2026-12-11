@@ -54,7 +54,8 @@ final class AdminModel {
         isLoading = true
         defer { isLoading = false }
         do {
-            async let schema = AdminSchemaStore.shared.schema(using: service.client)
+            // In Chinese off the main actor: the server only has English.
+            async let schema = AdminSchemaStore.shared.schema(using: service.client).inChinese()
             async let account = service.accountInfo()
             async let me = ownAccount()
             let loaded = AdminAccess(schema: try await schema, account: try await account)
