@@ -7,7 +7,7 @@ Then render them into the icon set with scripts/app-icon.js (see README.md).
 def svg(defs, body):
     return f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024"><defs>{defs}</defs>{body}</svg>'
 
-def envelope(bg_top, bg_bottom, crease_a, crease_b, shadow=0.28, paper=("#FFFFFF", "#EEF0F3"), flap_shade=0.05):
+def envelope(bg_top, bg_bottom, crease_a, crease_b, shadow=0.28, paper=("#FFFFFF", "#EEF0F3"), flap=0.5):
     x0, y0, x1, y1 = 188, 300, 836, 724         # envelope body
     tip = (512, 598)
     defs = (f'<linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="{bg_top}"/><stop offset="1" stop-color="{bg_bottom}"/></linearGradient>'
@@ -25,11 +25,13 @@ def envelope(bg_top, bg_bottom, crease_a, crease_b, shadow=0.28, paper=("#FFFFFF
     b += '<g clip-path="url(#body)">'
     # the flap sits on top: a faint shadow just under its edge, and the flap a touch brighter
     b += f'<path d="{crease}" fill="none" stroke="#000" stroke-opacity="0.10" stroke-width="16" filter="url(#soft)" transform="translate(0 10)"/>'
-    b += f'<path d="M{x0} {y0}{crease[crease.index("L"):]}L{x1} {y0}Z" fill="#FFFFFF" opacity="{flap_shade * 10}"/>'
+    b += f'<path d="M{x0} {y0}{crease[crease.index("L"):]}L{x1} {y0}Z" fill="#FFFFFF" opacity="{flap}"/>'
     b += '</g>'
     b += f'<path d="{crease}" fill="none" stroke="url(#crease)" stroke-width="13" stroke-linecap="round" stroke-linejoin="round"/>'
     return svg(defs, b)
 
-open("keel-icon.svg", "w").write(envelope("#F7F8FA", "#E6E9EE", "#4DA3FF", "#0A63E8", shadow=0.18))
+# Light: a black envelope on white. Dark: a white one on black.
+open("keel-icon.svg", "w").write(
+    envelope("#FFFFFF", "#F1F2F5", "#5AB0FF", "#1A73F0", shadow=0.22, paper=("#3A3A3C", "#111113"), flap=0.07))
 open("keel-icon-dark.svg", "w").write(envelope("#141416", "#050506", "#5AB0FF", "#1A73F0"))
 open("keel-icon-tinted.svg", "w").write(envelope("#000000", "#000000", "#8E8E93", "#6E6E73", shadow=0.4, paper=("#FFFFFF", "#E5E5EA")))
