@@ -134,6 +134,8 @@ private struct TempMailPage: View {
     /// Made on this page: kept when a list fetched before it came back
     /// without it.
     @State private var made: [MaskedEmail] = []
+    /// Discarded on this page: a list fetched before that doesn't bring them back.
+    @State private var discarded: Set<String> = []
     /// Bumped when the current address expires, to redraw the page.
     @State private var expiredTick = 0
 
@@ -467,7 +469,9 @@ private struct TempMailPage: View {
             let stale = all.filter { $0.isTemporary && ($0.expiresAt ?? now) < now.addingTimeInterval(-3600) }
             for address in stale { try? await service.destroyMaskedEmail(address.id) }
             // Switched off elsewhere: it takes no mail, so it is not offered.
-            let fetched = all.filter { $0.isTemporary && $0.enable && !stale.contains($0) }
+            let fetched = all.filter {
+                $0.isTemporary && $0.enable && !stale.contains($0) && !discarded.contains($0.id)
+            }
             let missing = made.filter { mine in
                 !fetched.contains { $0.id == mine.id } && addresses?.contains { $0.id == mine.id } != false
             }
@@ -536,6 +540,7 @@ private struct TempMailPage: View {
     private func discard(_ address: MaskedEmail) {
         // The card may show it without it being picked (the newest is).
         let wasShown = current?.id == address.id
+        discarded.insert(address.id)
         withAnimation(Motion.standard) {
             addresses?.removeAll { $0.id == address.id }
             if wasShown {
@@ -547,6 +552,8 @@ private struct TempMailPage: View {
             do {
                 try await service.destroyMaskedEmail(address.id)
             } catch {
+                // Still there: show it again, and why.
+                discarded.remove(address.id)
                 await load()
                 self.error = MaskedText.message(for: error)
             }
