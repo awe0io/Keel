@@ -20,6 +20,10 @@ struct MessageListView: View {
     /// Bumped by every search and by clearing the field; answers to an
     /// older one are dropped.
     @State private var searchGeneration = 0
+    /// The search field shows only once the search button is tapped, so it
+    /// never pops in under the title on its own.
+    @State private var showsSearch = false
+    @State private var searchFocused = false
 
     @State private var filter: MailFilter = .all
     @State private var filtered: EmailPage?
@@ -71,7 +75,97 @@ struct MessageListView: View {
         }
     }
 
+    // Split up so the compiler can type-check each part in time.
     var body: some View {
+        withListSync(withSearch(chrome))
+    }
+
+    private var chrome: some View {
+        list
+            .listStyle(.plain)
+            .overlay { emptyState }
+            .navigationTitle(mailbox.map(MailboxTree.title(for:)) ?? "")
+            .toolbar { toolbarItems }
+            .safeAreaInset(edge: .bottom) {
+                VStack(spacing: 0) {
+                    if let undo = account.undo {
+                        UndoBar(title: undo.title) { account.performUndo() }
+                    }
+                    if !network.isOnline {
+                        OfflineBar()
+                    }
+                }
+            }
+            .animation(Motion.standard, value: account.undo?.id)
+            .animation(Motion.standard, value: network.isOnline)
+    }
+
+    private func withSearch(_ content: some View) -> some View {
+        content
+            .modifier(SearchOnDemand(isOn: showsSearch, text: $query, isPresented: $searchFocused))
+            .onChange(of: searchFocused) {
+                // Cancelled: the field goes away again.
+                if !searchFocused { showsSearch = false }
+            }
+            .onSubmit(of: .search) { Task { await search() } }
+            .onChange(of: query) {
+                guard query.isEmpty else { return }
+                searchGeneration += 1
+                results = nil
+                isSearching = false
+                if filter != .all {
+                    Task { await loadFilter(keepSelection: true) }
+                }
+            }
+            .refreshable {
+                if results != nil {
+                    await search()
+                } else if filter != .all {
+                    pinnedRow = nil
+                    await account.pullToRefresh(mailboxId)
+                    await loadFilter(keepSelection: false)
+                } else {
+                    await account.pullToRefresh(mailboxId)
+                }
+            }
+    }
+
+    private func withListSync(_ content: some View) -> some View {
+        content
+            .task {
+                account.beginShowing(mailboxId)
+                await account.refreshList(mailboxId)
+            }
+            .onDisappear { account.endShowing(mailboxId) }
+            .onChange(of: account.page(mailboxId)) { oldPage, newPage in
+                syncSnapshotsWithMailboxPage(from: oldPage, to: newPage)
+            }
+            .onChange(of: account.lastSync) {
+                guard filter != .all, results == nil else { return }
+                Task { await loadFilter(keepSelection: true) }
+            }
+            .onChange(of: account.pendingDestroyThreads) {
+                guard filter != .all, results == nil else { return }
+                Task { await loadFilter(keepSelection: true) }
+            }
+            .onChange(of: selection) {
+                if selection != pinnedRow?.id { pinnedRow = nil }
+                guard let email = rows.first(where: { $0.id == selection }) else {
+                    opened = nil
+                    return
+                }
+                opened = OpenedEmail(email: email, mailboxId: context(email))
+                Feedback.selection()
+            }
+            .onChange(of: rows) {
+                // The open email left this list (archived, deleted): close it.
+                if let selection, !rows.contains(where: { $0.id == selection }), results == nil, !isSearching, !isFiltering {
+                    self.selection = nil
+                }
+            }
+    }
+
+    private var list: some View {
         List(selection: $selection) {
             if showsFilters {
                 FilterBar(selected: filter) { picked in
@@ -122,94 +216,44 @@ struct MessageListView: View {
                 .listRowSeparator(.hidden)
             }
         }
-        .listStyle(.plain)
-        .overlay { emptyState }
-        .navigationTitle(mailbox.map(MailboxTree.title(for:)) ?? "")
-        .searchable(text: $query, prompt: "搜索全部邮件")
-        .onSubmit(of: .search) { Task { await search() } }
-        .onChange(of: query) {
-            guard query.isEmpty else { return }
-            searchGeneration += 1
-            results = nil
-            isSearching = false
-            if filter != .all {
-                Task { await loadFilter(keepSelection: true) }
-            }
-        }
-        .refreshable {
-            if results != nil {
-                await search()
-            } else if filter != .all {
-                pinnedRow = nil
-                await account.pullToRefresh(mailboxId)
-                await loadFilter(keepSelection: false)
-            } else {
-                await account.pullToRefresh(mailboxId)
-            }
-        }
-        .task {
-            account.beginShowing(mailboxId)
-            await account.refreshList(mailboxId)
-        }
-        .onDisappear { account.endShowing(mailboxId) }
-        .onChange(of: account.page(mailboxId)) { oldPage, newPage in
-            syncSnapshotsWithMailboxPage(from: oldPage, to: newPage)
-        }
-        .onChange(of: account.lastSync) {
-            guard filter != .all, results == nil else { return }
-            Task { await loadFilter(keepSelection: true) }
-        }
-        .onChange(of: account.pendingDestroyThreads) {
-            guard filter != .all, results == nil else { return }
-            Task { await loadFilter(keepSelection: true) }
-        }
-        .onChange(of: selection) {
-            if selection != pinnedRow?.id { pinnedRow = nil }
-            guard let email = rows.first(where: { $0.id == selection }) else {
-                opened = nil
-                return
-            }
-            opened = OpenedEmail(email: email, mailboxId: context(email))
-            Feedback.selection()
-        }
-        .onChange(of: rows) {
-            // The open email left this list (archived, deleted): close it.
-            if let selection, !rows.contains(where: { $0.id == selection }), results == nil, !isSearching, !isFiltering {
-                self.selection = nil
-            }
-        }
-        .toolbar {
-            ToolbarItemGroup(placement: .bottomBar) {
-                Spacer()
-                if !status.isEmpty {
-                    Text(status)
-                        .font(.caption)
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        // The bottom bar squeezed it to "更…".
-                        .fixedSize()
-                    Spacer()
-                }
+    }
+
+    @ToolbarContentBuilder
+    private var toolbarItems: some ToolbarContent {
+        if !showsSearch {
+            ToolbarItem(placement: .topBarTrailing) {
                 Button {
-                    compose(ComposeRequest(title: "新邮件", message: account.newMessage()))
+                    Feedback.selection()
+                    showsSearch = true
+                    // Once the field is there, focus it.
+                    Task { @MainActor in
+                        await Task.yield()
+                        searchFocused = true
+                    }
                 } label: {
-                    Label("写邮件", systemImage: "square.and.pencil")
+                    Label("搜索", systemImage: "magnifyingglass")
                 }
+                .accessibilityIdentifier("search-button")
             }
         }
-        .safeAreaInset(edge: .bottom) {
-            VStack(spacing: 0) {
-                if let undo = account.undo {
-                    UndoBar(title: undo.title) { account.performUndo() }
-                }
-                if !network.isOnline {
-                    OfflineBar()
-                }
+        ToolbarItemGroup(placement: .bottomBar) {
+            Spacer()
+            if !status.isEmpty {
+                Text(status)
+                    .font(.caption)
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    // The bottom bar squeezed it to "更…".
+                    .fixedSize()
+                Spacer()
+            }
+            Button {
+                compose(ComposeRequest(title: "新邮件", message: account.newMessage()))
+            } label: {
+                Label("写邮件", systemImage: "square.and.pencil")
             }
         }
-        .animation(Motion.standard, value: account.undo?.id)
-        .animation(Motion.standard, value: network.isOnline)
     }
 
     private var status: String {
@@ -678,6 +722,23 @@ private struct FilterBar: View {
         .buttonStyle(.plain)
         .accessibilityIdentifier("filter-\(item.rawValue)")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+
+/// The search field under the title, there only while searching.
+private struct SearchOnDemand: ViewModifier {
+    let isOn: Bool
+    @Binding var text: String
+    @Binding var isPresented: Bool
+
+    func body(content: Content) -> some View {
+        if isOn {
+            content.searchable(
+                text: $text, isPresented: $isPresented, placement: .navigationBarDrawer(displayMode: .always),
+                prompt: "搜索全部邮件")
+        } else {
+            content
+        }
     }
 }
 

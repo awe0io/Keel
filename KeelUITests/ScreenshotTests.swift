@@ -31,7 +31,7 @@ final class ScreenshotTests: XCTestCase {
     // MARK: Screens
 
     /// A thread with an unread reply, a newsletter, a flagged bill, plus the
-    /// filter chips and offline bar.
+    /// filter chips, the offline bar and the search field.
     private func inbox(_ appearance: String) {
         let app = launchToInbox(appearance)
         capture("1-inbox", appearance)
@@ -49,6 +49,14 @@ final class ScreenshotTests: XCTestCase {
         wait(for: offlineApp.staticTexts["离线，检查网络连接"], "the offline bar", in: appearance)
         settle()
         capture("1c-inbox-offline", appearance)
+
+        // Search is a button until tapped.
+        let searchApp = launchToInbox(appearance)
+        XCTAssertFalse(searchApp.searchFields.firstMatch.exists)
+        searchApp.buttons["search-button"].firstMatch.tap()
+        wait(for: searchApp.searchFields.firstMatch, "the search field", in: appearance)
+        settle()
+        capture("1d-search", appearance)
     }
 
     /// iPhone opens on them; on iPad the sidebar is shown on demand.
