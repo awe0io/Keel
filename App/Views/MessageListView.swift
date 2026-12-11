@@ -682,9 +682,11 @@ private struct FilterBar: View {
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(MailFilter.allCases, id: \.self) { item in
-                    chip(item)
+            GlassGroup {
+                HStack(spacing: 8) {
+                    ForEach(MailFilter.allCases, id: \.self) { item in
+                        chip(item)
+                    }
                 }
             }
         }
@@ -709,13 +711,7 @@ private struct FilterBar: View {
             }
             .padding(.horizontal, 14)
             .frame(minHeight: 34)
-            .background(isSelected ? Color.keelAccentSoft : Color.keelSurface, in: Capsule())
-            .overlay {
-                Capsule()
-                    .strokeBorder(
-                        isSelected ? Color.accentColor.opacity(0.28) : Color(uiColor: .separator).opacity(0.45),
-                        lineWidth: 1)
-            }
+            .chipGlass(selected: isSelected)
             .padding(.vertical, 5)
             .contentShape(Rectangle())
         }
