@@ -7,7 +7,8 @@
 # it, waits for that attempt, and goes on until the run gets its machines.
 # It stops when the run failed for another reason, a newer run of the same
 # workflow on the branch supersedes it, the branch is gone, or after
-# MAX_ATTEMPTS tries in all.
+# MAX_ATTEMPTS attempts of a run (counted by GitHub, so the budget holds
+# across the watchers that each completion starts).
 #
 # On the default branch, a stranded run whose commit is no longer the
 # branch's newest is not rerun: its release could not tag that commit once
@@ -23,7 +24,6 @@ repo=${GITHUB_REPOSITORY:?}
 run=${1:?run id}
 max=${MAX_ATTEMPTS:-6}
 default=$(gh api "repos/$repo" --jq .default_branch)
-tries=1
 
 while :; do
     # Returns at once when the run is already done.
@@ -63,11 +63,10 @@ while :; do
         echo "run $run attempt $attempt: $conclusion, and not for want of a machine"
         exit 0
     fi
-    if [ "$tries" -ge "$max" ]; then
-        echo "run $run: no machine after $tries tries, giving up"
+    if [ "$attempt" -ge "$max" ]; then
+        echo "run $run: no machine after $attempt attempts, giving up"
         exit 1
     fi
-    tries=$((tries + 1))
 
     if [ "$branch" = "$default" ] && [ "$tip" != "$sha" ]; then
         echo "run $run attempt $attempt: no machine for ${stranded[*]}, and $branch has moved on: running the workflow on $branch's newest commit"
@@ -90,7 +89,8 @@ while :; do
     fi
 
     echo "run $run attempt $attempt: no machine for ${stranded[*]}, running it again"
-    gh run rerun "$run" -R "$repo" --failed
+    # The dispatched run's own watcher may have rerun it already.
+    gh run rerun "$run" -R "$repo" --failed || echo "rerun of run $run not accepted; watching it"
     # Let the new attempt show up before watching it.
     sleep 20
 done
