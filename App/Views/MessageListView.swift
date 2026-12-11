@@ -181,14 +181,16 @@ struct MessageListView: View {
         .toolbar {
             ToolbarItemGroup(placement: .bottomBar) {
                 Spacer()
-                Text(status)
-                    .font(.caption)
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    // The bottom bar squeezed it to "更…".
-                    .fixedSize()
-                Spacer()
+                if !status.isEmpty {
+                    Text(status)
+                        .font(.caption)
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        // The bottom bar squeezed it to "更…".
+                        .fixedSize()
+                    Spacer()
+                }
                 Button {
                     compose(ComposeRequest(title: "新邮件", message: account.newMessage()))
                 } label: {
@@ -218,7 +220,9 @@ struct MessageListView: View {
             return filtered.emails.isEmpty ? "" : "\(filter.title) \(filtered.total ?? filtered.emails.count) 封"
         }
         if account.isLoading(mailboxId) { return "正在检查新邮件…" }
-        if !network.isOnline || account.connectionError != nil { return "离线" }
+        // When `!network.isOnline`, `OfflineBar` already states the offline
+        // status right above this bar, so don't repeat "离线" underneath it.
+        if network.isOnline, account.connectionError != nil { return "离线" }
         if let lastSync = account.lastSync {
             return "更新于 " + MailDateFormatter.listString(for: lastSync)
         }

@@ -100,20 +100,26 @@ struct OfflineBar: View {
                 .font(.subheadline)
                 .lineLimit(1)
             Spacer(minLength: 8)
-            Button("设置") {
+            Button {
                 Feedback.selection()
                 if let url = URL(string: UIApplication.openSettingsURLString) {
                     openURL(url)
                 }
+            } label: {
+                Text("设置")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Color.accentColor)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 5)
+                    .background(Color.keelAccentSoft, in: Capsule())
+                    .padding(.vertical, 8)
+                    .contentShape(Rectangle())
             }
-            .font(.subheadline.weight(.semibold))
-            .buttonStyle(.bordered)
-            .buttonBorderShape(.capsule)
-            .controlSize(.small)
+            .buttonStyle(.plain)
         }
         .padding(.leading, 16)
         .padding(.trailing, 8)
-        .padding(.vertical, 8)
+        .frame(minHeight: 44)
         .floatingGlass(in: Capsule())
         .padding(.horizontal, 16)
         .padding(.bottom, 8)
