@@ -51,6 +51,9 @@ final class AccountModel {
     private(set) var quotas: [Quota] = []
     /// The automatic reply, rules and app passwords this account can change.
     private(set) var features: ServerFeatures = .none
+    /// Signed in with OAuth before Keel asked for Stalwart's own scope: the
+    /// token sees mail only. Authorizing again turns the rest on.
+    private(set) var needsManagementGrant = false
     private(set) var lastSync: Date?
 
     /// Shown in place when the server cannot be reached.
@@ -158,11 +161,14 @@ final class AccountModel {
                 connectionError = nil
                 needsSignIn = false
                 reconnectDelay = 2
+                // From the session already fetched: the admin row shows now,
+                // not after every mailbox has loaded.
+                features = await service.serverFeatures()
                 await refreshAll()
                 if isActive { startPush() }
                 identities = (try? await service.identities()) ?? []
                 quotas = (try? await service.quotas()) ?? []
-                features = await service.serverFeatures()
+                needsManagementGrant = await lacksManagementGrant()
             } catch JMAPError.unauthorized {
                 // Final: retrying wrong credentials gets the address banned.
                 needsSignIn = true
@@ -175,6 +181,15 @@ final class AccountModel {
                 scheduleReconnect()
             }
         }
+    }
+
+    /// An OAuth token without Stalwart's scope, on a server that grants it.
+    /// The session can't say why `urn:stalwart:jmap` is missing, the
+    /// server's metadata can.
+    private func lacksManagementGrant() async -> Bool {
+        guard case .oauth = config.auth, !features.management else { return false }
+        let metadata = try? await OAuthClient().metadata(for: config.baseURL)
+        return metadata?.offersManagement == true
     }
 
     /// Tries again later, backing off, while a window is in the foreground.
@@ -215,6 +230,7 @@ final class AccountModel {
         pushTask = nil
         service = nil
         needsSignIn = false
+        needsManagementGrant = false
         connectionError = nil
         connect()
     }

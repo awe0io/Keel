@@ -305,8 +305,21 @@ struct OAuthTests {
         #expect(url.path == "/login")
         #expect(items["redirect_uri"] == "one.darker.keel:/oauth/callback")
         #expect(items["code_challenge_method"] == "S256")
-        #expect(items["scope"] == "openid urn:ietf:params:oauth:scope:mail")
+        #expect(items["scope"] == "openid urn:ietf:params:oauth:scope:mail urn:stalwart:oauth:scope:full")
         #expect(items["login_hint"] == "me@example.org")
+    }
+
+    /// Without Stalwart's own scope the token can't see rules, app passwords
+    /// or the admin. Asked for only where the server offers it.
+    @Test func asksForStalwartsScopeWhereOffered() throws {
+        var metadata = try JSONDecoder().decode(OAuthMetadata.self, from: Fixture.data("oauth_metadata.json"))
+        #expect(metadata.offersManagement)
+        #expect(OAuthClient.scope(for: metadata).hasSuffix(" urn:stalwart:oauth:scope:full"))
+        metadata.scopesSupported = ["openid", "urn:ietf:params:oauth:scope:mail"]
+        #expect(!metadata.offersManagement)
+        #expect(OAuthClient.scope(for: metadata) == "openid urn:ietf:params:oauth:scope:mail")
+        metadata.scopesSupported = nil
+        #expect(OAuthClient.scope(for: metadata) == "openid urn:ietf:params:oauth:scope:mail")
     }
 
     @Test func checksTheCallback() throws {

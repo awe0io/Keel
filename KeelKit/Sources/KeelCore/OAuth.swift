@@ -31,6 +31,12 @@ public struct OAuthMetadata: Codable, Sendable, Equatable {
     public var supportsKeelSignIn: Bool {
         registrationEndpoint != nil && (codeChallengeMethodsSupported ?? ["S256"]).contains("S256")
     }
+
+    /// Stalwart grants its own scope, which the rules, app passwords and the
+    /// admin need.
+    public var offersManagement: Bool {
+        scopesSupported?.contains(OAuthClient.managementScope) == true
+    }
 }
 
 public struct OAuthTokens: Codable, Sendable, Equatable {
@@ -109,7 +115,16 @@ public struct OAuthClient: Sendable {
     /// Stalwart only accepts loopback or a private-use scheme with a dot.
     public static let redirectURI = "one.darker.keel:/oauth/callback"
     public static let callbackScheme = "one.darker.keel"
-    public static let scope = "openid urn:ietf:params:oauth:scope:mail"
+    public static let mailScope = "openid urn:ietf:params:oauth:scope:mail"
+    /// Without it Stalwart drops `urn:stalwart:jmap` from the session and
+    /// limits the token to mail: no rules, app passwords or admin, whatever
+    /// the account may do with a password.
+    public static let managementScope = "urn:stalwart:oauth:scope:full"
+
+    /// What Keel asks for: mail, and Stalwart's own scope where it is offered.
+    public static func scope(for metadata: OAuthMetadata) -> String {
+        metadata.offersManagement ? "\(mailScope) \(managementScope)" : mailScope
+    }
 
     let transport: HTTPTransport
 
@@ -143,7 +158,7 @@ public struct OAuthClient: Sendable {
             "token_endpoint_auth_method": "none",
             "grant_types": ["authorization_code", "refresh_token"],
             "response_types": ["code"],
-            "scope": .string(Self.scope),
+            "scope": .string(Self.scope(for: metadata)),
         ]
         request.httpBody = try JMAPCoding.encoder.encode(body)
         let (data, _) = try await transport.data(for: request)
@@ -161,7 +176,7 @@ public struct OAuthClient: Sendable {
             URLQueryItem(name: "response_type", value: "code"),
             URLQueryItem(name: "client_id", value: clientId),
             URLQueryItem(name: "redirect_uri", value: Self.redirectURI),
-            URLQueryItem(name: "scope", value: Self.scope),
+            URLQueryItem(name: "scope", value: Self.scope(for: metadata)),
             URLQueryItem(name: "state", value: state),
             URLQueryItem(name: "code_challenge", value: pkce.challenge),
             URLQueryItem(name: "code_challenge_method", value: "S256"),

@@ -101,6 +101,7 @@ struct MailboxListView: View {
     @State private var reauthenticating = false
     @State private var addingAccount = false
     @State private var showsAdmin = false
+    @State private var grantingManagement = false
 
     var body: some View {
         let system = account.nodes.filter(\.isSystem)
@@ -145,6 +146,18 @@ struct MailboxListView: View {
                             .foregroundStyle(Color.primary)
                     }
                 }
+            } else if account.needsManagementGrant {
+                Section {
+                    Button {
+                        grantingManagement = true
+                    } label: {
+                        Label("服务器管理", systemImage: "server.rack")
+                            .foregroundStyle(Color.primary)
+                    }
+                    .accessibilityHint("要再授权一次")
+                } footer: {
+                    Text("要再授权一次：登录时 Keel 只请求了收发邮件的权限。")
+                }
             }
         }
         .navigationTitle("邮箱")
@@ -154,6 +167,9 @@ struct MailboxListView: View {
         }
         .sheet(isPresented: $addingAccount) {
             SignInView(adding: true)
+        }
+        .sheet(isPresented: $grantingManagement) {
+            SignInView(existing: account.config, grantingManagement: true)
         }
         .sheet(isPresented: $showsAdmin) {
             if let service = account.service {
