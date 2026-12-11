@@ -40,7 +40,26 @@ jobs:
         run: xcodebuild -version && swift --version
       - name: Version
         id: version
-        run: echo "version=$(tr -d '[:space:]' < VERSION).${{ github.run_number }}" >> "$GITHUB_OUTPUT"
+        # x.y.z, one digit each (the user's rule): one up from the newest
+        # release, 9 carrying into the digit before it, so 1.0.9 → 1.1.0.
+        # VERSION is the start, and a way to jump ahead by hand. Runs on
+        # main go one after another, so two releases never get one number.
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          start=$(tr -d '[:space:]' < VERSION)
+          latest=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 100 --json tagName -q '.[].tagName' \
+            | sed -n 's/^v\([0-9][0-9]*\.[0-9]\.[0-9]\)$/\1/p' | sort -V | tail -n 1)
+          version=$start
+          if [ -n "$latest" ]; then
+            IFS=. read -r a b c <<< "$latest"
+            n=$((a * 100 + b * 10 + c + 1))
+            next="$((n / 100)).$((n / 10 % 10)).$((n % 10))"
+            # The higher of the two: VERSION only matters once raised past it.
+            version=$(printf '%s\n%s\n' "$start" "$next" | sort -V | tail -n 1)
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       - name: Cache the Stalwart binary
         uses: actions/cache@v6
         with:
