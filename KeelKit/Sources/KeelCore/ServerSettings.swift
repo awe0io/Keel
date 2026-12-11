@@ -110,6 +110,50 @@ extension MailService {
         try await manage("AppPassword", ["destroy": .strings([id])])
     }
 
+    // MARK: Masked addresses
+
+    /// In the order of `MaskedEmail.sorted`.
+    public func maskedEmails(now: Date = Date()) async throws -> [MaskedEmail] {
+        var builder = RequestBuilder(using: [Capability.stalwart])
+        let get = builder.call(
+            "x:MaskedEmail/get", Args.get(accountId: accountId, properties: MaskedEmail.properties),
+            as: GetResponse<MaskedEmail>.self)
+        return MaskedEmail.sorted(try await client.send(builder).get(get).list, now: now)
+    }
+
+    /// The server makes up the address. With `expiresAt` it is temporary.
+    public func createMaskedEmail(description: String, expiresAt: Date?) async throws -> MaskedEmail {
+        var properties: [String: JSONValue] = [:]
+        let description = description.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !description.isEmpty { properties["description"] = .string(description) }
+        if let expiresAt { properties["expiresAt"] = .string(JMAPCoding.formatDate(expiresAt)) }
+        let response = try await manage("MaskedEmail", ["create": ["masked": .object(properties)]])
+        guard let created = response.created?["masked"], let id = created["id"]?.stringValue else {
+            throw MailError.rejected(SetError(type: "notCreated"))
+        }
+        if let email = created["email"]?.stringValue {
+            return MaskedEmail(
+                id: id, email: email, description: description.isEmpty ? nil : description, createdAt: Date(),
+                expiresAt: expiresAt)
+        }
+        // The address is set by the server; ask for it when the answer to
+        // the create left it out.
+        guard let made = try await maskedEmails().first(where: { $0.id == id }) else {
+            throw MailError.rejected(SetError(type: "notFound"))
+        }
+        return made
+    }
+
+    /// A disabled address turns mail away until it is enabled again.
+    public func setMaskedEmail(_ id: String, enabled: Bool) async throws {
+        try await manage("MaskedEmail", ["update": [id: ["enable": .bool(enabled)]]])
+    }
+
+    /// Mail to the address is turned away from now on.
+    public func destroyMaskedEmail(_ id: String) async throws {
+        try await manage("MaskedEmail", ["destroy": .strings([id])])
+    }
+
     @discardableResult
     private func manage(_ object: String, _ arguments: [String: JSONValue]) async throws -> SetResponse {
         var arguments = arguments

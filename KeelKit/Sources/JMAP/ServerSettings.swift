@@ -80,3 +80,67 @@ public struct AppPassword: Codable, Sendable, Equatable, Identifiable {
 
     public static let properties = ["id", "description", "createdAt", "expiresAt"]
 }
+
+/// An address that delivers to this account without showing its real
+/// address (Stalwart's `x:MaskedEmail`). One with `expiresAt` is a
+/// temporary address: the server stops accepting mail for it then.
+public struct MaskedEmail: Codable, Sendable, Equatable, Identifiable {
+    public var id: String
+    public var email: String
+    /// What it is for, e.g. the site it was given to.
+    public var description: String?
+    public var forDomain: String?
+    public var enable: Bool
+    public var createdAt: Date?
+    public var expiresAt: Date?
+
+    public init(
+        id: String, email: String, description: String? = nil, forDomain: String? = nil, enable: Bool = true,
+        createdAt: Date? = nil, expiresAt: Date? = nil
+    ) {
+        self.id = id
+        self.email = email
+        self.description = description
+        self.forDomain = forDomain
+        self.enable = enable
+        self.createdAt = createdAt
+        self.expiresAt = expiresAt
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        email = try container.decodeIfPresent(String.self, forKey: .email) ?? ""
+        description = try container.decodeIfPresent(String.self, forKey: .description)
+        forDomain = try container.decodeIfPresent(String.self, forKey: .forDomain)
+        // Left out when it is the default.
+        enable = try container.decodeIfPresent(Bool.self, forKey: .enable) ?? true
+        createdAt = try container.decodeIfPresent(Date.self, forKey: .createdAt)
+        expiresAt = try container.decodeIfPresent(Date.self, forKey: .expiresAt)
+    }
+
+    public var isTemporary: Bool { expiresAt != nil }
+
+    public func isExpired(at now: Date = Date()) -> Bool {
+        expiresAt.map { $0 <= now } ?? false
+    }
+
+    public static let properties = ["id", "email", "description", "forDomain", "enable", "createdAt", "expiresAt"]
+}
+
+extension MaskedEmail {
+    /// Temporary ones that still work first, soonest to expire on top; then
+    /// the lasting ones, newest first; expired ones last.
+    public static func sorted(_ addresses: [MaskedEmail], now: Date = Date()) -> [MaskedEmail] {
+        func rank(_ address: MaskedEmail) -> Int {
+            if address.isExpired(at: now) { return 2 }
+            return address.isTemporary ? 0 : 1
+        }
+        return addresses.sorted { a, b in
+            let (ra, rb) = (rank(a), rank(b))
+            if ra != rb { return ra < rb }
+            if ra == 0 { return a.expiresAt! < b.expiresAt! }
+            return (a.createdAt ?? .distantPast) > (b.createdAt ?? .distantPast)
+        }
+    }
+}

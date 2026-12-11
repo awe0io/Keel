@@ -283,3 +283,27 @@ struct DroppedConnectionTests {
         #expect(posts(transport) == 1)
     }
 }
+
+@Suite("Masked addresses")
+struct MaskedEmailTests {
+    @Test func decodesWhatTheServerLeavesOut() throws {
+        let json = #"{"id": "m1", "email": "quiet_fox@keel.test", "createdAt": "2026-12-10T09:30:00Z"}"#
+        let address = try JMAPCoding.decoder.decode(MaskedEmail.self, from: Data(json.utf8))
+        #expect(address.enable)
+        #expect(address.description == nil)
+        #expect(!address.isTemporary)
+        #expect(!address.isExpired())
+    }
+
+    @Test func sortsTemporaryThenLastingThenExpired() {
+        let now = Date(timeIntervalSince1970: 1_000_000)
+        let addresses = [
+            MaskedEmail(id: "old", email: "a@x", createdAt: now.addingTimeInterval(-500)),
+            MaskedEmail(id: "gone", email: "b@x", expiresAt: now.addingTimeInterval(-10)),
+            MaskedEmail(id: "later", email: "c@x", expiresAt: now.addingTimeInterval(7200)),
+            MaskedEmail(id: "new", email: "d@x", createdAt: now.addingTimeInterval(-5)),
+            MaskedEmail(id: "soon", email: "e@x", expiresAt: now.addingTimeInterval(60)),
+        ]
+        #expect(MaskedEmail.sorted(addresses, now: now).map(\.id) == ["soon", "later", "new", "old", "gone"])
+    }
+}
