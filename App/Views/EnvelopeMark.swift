@@ -16,6 +16,8 @@ struct EnvelopeMark: View {
     /// Goes up with each mistake: one shake.
     var mistakes: Int = 0
     var width: CGFloat = 64
+    /// How much of the flap fold is drawn (0...1), for the welcome entrance.
+    var foldTrim: CGFloat = 1
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
@@ -94,6 +96,7 @@ struct EnvelopeMark: View {
             }
         } else {
             Fold()
+                .trim(from: 0, to: reduceMotion ? 1 : foldTrim)
                 .stroke(foldColor, style: style)
                 .animation(Motion.standard, value: mood)
         }

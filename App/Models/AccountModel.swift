@@ -63,6 +63,8 @@ final class AccountModel {
 
     /// Drafts written while the server was out of reach, oldest first.
     private(set) var pendingDrafts: [PendingDraft] = []
+    /// Threads waiting for the Trash undo bar to expire before final deletion.
+    private(set) var pendingDestroyThreads: Set<String> = []
 
     var toast: Toast?
     var undo: UndoAction?
@@ -87,6 +89,7 @@ final class AccountModel {
     private var reconnectTask: Task<Void, Never>?
     private var reconnectDelay: Double = 2
     private var refreshTask: Task<Void, Never>?
+    private var networkRefreshTask: Task<Void, Never>?
     private var undoTimer: Task<Void, Never>?
     private var isActive = false
     /// Windows in the foreground (iPad can show several). The push
@@ -222,6 +225,22 @@ final class AccountModel {
         }
     }
 
+    /// The device regained a network path after being offline: reconnect or
+    /// refresh right away instead of waiting out a backoff timer.
+    func networkBecameAvailable() {
+        guard isActive, !needsSignIn else { return }
+        reconnectDelay = 2
+        if service == nil {
+            connect()
+        } else if networkRefreshTask == nil {
+            startPush()
+            networkRefreshTask = Task { [weak self] in
+                defer { self?.networkRefreshTask = nil }
+                await self?.refreshAll()
+            }
+        }
+    }
+
     /// Signed in again (same account, new credentials): start over with
     /// them. The cache and the drafts kept on the device stay.
     func reconnect(with config: AccountConfig) {
@@ -240,6 +259,7 @@ final class AccountModel {
         connectTask?.cancel()
         reconnectTask?.cancel()
         refreshTask?.cancel()
+        networkRefreshTask?.cancel()
         undoTimer?.cancel()
     }
 
@@ -397,6 +417,38 @@ final class AccountModel {
         return try await service.search(text, in: nil, position: position)
     }
 
+    /// A filtered page of one mailbox from the server, falling back to what
+    /// is cached on this device when offline.
+    func filteredEmails(
+        in mailboxId: String, filter: MailFilter, position: Int = 0, limit: Int = 50
+    ) async throws -> EmailPage {
+        if let service {
+            do {
+                var page = try await service.emails(in: mailboxId, filter: filter, position: position, limit: limit)
+                if !pendingDestroyThreads.isEmpty {
+                    let before = page.emails.count
+                    page.emails.removeAll { pendingDestroyThreads.contains($0.threadId) }
+                    let removed = before - page.emails.count
+                    if removed > 0 { page.total = page.total.map { max(0, $0 - removed) } }
+                }
+                return page
+            } catch let error where error.isCancellation {
+                throw error
+            } catch JMAPError.unauthorized {
+                throw JMAPError.unauthorized
+            } catch {
+                guard position == 0, pages[mailboxId] != nil else { throw error }
+                handleBackground(error)
+            }
+        }
+        let cached = (pages[mailboxId]?.emails ?? []).filter {
+            !pendingDestroyThreads.contains($0.threadId) && filter.matches($0)
+        }
+        let slice = position < cached.count ? Array(cached.dropFirst(position).prefix(limit)) : []
+        let counts = pages[mailboxId]?.threadCounts ?? [:]
+        return EmailPage(emails: slice, threadCounts: counts, position: position, total: cached.count, queryState: nil)
+    }
+
     // MARK: Reading
 
     func thread(_ threadId: String) async throws -> [Email] {
@@ -545,13 +597,19 @@ final class AccountModel {
     /// Deleting from Trash is final, so it waits until the undo bar is gone.
     private func deleteForever(_ email: Email, from mailboxId: String) {
         guard canChange(), let service else { return }
+        let threadId = email.threadId
+        pendingDestroyThreads.insert(threadId)
         let restore = removeRow(email, from: mailboxId)
         offerUndo(
             "已删除",
-            undo: { restore() },
+            undo: { [weak self] in
+                self?.pendingDestroyThreads.remove(threadId)
+                restore()
+            },
             commit: { [weak self] in
+                defer { self?.pendingDestroyThreads.remove(threadId) }
                 do {
-                    let ids = try await service.emailIds(inThread: email.threadId, mailbox: mailboxId)
+                    let ids = try await service.emailIds(inThread: threadId, mailbox: mailboxId)
                     try await service.destroy(ids)
                     await self?.refreshMailboxes()
                 } catch {

@@ -829,3 +829,24 @@ struct ServerSettingsTests {
         #expect(patch["textBody"] == .null)
     }
 }
+
+@Suite("Mail filters")
+struct MailFilterTests {
+    @Test func buildsJMAPQueryFiltersAndMatchesRows() {
+        let unread = Email(id: "e1", threadId: "t1", mailboxIds: ["in": true], keywords: [:], receivedAt: Date())
+        let flaggedWithFile = Email(
+            id: "e2", threadId: "t2", mailboxIds: ["in": true],
+            keywords: [Keyword.seen: true, Keyword.flagged: true],
+            receivedAt: Date(), hasAttachment: true)
+
+        #expect(MailFilter.all.jmapFilter(in: "in") == ["inMailbox": "in"])
+        #expect(MailFilter.unread.jmapFilter(in: "in") == ["inMailbox": "in", "notKeyword": "$seen"])
+        #expect(MailFilter.flagged.jmapFilter(in: "in") == ["inMailbox": "in", "hasKeyword": "$flagged"])
+        #expect(MailFilter.attachments.jmapFilter(in: "in") == ["inMailbox": "in", "hasAttachment": true])
+
+        #expect(MailFilter.all.matches(unread) && MailFilter.all.matches(flaggedWithFile))
+        #expect(MailFilter.unread.matches(unread) && !MailFilter.unread.matches(flaggedWithFile))
+        #expect(!MailFilter.flagged.matches(unread) && MailFilter.flagged.matches(flaggedWithFile))
+        #expect(!MailFilter.attachments.matches(unread) && MailFilter.attachments.matches(flaggedWithFile))
+    }
+}

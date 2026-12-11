@@ -118,6 +118,72 @@ struct StalwartTests {
         #expect(try await mail.email(id) == nil)
     }
 
+    @Test func filtersMailboxByUnreadFlaggedAndAttachments() async throws {
+        let mail = try await LiveServer.mail()
+        let mailboxes = try await mail.fetchMailboxes()
+        let inbox = try #require(mailboxes.first { $0.role == "inbox" })
+        let tag = UUID().uuidString.prefix(8)
+
+        let unreadId = try await LiveServer.importMessage(mail, subject: "Unread \(tag)")
+        let flaggedId = try await LiveServer.importMessage(mail, subject: "Flagged \(tag)")
+        try await mail.setKeyword(Keyword.seen, to: true, on: [flaggedId])
+        try await mail.setKeyword(Keyword.flagged, to: true, on: [flaggedId])
+
+        let rawWithAttachment = """
+            From: Live Test <live@example.org>\r
+            To: tester@example.org\r
+            Subject: Attachment \(tag)\r
+            Message-ID: <\(UUID().uuidString)@example.org>\r
+            Date: Thu, 10 Dec 2026 09:05:00 +0000\r
+            MIME-Version: 1.0\r
+            Content-Type: multipart/mixed; boundary="keel-b"\r
+            \r
+            --keel-b\r
+            Content-Type: text/plain; charset=utf-8\r
+            \r
+            See attached.\r
+            --keel-b\r
+            Content-Type: application/pdf; name="note.pdf"\r
+            Content-Disposition: attachment; filename="note.pdf"\r
+            \r
+            %PDF-1.4\r
+            --keel-b--\r
+
+            """
+        let upload = try await mail.client.upload(
+            Data(rawWithAttachment.utf8), contentType: "message/rfc822", accountId: mail.accountId)
+        var builder = RequestBuilder()
+        let imp = builder.call(
+            "Email/import",
+            [
+                "accountId": .string(mail.accountId),
+                "emails": [
+                    "m": [
+                        "blobId": .string(upload.blobId),
+                        "mailboxIds": .idSet([inbox.id]),
+                        "keywords": [Keyword.seen: true],
+                    ]
+                ],
+            ],
+            as: SetResponse.self)
+        let attachmentId = try #require(try await mail.client.send(builder).get(imp).createdId("m"))
+
+        let unread = Set(try await mail.emails(in: inbox.id, filter: .unread).emails.map(\.id))
+        #expect(unread.contains(unreadId))
+        #expect(!unread.contains(flaggedId))
+        #expect(!unread.contains(attachmentId))
+
+        let flagged = Set(try await mail.emails(in: inbox.id, filter: .flagged).emails.map(\.id))
+        #expect(flagged.contains(flaggedId))
+        #expect(!flagged.contains(unreadId))
+
+        let attachments = Set(try await mail.emails(in: inbox.id, filter: .attachments).emails.map(\.id))
+        #expect(attachments.contains(attachmentId))
+        #expect(!attachments.contains(unreadId))
+
+        try? await mail.destroy([unreadId, flaggedId, attachmentId])
+    }
+
     @Test func savesDrafts() async throws {
         let mail = try await LiveServer.mail()
         let message = OutgoingMessage(

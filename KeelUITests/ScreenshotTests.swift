@@ -30,10 +30,26 @@ final class ScreenshotTests: XCTestCase {
 
     // MARK: Screens
 
-    /// A thread with an unread reply, a newsletter, a flagged bill.
+    /// A thread with an unread reply, a newsletter, a flagged bill, plus the
+    /// filter chips and offline bar.
     private func inbox(_ appearance: String) {
-        _ = launchToInbox(appearance)
+        let app = launchToInbox(appearance)
         capture("1-inbox", appearance)
+
+        let attachments = app.buttons["filter-attachments"].firstMatch
+        wait(for: attachments, "the filter chips", in: appearance)
+        attachments.tap()
+        wait(for: app.staticTexts["附件 2 封"], "the filtered inbox", in: appearance)
+        settle()
+        XCTAssertTrue(row(app, "设计稿第二版").exists)
+        XCTAssertFalse(row(app, "周末去爬山吗？").exists)
+        capture("1b-inbox-filtered", appearance)
+
+        let offlineApp = launch(appearance, offline: true)
+        wait(for: row(offlineApp, "周五的发布计划"), "the offline inbox", in: appearance)
+        wait(for: offlineApp.staticTexts["离线，检查网络连接"], "the offline bar", in: appearance)
+        settle()
+        capture("1c-inbox-offline", appearance)
     }
 
     /// On iPad the sidebar is shown on demand.
@@ -50,10 +66,17 @@ final class ScreenshotTests: XCTestCase {
         capture("3-settings", appearance)
     }
 
-    /// One question at a time: the address (checked as it is typed), the
-    /// server when the address does not lead to one, then how to sign in.
+    /// Welcome screen first, then one question at a time: the address (checked
+    /// as it is typed), the server when the address does not lead to one, then
+    /// how to sign in.
     private func signIn(_ appearance: String) {
         let app = launch(appearance, signedIn: false)
+        let start = app.buttons["welcome-sign-in"]
+        wait(for: start, "the welcome screen", in: appearance)
+        settle()
+        capture("4a-welcome", appearance)
+        start.tap()
+
         let email = app.textFields["signin-email"]
         wait(for: email, "the sign-in screen", in: appearance)
         email.tap()
@@ -107,7 +130,7 @@ final class ScreenshotTests: XCTestCase {
 
     // MARK: Helpers
 
-    private func launch(_ appearance: String, signedIn: Bool = true) -> XCUIApplication {
+    private func launch(_ appearance: String, signedIn: Bool = true, offline: Bool = false) -> XCUIApplication {
         let env = ProcessInfo.processInfo.environment
         let app = XCUIApplication()
         app.launchEnvironment = [
@@ -117,6 +140,7 @@ final class ScreenshotTests: XCTestCase {
             "KEEL_UITEST_APPEARANCE": appearance,
         ]
         if !signedIn { app.launchEnvironment["KEEL_UITEST_SIGNED_OUT"] = "1" }
+        if offline { app.launchEnvironment["KEEL_UITEST_OFFLINE"] = "1" }
         // The simulators run in English; the screenshots (and the labels
         // this test looks for) are Chinese.
         app.launchArguments += ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]

@@ -9,6 +9,8 @@ struct MessageListView: View {
     @Binding var opened: OpenedEmail?
     let compose: (ComposeRequest) -> Void
 
+    @Environment(NetworkMonitor.self) private var network
+
     @State private var query = ""
     @State private var results: EmailPage?
     /// The text `results` are for, to fetch more of them.
@@ -19,17 +21,44 @@ struct MessageListView: View {
     /// older one are dropped.
     @State private var searchGeneration = 0
 
+    @State private var filter: MailFilter = .all
+    @State private var filtered: EmailPage?
+    @State private var isFiltering = false
+    @State private var isFilteringMore = false
+    @State private var filterGeneration = 0
+
     private var mailbox: Mailbox? { account.mailbox(id: mailboxId) }
-    private var page: EmailPage? { results ?? account.page(mailboxId) }
+    private var activeFilterPage: EmailPage? { filter == .all ? account.page(mailboxId) : filtered }
+    private var page: EmailPage? { results ?? activeFilterPage }
     private var rows: [Email] { page?.emails ?? [] }
     private var isOutgoing: Bool { mailbox?.role == "sent" || mailbox?.role == "drafts" }
+    private var showsFilters: Bool {
+        results == nil && query.isEmpty && (filter != .all || !(account.page(mailboxId)?.emails.isEmpty ?? true))
+    }
     /// Drafts that have not reached the server yet, on top of Drafts.
     private var pending: [PendingDraft] {
-        mailbox?.role == "drafts" && results == nil ? account.pendingDrafts.reversed() : []
+        guard mailbox?.role == "drafts", results == nil else { return [] }
+        switch filter {
+        case .all:
+            return account.pendingDrafts.reversed()
+        case .attachments:
+            return account.pendingDrafts.reversed().filter { !$0.message.attachments.isEmpty }
+        case .unread, .flagged:
+            return []
+        }
     }
 
     var body: some View {
         List(selection: $selection) {
+            if showsFilters {
+                FilterBar(selected: filter) { picked in
+                    pickFilter(picked)
+                }
+                .listRowInsets(EdgeInsets())
+                .listRowSeparator(.hidden)
+                .listRowBackground(Color.clear)
+                .selectionDisabled()
+            }
             if !pending.isEmpty {
                 Section("还没存到服务器") {
                     ForEach(pending) { draft in
@@ -52,10 +81,12 @@ struct MessageListView: View {
                     .contextMenu { menu(email) }
                     .onAppear {
                         guard email.id == rows.last?.id else { return }
-                        if results == nil {
-                            Task { await account.loadMore(mailboxId) }
-                        } else {
+                        if results != nil {
                             Task { await searchMore() }
+                        } else if filter != .all {
+                            Task { await filterMore() }
+                        } else {
+                            Task { await account.loadMore(mailboxId) }
                         }
                     }
             }
@@ -78,15 +109,36 @@ struct MessageListView: View {
             searchGeneration += 1
             results = nil
             isSearching = false
+            if filter != .all {
+                Task { await loadFilter(keepSelection: true) }
+            }
         }
         .refreshable {
-            if results != nil { await search() } else { await account.pullToRefresh(mailboxId) }
+            if results != nil {
+                await search()
+            } else if filter != .all {
+                await account.pullToRefresh(mailboxId)
+                await loadFilter(keepSelection: false)
+            } else {
+                await account.pullToRefresh(mailboxId)
+            }
         }
         .task {
             account.beginShowing(mailboxId)
             await account.refreshList(mailboxId)
         }
         .onDisappear { account.endShowing(mailboxId) }
+        .onChange(of: account.page(mailboxId)) { oldPage, newPage in
+            syncSnapshotsWithMailboxPage(from: oldPage, to: newPage)
+        }
+        .onChange(of: account.lastSync) {
+            guard filter != .all, results == nil else { return }
+            Task { await loadFilter(keepSelection: true) }
+        }
+        .onChange(of: account.pendingDestroyThreads) {
+            guard filter != .all, results == nil else { return }
+            Task { await loadFilter(keepSelection: true) }
+        }
         .onChange(of: selection) {
             guard let email = rows.first(where: { $0.id == selection }) else {
                 opened = nil
@@ -97,7 +149,7 @@ struct MessageListView: View {
         }
         .onChange(of: rows) {
             // The open email left this list (archived, deleted): close it.
-            if let selection, !rows.contains(where: { $0.id == selection }), results == nil {
+            if let selection, !rows.contains(where: { $0.id == selection }), results == nil, !isSearching, !isFiltering {
                 self.selection = nil
             }
         }
@@ -106,6 +158,7 @@ struct MessageListView: View {
                 Spacer()
                 Text(status)
                     .font(.caption)
+                    .monospacedDigit()
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     // The bottom bar squeezed it to "更…".
@@ -119,18 +172,28 @@ struct MessageListView: View {
             }
         }
         .safeAreaInset(edge: .bottom) {
-            if let undo = account.undo {
-                UndoBar(title: undo.title) { account.performUndo() }
+            VStack(spacing: 0) {
+                if let undo = account.undo {
+                    UndoBar(title: undo.title) { account.performUndo() }
+                }
+                if !network.isOnline {
+                    OfflineBar()
+                }
             }
         }
         .animation(Motion.standard, value: account.undo?.id)
+        .animation(Motion.standard, value: network.isOnline)
     }
 
     private var status: String {
         if isSearching { return "正在搜索…" }
         if let results { return results.emails.isEmpty ? "" : "找到 \(results.total ?? results.emails.count) 封" }
+        if isFiltering && filtered == nil { return "正在筛选…" }
+        if filter != .all, let filtered {
+            return filtered.emails.isEmpty ? "" : "\(filter.title) \(filtered.total ?? filtered.emails.count) 封"
+        }
         if account.isLoading(mailboxId) { return "正在检查新邮件…" }
-        if account.connectionError != nil { return "离线" }
+        if !network.isOnline || account.connectionError != nil { return "离线" }
         if let lastSync = account.lastSync {
             return "更新于 " + MailDateFormatter.listString(for: lastSync)
         }
@@ -139,9 +202,23 @@ struct MessageListView: View {
 
     @ViewBuilder
     private var emptyState: some View {
-        if rows.isEmpty, pending.isEmpty, !account.isLoading(mailboxId), !isSearching {
+        if isFiltering, filtered == nil, results == nil {
+            ProgressView()
+                .allowsHitTesting(false)
+        } else if rows.isEmpty, pending.isEmpty, !account.isLoading(mailboxId), !isSearching, !isFiltering {
             if results != nil {
                 EmptyState(title: "没有找到", systemImage: "magnifyingglass", detail: "换个关键词试试。")
+            } else if filter != .all, filtered != nil {
+                switch filter {
+                case .all:
+                    EmptyView()
+                case .unread:
+                    EmptyState(title: "没有未读邮件", systemImage: "envelope.open")
+                case .flagged:
+                    EmptyState(title: "没有加旗标的邮件", systemImage: "flag")
+                case .attachments:
+                    EmptyState(title: "没有带附件的邮件", systemImage: "paperclip")
+                }
             } else if page != nil {
                 switch mailbox?.role {
                 case "inbox": EmptyState(title: "收件箱是空的", systemImage: "tray", detail: "新邮件会出现在这里。")
@@ -152,6 +229,134 @@ struct MessageListView: View {
             }
         }
     }
+
+    // MARK: Filtering
+
+    private func pickFilter(_ next: MailFilter) {
+        guard next != filter else { return }
+        filterGeneration += 1
+        selection = nil
+        opened = nil
+        filter = next
+        filtered = nil
+        isFilteringMore = false
+        guard next != .all else {
+            isFiltering = false
+            return
+        }
+        Task { await loadFilter(keepSelection: false) }
+    }
+
+    private func loadFilter(keepSelection: Bool) async {
+        let active = filter
+        guard active != .all else { return }
+        filterGeneration += 1
+        let generation = filterGeneration
+        if filtered == nil { isFiltering = true }
+        defer { if generation == filterGeneration { isFiltering = false } }
+        let limit = max(50, min(filtered?.emails.count ?? 0, 200))
+        do {
+            var found = try await account.filteredEmails(in: mailboxId, filter: active, limit: limit)
+            guard generation == filterGeneration, filter == active else { return }
+            // Keep the open message in the list while it is being read so
+            // marking an unread thread read on open does not close the reader.
+            if keepSelection,
+                let selectedId = selection,
+                let openRow = filtered?.emails.first(where: { $0.id == selectedId }),
+                !found.emails.contains(where: { $0.id == selectedId }),
+                !account.pendingDestroyThreads.contains(openRow.threadId)
+            {
+                let mainPage = account.page(mailboxId)
+                let stillInMailbox = mainPage == nil
+                    || mainPage!.emails.contains(where: { $0.threadId == openRow.threadId })
+                    || mainPage!.hasMore
+                if stillInMailbox {
+                    var kept = openRow
+                    if let updated = mainPage?.emails.first(where: { $0.id == kept.id }) {
+                        kept.keywords = updated.keywords
+                    }
+                    let index = found.emails.firstIndex(where: { $0.receivedAt < kept.receivedAt })
+                        ?? found.emails.endIndex
+                    found.emails.insert(kept, at: index)
+                }
+            }
+            filtered = found
+        } catch {
+            guard generation == filterGeneration else { return }
+            account.show(error)
+        }
+    }
+
+    private func filterMore() async {
+        guard filter != .all, let current = filtered, current.hasMore, !isFilteringMore else { return }
+        let active = filter
+        let generation = filterGeneration
+        isFilteringMore = true
+        defer { isFilteringMore = false }
+        let offset = current.position + current.emails.filter(active.matches).count
+        do {
+            let next = try await account.filteredEmails(in: mailboxId, filter: active, position: offset)
+            guard generation == filterGeneration, filter == active, var merged = filtered else { return }
+            let known = Set(merged.emails.map(\.id))
+            merged.emails += next.emails.filter { !known.contains($0.id) }
+            merged.threadCounts.merge(next.threadCounts) { _, new in new }
+            merged.total = next.total
+            filtered = merged
+        } catch {
+            account.show(error)
+        }
+    }
+
+    /// Mirrors local flag/read/move updates performed through `AccountModel`
+    /// (for instance inside `ThreadView`) onto `filtered` and `results`.
+    private func syncSnapshotsWithMailboxPage(from oldPage: EmailPage?, to newPage: EmailPage?) {
+        guard let newPage else { return }
+        let byId = Dictionary(newPage.emails.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        let byThread = Dictionary(newPage.emails.map { ($0.threadId, $0) }, uniquingKeysWith: { a, _ in a })
+        let oldByThread = Dictionary((oldPage?.emails ?? []).map { ($0.threadId, $0) }, uniquingKeysWith: { a, _ in a })
+        // Only an optimistic local `removeRow` shrinks the page without a new
+        // server `queryState`; a server refresh updates `lastSync` and reloads.
+        let removedThreads: Set<String>
+        if let oldPage, newPage.queryState == oldPage.queryState, newPage.emails.count < oldPage.emails.count {
+            let newThreads = Set(newPage.emails.map(\.threadId))
+            removedThreads = Set(oldPage.emails.map(\.threadId)).subtracting(newThreads)
+        } else {
+            removedThreads = []
+        }
+
+        func syncKeywords(_ item: inout Email) {
+            if let exact = byId[item.id] {
+                item.keywords = exact.keywords
+            } else if let sibling = byThread[item.threadId],
+                let before = oldByThread[item.threadId],
+                before.isSeen != sibling.isSeen
+            {
+                item.keywords[Keyword.seen] = sibling.isSeen ? true : nil
+            }
+        }
+
+        if var current = filtered {
+            if !removedThreads.isEmpty {
+                let before = current.emails.count
+                current.emails.removeAll { removedThreads.contains($0.threadId) }
+                let dropped = before - current.emails.count
+                if dropped > 0 { current.total = current.total.map { max(0, $0 - dropped) } }
+            }
+            for index in current.emails.indices {
+                syncKeywords(&current.emails[index])
+            }
+            filtered = current
+        }
+
+        if var current = results {
+            for index in current.emails.indices {
+                syncKeywords(&current.emails[index])
+            }
+            results = current
+        }
+    }
+
+    // MARK: Search
 
     private func search() async {
         let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -231,37 +436,59 @@ struct MessageListView: View {
         }
     }
 
-    /// Search results are this view's own copy, so changes go there too.
-    private func updateResults(threadId: String, _ change: (inout Email) -> Void) {
-        guard var current = results else { return }
-        for index in current.emails.indices where current.emails[index].threadId == threadId {
-            change(&current.emails[index])
+    /// Search and filter results are this view's own copies, so changes go
+    /// there too.
+    private func updateSnapshots(threadId: String, _ change: (inout Email) -> Void) {
+        if var current = results {
+            for index in current.emails.indices where current.emails[index].threadId == threadId {
+                change(&current.emails[index])
+            }
+            results = current
         }
-        results = current
+        if var current = filtered {
+            for index in current.emails.indices where current.emails[index].threadId == threadId {
+                change(&current.emails[index])
+            }
+            filtered = current
+        }
     }
 
     private func setSeen(_ seen: Bool, _ email: Email) {
         guard account.setSeen(seen, threadOf: email, in: context(email)) else { return }
-        updateResults(threadId: email.threadId) { $0.keywords[Keyword.seen] = seen ? true : nil }
+        updateSnapshots(threadId: email.threadId) { $0.keywords[Keyword.seen] = seen ? true : nil }
     }
 
     private func setFlagged(_ flagged: Bool, _ email: Email) {
         guard account.setFlagged(flagged, email) else { return }
-        updateResults(threadId: email.threadId) { $0.keywords[Keyword.flagged] = flagged ? true : nil }
+        updateSnapshots(threadId: email.threadId) { $0.keywords[Keyword.flagged] = flagged ? true : nil }
     }
 
-    /// Search results are this view's own copy: the thread leaves it now,
-    /// and the search runs again once the server has the change, so the rows
-    /// carry the mailboxes they are in by then.
+    /// Search and filtered pages are this view's own copies: the thread leaves
+    /// them now, and the query runs again once the server has the change.
     private func afterAction(_ email: Email, _ action: Task<Void, Never>?) {
-        guard var current = results else { return }
-        current.emails.removeAll { $0.threadId == email.threadId }
-        results = current
-        // Nil: deleting from Trash, final once the undo bar is gone.
-        guard let action else { return }
-        Task {
-            await action.value
-            await search()
+        // Offline moves return nil without scheduling a Trash delete.
+        guard action != nil || account.pendingDestroyThreads.contains(email.threadId) else { return }
+        if var current = results {
+            current.emails.removeAll { $0.threadId == email.threadId }
+            results = current
+            guard let action else { return }
+            Task {
+                await action.value
+                await search()
+            }
+            return
+        }
+        if filter != .all, var current = filtered {
+            let before = current.emails.count
+            current.emails.removeAll { $0.threadId == email.threadId }
+            let dropped = before - current.emails.count
+            if dropped > 0 { current.total = current.total.map { max(0, $0 - dropped) } }
+            filtered = current
+            guard let action else { return }
+            Task {
+                await action.value
+                await loadFilter(keepSelection: true)
+            }
         }
     }
 
@@ -343,6 +570,56 @@ struct MessageListView: View {
         } label: {
             Label("删除", systemImage: "trash")
         }
+    }
+}
+
+/// Edge-to-edge horizontal filter capsules at the top of a mailbox list.
+private struct FilterBar: View {
+    let selected: MailFilter
+    let pick: (MailFilter) -> Void
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(MailFilter.allCases, id: \.self) { item in
+                    chip(item)
+                }
+            }
+        }
+        .contentMargins(.horizontal, 16, for: .scrollContent)
+    }
+
+    private func chip(_ item: MailFilter) -> some View {
+        let isSelected = selected == item
+        return Button {
+            Feedback.selection()
+            pick(isSelected && item != .all ? .all : item)
+        } label: {
+            HStack(spacing: 5) {
+                if let symbol = item.symbol {
+                    Image(systemName: symbol)
+                        .font(.footnote.weight(isSelected ? .semibold : .regular))
+                        .foregroundStyle(isSelected ? Color.accentColor : .secondary)
+                }
+                Text(item.title)
+                    .font(.subheadline.weight(isSelected ? .semibold : .regular))
+                    .foregroundStyle(isSelected ? Color.accentColor : .primary)
+            }
+            .padding(.horizontal, 14)
+            .frame(minHeight: 34)
+            .background(isSelected ? Color.keelAccentSoft : Color.keelSurface, in: Capsule())
+            .overlay {
+                Capsule()
+                    .strokeBorder(
+                        isSelected ? Color.accentColor.opacity(0.28) : Color(uiColor: .separator).opacity(0.45),
+                        lineWidth: 1)
+            }
+            .padding(.vertical, 5)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("filter-\(item.rawValue)")
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 

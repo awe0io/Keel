@@ -48,4 +48,10 @@ extension View {
 extension Color {
     static let keelBackground = Color(uiColor: .systemGroupedBackground)
     static let keelSurface = Color(uiColor: .secondarySystemGroupedBackground)
+    static let keelAccentSoft = Color(
+        uiColor: UIColor { traits in
+            traits.userInterfaceStyle == .dark
+                ? UIColor(red: 0x0B / 255.0, green: 0x1D / 255.0, blue: 0x33 / 255.0, alpha: 1)
+                : UIColor(red: 0xE5 / 255.0, green: 0xF1 / 255.0, blue: 1.0, alpha: 1)
+        })
 }
