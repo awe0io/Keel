@@ -881,10 +881,21 @@ struct TempMailTests {
         ("Welcome to Notion", "Here is your login code: 9921-3345", "99213345"),
         ("Verify your email", "Click the link below to verify your email address. Code 004512", "004512"),
         ("Your verification code is 2026", nil, "2026"),
+        ("Sign in", "Your code is:\n123 456\n\nThanks", "123456"),
+        ("登录", "验证码：\nK7M2QX", "K7M2QX"),
         ("验证码：2000", nil, "2000"),
     ] as [(String, String?, String)])
     func findsTheCode(subject: String, text: String?, code: String) {
         #expect(VerificationCode.find(subject: subject, text: text) == code)
+    }
+
+    @Test func onlyKeelsExpiringAddressesAreTemporary() {
+        let ours = MaskedEmail(id: "a", email: "a@x", description: TempMail.marker, expiresAt: Date())
+        let elsewhere = MaskedEmail(id: "b", email: "b@x", description: "活动报名", expiresAt: Date())
+        let lasting = MaskedEmail(id: "c", email: "c@x", description: TempMail.marker)
+        #expect(TempMail.isOurs(ours))
+        #expect(!TempMail.isOurs(elsewhere))
+        #expect(!TempMail.isOurs(lasting))
     }
 
     @Test func leavesOtherMailAlone() {

@@ -394,7 +394,7 @@ struct LiveServerSettingsTests {
         let start = Date().addingTimeInterval(-60)
         let prefix = TempMail.randomPrefix()
         let address = try await mail.createMaskedEmail(
-            description: "", expiresAt: Date().addingTimeInterval(900), prefix: prefix)
+            description: TempMail.marker, expiresAt: Date().addingTimeInterval(900), prefix: prefix)
         defer { Task { try? await mail.destroyMaskedEmail(address.id) } }
         #expect(address.email.hasPrefix(prefix + "."))
 
@@ -404,6 +404,14 @@ struct LiveServerSettingsTests {
         #expect(TempMail.isAddressed(email, to: address.email.uppercased()))
         #expect(VerificationCode.find(in: email) == "482913")
         #expect(!received.contains { $0.id != id && TempMail.isAddressed($0, to: address.email) })
+
+        // Expired ones go in one request; others, and lasting ones, stay.
+        let gone = try await mail.createMaskedEmail(
+            description: TempMail.marker, expiresAt: Date().addingTimeInterval(2))
+        try await Task.sleep(for: .seconds(3))
+        let cleared = try await mail.clearExpiredTemporaryAddresses()
+        #expect(cleared.contains(gone.id) && !cleared.contains(address.id))
+        #expect(try await mail.maskedEmails().contains { $0.id == gone.id } == false)
     }
 
     @Test func appPasswordsWorkUntilRevoked() async throws {

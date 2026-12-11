@@ -4,6 +4,15 @@ import JMAP
 /// Temporary addresses: masked addresses that expire, made with one tap to
 /// take a sign-up code and then forgotten.
 public enum TempMail {
+    /// The description Keel gives the temporary addresses it makes. Only
+    /// these count as temporary: an address with an expiry made in the web
+    /// admin or elsewhere stays a masked address, and is never cleared.
+    public static let marker = "临时邮箱"
+
+    public static func isOurs(_ address: MaskedEmail) -> Bool {
+        address.expiresAt != nil && address.description == marker
+    }
+
     /// The start of a new address, e.g. `calm_otter27`. Stalwart takes
     /// lowercase letters, digits and `_` here and adds its own random part
     /// after a dot (`calm_otter27.a7tfuufyk12wqdhc0f3zbpfp@example.com`).
@@ -48,10 +57,13 @@ public enum VerificationCode {
     /// Bounded by ASCII only: in "验证码为482913" the code touches Chinese.
     private static let token = #"(?<![A-Za-z0-9])(?:\d{3,4}[ -]\d{3,4}|\d{4,8}|(?=[A-Z0-9]*\d)(?=[A-Z0-9]*[A-Z])[A-Z0-9]{4,8})(?![A-Za-z0-9-])"#
 
+    /// Up to 24 characters between the word and the code, across one line
+    /// break ("Your code is:\n123 456") but not a blank line.
+    private static let gap = #"(?:(?!\n[ \t]*\n)[^\d]){0,24}?"#
     private static let after = try! NSRegularExpression(
-        pattern: keywords + #"[^\n\d]{0,24}?"# + "(" + token + ")", options: [])
+        pattern: keywords + gap + "(" + token + ")", options: [])
     private static let before = try! NSRegularExpression(
-        pattern: "(" + token + ")" + #"[^\n\d]{0,24}?"# + keywords, options: [])
+        pattern: "(" + token + ")" + gap + keywords, options: [])
     private static let keyword = try! NSRegularExpression(pattern: keywords)
     private static let digits = try! NSRegularExpression(pattern: #"(?<![A-Za-z0-9.,:/])\d{4,8}(?![A-Za-z0-9.,:/-])"#)
 

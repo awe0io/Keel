@@ -87,7 +87,7 @@ struct ManagementGate<Content: View>: View {
             .sheet(isPresented: $granting) {
                 SignInView(existing: account.config, grantingManagement: true)
             }
-        } else if account.service == nil {
+        } else if account.service == nil || !account.managementChecked {
             if let error = account.connectionError {
                 EmptyState(title: "连不上服务器", systemImage: "wifi.exclamationmark", detail: error)
             } else {
@@ -128,7 +128,15 @@ private struct TempMailPage: View {
     @State private var isMaking = false
     @State private var copied: String?
     @State private var reading: String?
+    /// The email open in the reader, kept apart from `mails`: a refresh
+    /// that drops it (moved to the trash) doesn't blank the open page.
+    @State private var opened: Email?
     @State private var composing: ComposeRequest?
+    /// Codes found in the whole text of mails whose preview had none.
+    @State private var bodyCodes: [String: String] = [:]
+    @State private var bodyChecked: Set<String> = []
+    /// Bumped per mail fetch: an older fetch that returns late is dropped.
+    @State private var mailGeneration = 0
     /// The address whose mail has loaded once: a code after that is news.
     @State private var loadedFor: String?
     /// Made on this page: kept when a list fetched before it came back
@@ -148,9 +156,13 @@ private struct TempMailPage: View {
     /// The newest code sent to the current address.
     private var latestCode: (email: Email, code: String)? {
         for email in mails {
-            if let code = VerificationCode.find(in: email) { return (email, code) }
+            if let code = code(in: email) { return (email, code) }
         }
         return nil
+    }
+
+    private func code(in email: Email) -> String? {
+        VerificationCode.find(in: email) ?? bodyCodes[email.id]
     }
 
     var body: some View {
@@ -239,8 +251,8 @@ private struct TempMailPage: View {
         .overlay {
             if addresses == nil && error == nil { ProgressView() }
         }
-        .navigationDestination(item: $reading) { id in
-            if let mail = mails.first(where: { $0.id == id }) {
+        .navigationDestination(item: $reading) { _ in
+            if let mail = opened {
                 ThreadView(
                     account: account, email: mail,
                     mailboxId: mail.mailboxIds.first(where: \.value)?.key ?? account.inbox?.id ?? "",
@@ -249,20 +261,38 @@ private struct TempMailPage: View {
                 .hidesTabBarWhenCompact()
             }
         }
+        // Archive or delete in the reader closes it: undo from here, as
+        // from the mail list.
+        .safeAreaInset(edge: .bottom) {
+            if let undo = account.undo {
+                UndoBar(title: undo.title) { account.performUndo() }
+            }
+        }
+        .animation(Motion.standard, value: account.undo?.id)
         .sheet(item: $composing) { request in
             ComposeView(account: account, request: request)
         }
         .task { await load() }
         .refreshable {
             await load()
-            await loadMail()
+            await loadMail(full: true)
         }
         .task(id: current?.id) {
-            // Pushes say when mail changes; this covers the moments without them.
+            // Pushes say when mail changes; this covers the moments without
+            // them, asking only for what came after the newest one seen.
+            await loadMail(full: true)
             while !Task.isCancelled {
-                await loadMail()
                 guard let current, !current.isExpired(), !account.needsSignIn else { return }
-                try? await Task.sleep(for: .seconds(8))
+                try? await Task.sleep(for: .seconds(15))
+                if Task.isCancelled { return }
+                await loadMail(full: false)
+            }
+        }
+        .task {
+            // Other addresses' "还剩 …" and their expiry.
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(30))
+                expiredTick += 1
             }
         }
         .task(id: current?.expiresAt) {
@@ -272,7 +302,8 @@ private struct TempMailPage: View {
             if !Task.isCancelled { expiredTick += 1 }
         }
         .onChange(of: account.mailChanges) {
-            Task { await loadMail() }
+            // Something moved or went: look at all of it again.
+            Task { await loadMail(full: true) }
         }
     }
 
@@ -293,7 +324,7 @@ private struct TempMailPage: View {
                     codeBlock(latest.code)
                 }
                 if current.isExpired() {
-                    bigButton("生成新地址", systemImage: "plus") { Task { await make() } }
+                    bigButton("生成新地址", systemImage: "plus", busy: true) { Task { await make() } }
                 } else {
                     bigButton(
                         copied == current.email ? "已拷贝" : "拷贝地址",
@@ -323,7 +354,7 @@ private struct TempMailPage: View {
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                bigButton("生成临时邮箱", systemImage: "wand.and.stars") { Task { await make() } }
+                bigButton("生成临时邮箱", systemImage: "wand.and.stars", busy: true) { Task { await make() } }
                     .accessibilityIdentifier("make-temp-mail")
             }
             .padding(.vertical, 8)
@@ -331,7 +362,8 @@ private struct TempMailPage: View {
     }
 
     private func countdown(_ address: MaskedEmail) -> some View {
-        TimelineView(.periodic(from: .now, by: 1)) { context in
+        // Ticks while it runs; an expired one has nothing left to count.
+        TimelineView(.periodic(from: .now, by: address.isExpired() ? 3600 : 1)) { context in
             let now = context.date
             if let expiresAt = address.expiresAt {
                 let total = max(1, expiresAt.timeIntervalSince(address.createdAt ?? expiresAt.addingTimeInterval(-900)))
@@ -351,7 +383,7 @@ private struct TempMailPage: View {
                                 .contentTransition(.numericText(countsDown: true))
                         }
                     }
-                    ProgressView(value: left, total: total)
+                    ProgressView(value: min(left, total), total: total)
                         .tint(urgent ? .orange : .accentColor)
                 }
                 .accessibilityElement(children: .combine)
@@ -377,32 +409,36 @@ private struct TempMailPage: View {
                 copied == code ? "已拷贝" : "拷贝验证码",
                 systemImage: copied == code ? "checkmark" : "doc.on.doc"
             ) {
-                copy(code)
+                copy(code, isCode: true)
             }
         }
         .transition(.opacity)
     }
 
+    /// `busy`: a button that makes an address, spinning while it does.
+    /// Copy buttons stay as they are meanwhile.
     private func bigButton(
-        _ title: String, systemImage: String, prominent: Bool = true, action: @escaping () -> Void
+        _ title: String, systemImage: String, prominent: Bool = true, busy: Bool = false,
+        action: @escaping () -> Void
     ) -> some View {
-        Group {
+        let spinning = busy && isMaking
+        return Group {
             if prominent {
-                Button(action: action) { buttonLabel(title, systemImage: systemImage) }
+                Button(action: action) { buttonLabel(title, systemImage: systemImage, spinning: spinning) }
                     .buttonStyle(.borderedProminent)
             } else {
-                Button(action: action) { buttonLabel(title, systemImage: systemImage) }
+                Button(action: action) { buttonLabel(title, systemImage: systemImage, spinning: spinning) }
                     .buttonStyle(.bordered)
             }
         }
         .buttonBorderShape(.capsule)
-        .disabled(isMaking)
+        .disabled(spinning)
     }
 
-    private func buttonLabel(_ title: String, systemImage: String) -> some View {
+    private func buttonLabel(_ title: String, systemImage: String, spinning: Bool) -> some View {
         ZStack {
-            Label(title, systemImage: systemImage).opacity(isMaking ? 0 : 1)
-            if isMaking { ProgressView() }
+            Label(title, systemImage: systemImage).opacity(spinning ? 0 : 1)
+            if spinning { ProgressView() }
         }
         .font(.body.weight(.semibold))
         .frame(maxWidth: .infinity, minHeight: 50)
@@ -411,8 +447,9 @@ private struct TempMailPage: View {
     // MARK: Mail
 
     private func mailRow(_ mail: Email) -> some View {
-        let code = VerificationCode.find(in: mail)
+        let code = code(in: mail)
         return Button {
+            opened = mail
             reading = mail.id
         } label: {
             HStack(alignment: .center, spacing: 12) {
@@ -439,7 +476,7 @@ private struct TempMailPage: View {
                 }
                 if let code {
                     Button {
-                        copy(code)
+                        copy(code, isCode: true)
                     } label: {
                         Text(copied == code ? "已拷贝" : code)
                             .font(.subheadline.weight(.semibold))
@@ -448,14 +485,21 @@ private struct TempMailPage: View {
                             .frame(minHeight: 34)
                             .background(Color.keelAccentSoft, in: Capsule())
                             .foregroundStyle(Color.accentColor)
+                            // The capsule stays 34 high; the tap area is 44.
+                            .padding(.vertical, 5)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.borderless)
-                    .accessibilityLabel("拷贝验证码 \(code)")
+                    .accessibilityHidden(true)
                 }
             }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        // VoiceOver lands on the row, not the capsule inside it.
+        .accessibilityAction(named: code.map { "拷贝验证码 \($0)" } ?? "拷贝地址") {
+            if let code { copy(code, isCode: true) } else if let current { copy(current.email) }
+        }
     }
 
     // MARK: Actions
@@ -463,20 +507,18 @@ private struct TempMailPage: View {
     private func load() async {
         do {
             let all = try await service.maskedEmails()
-            let now = Date()
             // Expired over an hour ago: nothing will arrive, and each one
-            // counts against the server's limit.
-            let stale = all.filter { $0.isTemporary && ($0.expiresAt ?? now) < now.addingTimeInterval(-3600) }
-            for address in stale { try? await service.destroyMaskedEmail(address.id) }
+            // counts against the server's limit. Only Keel's own.
+            let stale = (try? await service.clearExpiredTemporaryAddresses(
+                among: all, before: Date().addingTimeInterval(-3600))) ?? []
             // Switched off elsewhere: it takes no mail, so it is not offered.
             let fetched = all.filter {
-                $0.isTemporary && $0.enable && !stale.contains($0) && !discarded.contains($0.id)
+                TempMail.isOurs($0) && $0.enable && !stale.contains($0.id) && !discarded.contains($0.id)
             }
-            let missing = made.filter { mine in
-                !fetched.contains { $0.id == mine.id } && addresses?.contains { $0.id == mine.id } != false
-            }
-            // Once the server lists one, it speaks for it from then on.
-            made.removeAll { mine in fetched.contains { $0.id == mine.id } }
+            // Made here after this list was read: keep it. Anything the
+            // server listed (cleared, switched off, or fine) it speaks for.
+            made.removeAll { mine in all.contains { $0.id == mine.id } }
+            let missing = made.filter { mine in addresses?.contains { $0.id == mine.id } != false }
             addresses = (fetched + missing)
                 .sorted { ($0.createdAt ?? .distantPast) > ($1.createdAt ?? .distantPast) }
             error = nil
@@ -485,23 +527,51 @@ private struct TempMailPage: View {
         }
     }
 
-    private func loadMail() async {
+    /// `full`: everything since the address was made. Otherwise only what
+    /// came after the newest mail already listed, added to the list.
+    private func loadMail(full: Bool) async {
         guard let current else {
             mails = []
             return
         }
         // Another address's mail (and code) never shows on this one's card.
-        if loadedFor != current.id { mails = [] }
-        let since = current.createdAt ?? (current.expiresAt ?? Date()).addingTimeInterval(-86_400)
+        let fresh = loadedFor != current.id
+        if fresh { mails = [] }
+        let start = current.createdAt ?? (current.expiresAt ?? Date()).addingTimeInterval(-86_400)
+        let since = full || fresh ? start : max(start, (mails.first?.receivedAt ?? start).addingTimeInterval(-1))
+        mailGeneration += 1
+        let generation = mailGeneration
         guard let found = try? await account.emails(to: current.email, since: since),
-            current.id == self.current?.id
+            generation == mailGeneration, current.id == self.current?.id
         else { return }
         let hadCode = latestCode?.code
-        withAnimation(Motion.standard) { mails = found }
-        if loadedFor == current.id, let code = latestCode?.code, code != hadCode {
+        let merged: [Email]
+        if full || fresh {
+            merged = found
+        } else {
+            let known = Set(found.map(\.id))
+            merged = (found + mails.filter { !known.contains($0.id) }).sorted { $0.receivedAt > $1.receivedAt }
+        }
+        withAnimation(Motion.standard) { mails = merged }
+        if !fresh, let code = latestCode?.code, code != hadCode {
             Feedback.success()
         }
         loadedFor = current.id
+        await findCodesInBodies()
+    }
+
+    /// A code past the 256 characters of the preview: read the whole text
+    /// of the newest few mails that had none, once each.
+    private func findCodesInBodies() async {
+        let unread = mails.prefix(5).filter {
+            VerificationCode.find(in: $0) == nil && !bodyChecked.contains($0.id)
+        }
+        for mail in unread {
+            bodyChecked.insert(mail.id)
+            if let code = await account.verificationCode(inBodyOf: mail) {
+                withAnimation(Motion.standard) { bodyCodes[mail.id] = code }
+            }
+        }
     }
 
     private func make() async {
@@ -513,14 +583,15 @@ private struct TempMailPage: View {
             do {
                 made = try await create()
             } catch MailError.rejected(let rejection) where rejection.type == "overQuota" {
-                // Addresses that expired while the page stayed open still
-                // count: clear them, then try once more.
+                // Expired ones still count, even those not an hour old yet:
+                // clear them all, then try once more.
+                _ = try await service.clearExpiredTemporaryAddresses()
                 await load()
                 made = try await create()
             }
             self.made.append(made)
             withAnimation(Motion.standard) {
-                addresses = [made] + (addresses ?? [])
+                addresses = [made] + (addresses ?? []).filter { $0.id != made.id }
                 currentId = made.id
                 mails = []
             }
@@ -534,7 +605,7 @@ private struct TempMailPage: View {
 
     private func create() async throws -> MaskedEmail {
         try await service.createMaskedEmail(
-            description: "临时邮箱", expiresAt: lifetime.expiry(), prefix: TempMail.randomPrefix())
+            description: TempMail.marker, expiresAt: lifetime.expiry(), prefix: TempMail.randomPrefix())
     }
 
     private func discard(_ address: MaskedEmail) {
@@ -560,8 +631,9 @@ private struct TempMailPage: View {
         }
     }
 
-    private func copy(_ text: String) {
-        UIPasteboard.general.string = text
+    private func copy(_ text: String, isCode: Bool = false) {
+        // A code is no use after a few minutes; an address outlives that.
+        Clipboard.copy(text, expiresIn: isCode ? 300 : nil)
         Feedback.success()
         copied = text
         Task {
@@ -598,6 +670,9 @@ private struct MaskedAddressList: View {
     /// Addresses whose switch is on its way to the server: one at a time,
     /// so a quick on-off-on can't land out of order.
     @State private var switching: Set<String> = []
+    /// Deleted here: a list that was read before the delete landed
+    /// doesn't bring them back.
+    @State private var deleted: Set<String> = []
 
     var body: some View {
         let all = addresses ?? []
@@ -697,13 +772,19 @@ private struct MaskedAddressList: View {
         if copiedId == address.id { return "已拷贝" }
         var parts = [address.description?.isEmpty == false ? address.description! : "未写用途"]
         if !address.enable { parts.append("已停用") }
+        if let expiry = address.expiresAt {
+            parts.append(address.isExpired() ? "已过期" : MaskedText.remaining(until: expiry))
+        }
         return parts.joined(separator: " · ")
     }
 
     private func load() async {
         do {
-            // Temporary ones live on their own tab.
-            addresses = try await service.maskedEmails().filter { !$0.isTemporary }
+            // Keel's own temporary ones live on their own tab; one made
+            // elsewhere with an expiry shows here, with its time left.
+            addresses = try await service.maskedEmails().filter {
+                !TempMail.isOurs($0) && !deleted.contains($0.id)
+            }
             error = nil
         } catch {
             self.error = MaskedText.message(for: error)
@@ -711,7 +792,7 @@ private struct MaskedAddressList: View {
     }
 
     private func copy(_ address: MaskedEmail) {
-        UIPasteboard.general.string = address.email
+        Clipboard.copy(address.email)
         Feedback.success()
         copiedId = address.id
         Task {
@@ -732,19 +813,26 @@ private struct MaskedAddressList: View {
             do {
                 try await service.setMaskedEmail(address.id, enabled: enabled)
             } catch {
-                await load()
+                // Put the switch back as the server still has it, even when
+                // a reload can't reach it.
+                if let index = addresses?.firstIndex(where: { $0.id == address.id }) {
+                    addresses?[index].enable = !enabled
+                }
                 self.error = MaskedText.message(for: error)
+                await load()
             }
         }
     }
 
     private func delete(_ address: MaskedEmail) {
         addresses?.removeAll { $0.id == address.id }
+        deleted.insert(address.id)
         Task {
             do {
                 try await service.destroyMaskedEmail(address.id)
                 Feedback.success()
             } catch {
+                deleted.remove(address.id)
                 // It is back in the list: say why it still works.
                 await load()
                 self.error = MaskedText.message(for: error)
@@ -830,7 +918,18 @@ private struct NewMaskedEmailView: View {
         isWorking = true
         defer { isWorking = false }
         do {
-            let address = try await service.createMaskedEmail(description: purpose, expiresAt: nil)
+            let address: MaskedEmail
+            do {
+                address = try await service.createMaskedEmail(description: purpose, expiresAt: nil)
+            } catch MailError.rejected(let rejection) where rejection.type == "overQuota" {
+                // Expired temporary addresses still count: clear them, then
+                // try once more.
+                let cleared = try await service.clearExpiredTemporaryAddresses()
+                guard !cleared.isEmpty else {
+                    throw MailError.rejected(rejection)
+                }
+                address = try await service.createMaskedEmail(description: purpose, expiresAt: nil)
+            }
             made = address
             error = nil
             copy(address)
@@ -841,7 +940,7 @@ private struct NewMaskedEmailView: View {
     }
 
     private func copy(_ address: MaskedEmail) {
-        UIPasteboard.general.string = address.email
+        Clipboard.copy(address.email)
         copied = true
         Feedback.success()
     }
