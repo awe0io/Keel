@@ -1,0 +1,67 @@
+{
+  "made": {
+    "leftover": "eaaaaab",
+    "other": "iaaaaac",
+    "sent": "maaaaad"
+  },
+  "mailboxes": {
+    "drafts": "d",
+    "sent": "e"
+  },
+  "methodResponses": [
+    [
+      "Email/query",
+      {
+        "accountId": "b",
+        "canCalculateChanges": true,
+        "ids": [
+          "maaaaad",
+          "iaaaaac",
+          "eaaaaab"
+        ],
+        "position": 0,
+        "queryState": "saq"
+      },
+      "c0"
+    ],
+    [
+      "Email/get",
+      {
+        "accountId": "b",
+        "list": [
+          {
+            "id": "maaaaad",
+            "mailboxIds": {
+              "e": true
+            },
+            "messageId": [
+              "retry-1@keel.test"
+            ]
+          },
+          {
+            "id": "iaaaaac",
+            "mailboxIds": {
+              "d": true
+            },
+            "messageId": [
+              "18f056fa92478387.db1abdab20a65726.7a05126cc46407e9@keel-dev"
+            ]
+          },
+          {
+            "id": "eaaaaab",
+            "mailboxIds": {
+              "d": true
+            },
+            "messageId": [
+              "retry-1@keel.test"
+            ]
+          }
+        ],
+        "notFound": [],
+        "state": "saq"
+      },
+      "c1"
+    ]
+  ],
+  "sessionState": "2116971e"
+}

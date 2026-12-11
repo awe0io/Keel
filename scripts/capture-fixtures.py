@@ -493,6 +493,7 @@ def main():
     capture_admin()
     capture_mail_rules()
     capture_masked_emails()
+    capture_sent_lookup()
     capture_admin_self()
 
 
@@ -616,6 +617,84 @@ def capture_masked_emails():
     got = call(["x:MaskedEmail/get", {"accountId": account, "ids": ids}, "g"])
     save("masked_emails.json", got)
     call(["x:MaskedEmail/set", {"accountId": account, "destroy": ids}, "d"])
+
+
+def capture_sent_lookup():
+    """How a retry finds a message whose send got no answer, read the way
+    Keel reads it: the newest of Sent and Drafts with their Message-IDs.
+    The demo user sends one message with a Message-ID of its own; a copy
+    with the same Message-ID stays in Drafts (an earlier try that was saved
+    but not submitted), next to an unrelated draft. Removed afterwards."""
+    user = os.environ.get("KEEL_STALWART_USER", "lin@keel.test:keel-demo-pass")
+    auth = "Basic " + base64.b64encode(user.encode()).decode()
+
+    def call(*calls):
+        req = urllib.request.Request(
+            BASE + "/jmap/", data=json.dumps({"using": USING, "methodCalls": list(calls)}).encode(), method="POST")
+        req.add_header("Authorization", auth)
+        req.add_header("Content-Type", "application/json")
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            return json.loads(resp.read())
+
+    req = urllib.request.Request(BASE + "/jmap/session")
+    req.add_header("Authorization", auth)
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            session = json.loads(resp.read())
+    except urllib.error.HTTPError as err:
+        print(f"skipped email_sent_lookup.json ({err.code}): run scripts/demo-account.py --no-mail first")
+        return
+    account = session["primaryAccounts"]["urn:ietf:params:jmap:mail"]
+    boxes = call(["Mailbox/get", {"accountId": account, "ids": None}, "m"])["methodResponses"][0][1]["list"]
+    role = {box.get("role"): box["id"] for box in boxes}
+    identity = call(["Identity/get", {"accountId": account, "ids": None}, "i"])["methodResponses"][0][1]["list"][0]
+
+    def draft(subject, message_id=None):
+        email = {
+            "mailboxIds": {role["drafts"]: True},
+            "keywords": {"$draft": True, "$seen": True},
+            "from": [{"email": identity["email"]}],
+            "to": [{"email": identity["email"]}],
+            "subject": subject,
+            "textBody": [{"partId": "text", "type": "text/plain"}],
+            "bodyValues": {"text": {"value": subject}},
+        }
+        if message_id:
+            email["messageId"] = [message_id]
+        return email
+
+    made = call(
+        ["Email/set", {"accountId": account, "create": {
+            "leftover": draft("重试前存下的副本", "retry-1@keel.test"),
+            "other": draft("别的草稿"),
+        }}, "d"],
+        ["Email/set", {"accountId": account, "create": {"sent": draft("重试", "retry-1@keel.test")}}, "e"],
+        ["EmailSubmission/set", {
+            "accountId": account,
+            "create": {"send": {"identityId": identity["id"], "emailId": "#sent"}},
+            "onSuccessUpdateEmail": {"#send": {
+                f"mailboxIds/{role['drafts']}": None, f"mailboxIds/{role['sent']}": True, "keywords/$draft": None,
+            }},
+        }, "s"],
+    )["methodResponses"]
+    ids = [made[0][1]["created"][key]["id"] for key in ("leftover", "other")] + [made[1][1]["created"]["sent"]["id"]]
+    found = call(
+        ["Email/query", {
+            "accountId": account,
+            "filter": {"operator": "OR", "conditions": [{"inMailbox": role["sent"]}, {"inMailbox": role["drafts"]}]},
+            "sort": [{"property": "receivedAt", "isAscending": False}],
+            "limit": 50,
+        }, "c0"],
+        ["Email/get", {
+            "accountId": account,
+            "#ids": {"resultOf": "c0", "name": "Email/query", "path": "/ids"},
+            "properties": ["id", "mailboxIds", "messageId"],
+        }, "c1"],
+    )
+    found["mailboxes"] = {"sent": role["sent"], "drafts": role["drafts"]}
+    found["made"] = dict(zip(("leftover", "other", "sent"), ids))
+    save("email_sent_lookup.json", found)
+    call(["Email/set", {"accountId": account, "destroy": ids}, "x"])
 
 
 def capture_admin_self():

@@ -49,6 +49,9 @@ final class AccountModel {
     private(set) var loading: Set<String> = []
     private(set) var identities: [Identity] = []
     private(set) var quotas: [Quota] = []
+    /// Hidden addresses, lowercased: mail to them is mine, and a reply to
+    /// it goes out from them.
+    private(set) var hiddenAddresses: Set<String> = []
     /// The automatic reply, rules and app passwords this account can change.
     private(set) var features: ServerFeatures = .none
     /// Signed in with OAuth before Keel asked for Stalwart's own scope: the
@@ -171,6 +174,12 @@ final class AccountModel {
             do {
                 let service = try await MailService.connect(config, store: store)
                 guard generation == connectGeneration, !Task.isCancelled else { return }
+                // Any request finding the credentials rejected stops
+                // everything at once, whoever made it.
+                let client = ObjectIdentifier(service.client)
+                await service.client.whenRejected { [weak self] in
+                    await self?.credentialsRejected(by: client)
+                }
                 self.service = service
                 connectionError = nil
                 needsSignIn = false
@@ -188,6 +197,9 @@ final class AccountModel {
                 if isActive { startPush() }
                 identities = (try? await service.identities()) ?? []
                 quotas = (try? await service.quotas()) ?? []
+                if features.management, let hidden = try? await service.maskedEmails() {
+                    noteHiddenAddresses(hidden)
+                }
             } catch JMAPError.unauthorized {
                 // Final: retrying wrong credentials gets the address banned.
                 guard generation == connectGeneration else { return }
@@ -202,6 +214,17 @@ final class AccountModel {
                 scheduleReconnect()
             }
         }
+    }
+
+    /// The server turned the credentials down. The client sends nothing more
+    /// with them; here the loops that would keep asking stop too.
+    private func credentialsRejected(by client: ObjectIdentifier) {
+        guard let service, ObjectIdentifier(service.client) == client else { return }
+        needsSignIn = true
+        pushTask?.cancel()
+        pushTask = nil
+        reconnectTask?.cancel()
+        reconnectTask = nil
     }
 
     /// An OAuth token without Stalwart's scope, on a server that grants it.
@@ -348,7 +371,10 @@ final class AccountModel {
         threadCache.removeAll()
         await flushDrafts(announce: false)
         await refreshMailboxes()
-        for id in visible { await refreshList(id) }
+        for id in visible {
+            guard !needsSignIn else { return }
+            await refreshList(id)
+        }
         // Pages that keep their own lists (temporary mail) look again too.
         mailChanges += 1
     }
@@ -748,7 +774,14 @@ final class AccountModel {
     }
 
     var myAddresses: Set<String> {
-        Set([config.email.lowercased()] + identities.map { $0.email.lowercased() })
+        Set([config.email.lowercased()] + identities.map { $0.email.lowercased() }).union(hiddenAddresses)
+    }
+
+    /// Records the account's hidden addresses (temporary ones too) as the
+    /// server listed them. Kept once seen, even after one is deleted: a
+    /// reply to old mail sent to it should still not show the real address.
+    func noteHiddenAddresses(_ list: [MaskedEmail]) {
+        hiddenAddresses.formUnion(list.map { $0.email.lowercased() })
     }
 
     func newMessage() -> OutgoingMessage {
@@ -759,7 +792,8 @@ final class AccountModel {
     }
 
     func reply(_ kind: ReplyKind, to email: Email) -> OutgoingMessage {
-        var message = ReplyComposer.draft(kind, to: email, from: defaultIdentity, myAddresses: myAddresses)
+        var message = ReplyComposer.draft(
+            kind, to: email, from: defaultIdentity, myAddresses: myAddresses, hidden: hiddenAddresses)
         if message.from.email.isEmpty {
             message.from = EmailAddress(name: config.displayName, email: config.email)
         }
@@ -787,14 +821,19 @@ final class AccountModel {
     }
 
     /// `draftId` is the server draft the composer opened, `pendingId` the
-    /// device copy it came from, if any.
-    func send(_ message: OutgoingMessage, replacingDraft draftId: String?, pending pendingId: UUID?) async throws {
+    /// device copy it came from, if any. `mayHaveSent`: an earlier try of
+    /// this message ended without an answer.
+    @discardableResult
+    func send(
+        _ message: OutgoingMessage, replacingDraft draftId: String?, pending pendingId: UUID?, mayHaveSent: Bool
+    ) async throws -> MailService.SendOutcome {
         guard let service else { throw NotConnected() }
         sending += 1
         defer { sending -= 1 }
         let replaced = serverDraftId(draftId, pending: pendingId)
+        let outcome: MailService.SendOutcome
         do {
-            try await service.send(message, replacingDraft: replaced)
+            outcome = try await service.send(message, replacingDraft: replaced, mayHaveSent: mayHaveSent)
         } catch MailError.notSubmitted(let reason, let saved?) {
             // Saved to Drafts but not sent: that copy is the one to replace
             // from now on.
@@ -805,6 +844,7 @@ final class AccountModel {
         Feedback.success()
         threadCache.removeAll()
         Task { await refreshAll() }
+        return outcome
     }
 
     // MARK: Drafts
@@ -936,6 +976,8 @@ final class AccountModel {
             do {
                 try await work(service)
                 await refreshMailboxes()
+            } catch JMAPError.unauthorized {
+                needsSignIn = true
             } catch {
                 if failure != nil { show(error) }
                 for id in visible { await refreshList(id) }

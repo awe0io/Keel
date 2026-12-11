@@ -60,13 +60,45 @@ private final class RedirectBlocker: NSObject, URLSessionTaskDelegate, @unchecke
     }
 }
 
+/// Follows redirects, except one that would carry the `Authorization`
+/// header to another site: URLSession keeps the header on every hop. That
+/// one stops, and the caller sees the 3xx.
+private final class CredentialRedirects: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    func urlSession(
+        _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+        let from = task.originalRequest?.url ?? response.url
+        let credentialed = task.originalRequest?.value(forHTTPHeaderField: "Authorization") != nil
+        if credentialed, let from, let to = request.url, !Origin.same(from, to) {
+            completionHandler(nil)
+        } else {
+            completionHandler(request)
+        }
+    }
+}
+
+/// Scheme, host and port: where credentials may go.
+public enum Origin {
+    public static func same(_ a: URL, _ b: URL) -> Bool {
+        guard let aScheme = a.scheme?.lowercased(), let bScheme = b.scheme?.lowercased(),
+            let aHost = a.host?.lowercased(), let bHost = b.host?.lowercased()
+        else { return false }
+        return aScheme == bScheme && aHost == bHost && port(a, aScheme) == port(b, bScheme)
+    }
+
+    private static func port(_ url: URL, _ scheme: String) -> Int? {
+        url.port ?? (scheme == "https" ? 443 : scheme == "http" ? 80 : nil)
+    }
+}
+
 public struct URLSessionTransport: HTTPTransport {
     public let session: URLSession
 
     public init(session: URLSession = .shared) { self.session = session }
 
     public func data(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await session.data(for: request, delegate: CredentialRedirects())
         guard let http = response as? HTTPURLResponse else {
             throw JMAPError.transport("不是 HTTP 响应")
         }
@@ -83,7 +115,7 @@ public struct URLSessionTransport: HTTPTransport {
     }
 
     public func lines(for request: URLRequest) async throws -> (AsyncThrowingStream<String, Error>, HTTPURLResponse) {
-        let (bytes, response) = try await session.bytes(for: request)
+        let (bytes, response) = try await session.bytes(for: request, delegate: CredentialRedirects())
         guard let http = response as? HTTPURLResponse else {
             throw JMAPError.transport("不是 HTTP 响应")
         }
@@ -112,6 +144,10 @@ public actor JMAPClient {
     private let authenticator: Authenticator
     private let transport: HTTPTransport
     private var endpoints: SessionEndpoints?
+    /// The server turned the credentials down for good. Nothing more is
+    /// sent with them: Stalwart bans addresses that keep failing.
+    private var rejected = false
+    private var onRejected: (@Sendable () async -> Void)?
 
     public init(sessionURL: URL, authenticator: Authenticator, transport: HTTPTransport = URLSessionTransport()) {
         self.sessionURL = sessionURL
@@ -120,6 +156,31 @@ public actor JMAPClient {
     }
 
     public var session: Session? { endpoints?.session }
+
+    /// Called once, when the credentials are rejected for good (a 401 the
+    /// authenticator could not recover from). Every request after that
+    /// fails with `.unauthorized` without reaching the server.
+    public func whenRejected(_ handler: @escaping @Sendable () async -> Void) {
+        onRejected = handler
+    }
+
+    public var isRejected: Bool { rejected }
+
+    private func reject() async {
+        guard !rejected else { return }
+        rejected = true
+        await onRejected?()
+    }
+
+    /// Credentials go only to the server the account signed in to. The
+    /// session's URLs are the server's to choose, but one on another site
+    /// gets nothing.
+    private func checkOrigin(_ url: URL) throws {
+        guard Origin.same(url, sessionURL) else {
+            throw JMAPError.transport(
+                "服务器给的地址在 \(url.host ?? "别的网站") 上，不是 \(sessionURL.host ?? "这台服务器")，没有把登录信息发过去")
+        }
+    }
 
     /// Fetches the session. Throws `.unauthorized` when the credentials are
     /// rejected or the server answers with an anonymous session.
@@ -134,7 +195,10 @@ public actor JMAPClient {
         } catch {
             throw JMAPError.invalidSession("这个地址不是 JMAP 服务器")
         }
-        guard session.isAuthenticated else { throw JMAPError.unauthorized }
+        guard session.isAuthenticated else {
+            await reject()
+            throw JMAPError.unauthorized
+        }
         endpoints = SessionEndpoints(session: session, sessionURL: sessionURL)
         return session
     }
@@ -201,6 +265,8 @@ public actor JMAPClient {
         guard let url = endpoints.eventSourceURL(types: "*", closeAfter: "no", ping: max(ping, 30)) else {
             throw JMAPError.invalidSession("会话里没有 eventSourceUrl")
         }
+        if rejected { throw JMAPError.unauthorized }
+        try checkOrigin(url)
         var request = URLRequest(url: url)
         request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
         request.timeoutInterval = TimeInterval(max(ping, 30) * 2 + 15)
@@ -212,7 +278,11 @@ public actor JMAPClient {
             request.setValue(header, forHTTPHeaderField: "Authorization")
             (lines, response) = try await transport.lines(for: request)
         }
-        if response.statusCode == 401 { throw JMAPError.unauthorized }
+        if response.statusCode == 401 {
+            await reject()
+            throw JMAPError.unauthorized
+        }
+        if (300..<400).contains(response.statusCode) { throw Self.offSite }
         guard (200..<300).contains(response.statusCode) else {
             throw JMAPError.http(status: response.statusCode, problem: nil)
         }
@@ -236,29 +306,43 @@ public actor JMAPClient {
         }
     }
 
-    /// GETs a path on the same server outside JMAP, such as Stalwart's
-    /// `/api/schema`, with the account's credentials. With
-    /// `followRedirects: false` a 3xx is returned instead of followed (a
-    /// redirect may drop the `Authorization` header).
+    /// GETs a path outside JMAP, such as Stalwart's `/api/schema`: on the
+    /// account's server with its credentials, anywhere else (a schema
+    /// redirected to a CDN) without. With `followRedirects: false` a 3xx is
+    /// returned instead of followed. A 401 here (the management API) does
+    /// not end the session: it may mean no permission, not bad credentials.
     public func fetch(path: String, followRedirects: Bool = true) async throws -> (Data, HTTPURLResponse) {
         guard let url = URL(string: path, relativeTo: sessionURL)?.absoluteURL else {
             throw JMAPError.transport("地址不对：\(path)")
         }
         var request = URLRequest(url: url)
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        return try await perform(request, followRedirects: followRedirects)
+        guard Origin.same(url, sessionURL) else {
+            let (data, response) = try await send(request, followRedirects: followRedirects, repeatable: true)
+            guard (200..<400).contains(response.statusCode) else {
+                throw JMAPError.http(status: response.statusCode, problem: nil)
+            }
+            return (data, response)
+        }
+        return try await perform(request, followRedirects: followRedirects, endsSession: false)
     }
 
     private func perform(_ request: URLRequest) async throws -> Data {
         try await perform(request, followRedirects: true).0
     }
 
+    static let offSite = JMAPError.transport("服务器把请求转去了别的网站，为了不把登录信息带过去，已经停下")
+
     /// Sends a request with credentials, retrying once if the authenticator
     /// can recover from a 401. `safeToRepeat` (by default: a GET) means
     /// sending it twice does no harm, so a dropped connection is tried again.
+    /// A final 401 rejects the credentials for good, unless `endsSession`
+    /// is false.
     private func perform(
-        _ original: URLRequest, followRedirects: Bool, safeToRepeat: Bool? = nil
+        _ original: URLRequest, followRedirects: Bool, safeToRepeat: Bool? = nil, endsSession: Bool = true
     ) async throws -> (Data, HTTPURLResponse) {
+        if rejected { throw JMAPError.unauthorized }
+        if let url = original.url { try checkOrigin(url) }
         let repeatable = safeToRepeat ?? ((original.httpMethod ?? "GET") == "GET")
         var request = original
         var header = try await authenticator.authorizationHeader()
@@ -274,7 +358,11 @@ public actor JMAPClient {
             return (data, response)
         case 300..<400 where !followRedirects:
             return (data, response)
+        case 300..<400:
+            // Followed unless it led to another site with the credentials.
+            throw Self.offSite
         case 401:
+            if endsSession { await reject() }
             throw JMAPError.unauthorized
         default:
             let problem = try? JMAPCoding.decoder.decode(ProblemDetails.self, from: data)

@@ -84,6 +84,7 @@ final class TempMailStore {
         guard let service else { return }
         do {
             let all = try await service.maskedEmails()
+            account.noteHiddenAddresses(all)
             // Expired over an hour ago: nothing will arrive, and each one
             // counts against the server's limit. Only Keel's own.
             let stale = (try? await service.clearExpiredTemporaryAddresses(

@@ -7,12 +7,22 @@ public enum ReplyKind: Sendable {
 
 /// Builds replies and forwards from an email.
 public enum ReplyComposer {
+    /// `hidden`: the account's hidden addresses. A reply to mail sent to one
+    /// goes out from it, so the real address stays out of the reply.
     public static func draft(
         _ kind: ReplyKind, to original: Email, from identity: Identity?, myAddresses: Set<String>,
-        calendar: Calendar = .current, locale: Locale = Locale(identifier: "zh_Hans_CN")
+        hidden: Set<String> = [], calendar: Calendar = .current, locale: Locale = Locale(identifier: "zh_Hans_CN")
     ) -> OutgoingMessage {
-        let me = identity?.address ?? EmailAddress(email: myAddresses.first ?? "")
-        let mine = Set(myAddresses.map { $0.lowercased() } + [me.email.lowercased()])
+        var me = identity?.address ?? EmailAddress(email: myAddresses.first ?? "")
+        let hidden = Set(hidden.map { $0.lowercased() })
+        if kind != .forward,
+            let alias = ((original.to ?? []) + (original.cc ?? []) + (original.bcc ?? []))
+                .first(where: { hidden.contains($0.email.lowercased()) })
+        {
+            // No name either: the name could give the person away too.
+            me = EmailAddress(email: alias.email)
+        }
+        let mine = Set(myAddresses.map { $0.lowercased() } + hidden + [me.email.lowercased()])
         var message = OutgoingMessage(identityId: identity?.id, from: me)
         let originalText = plainText(of: original)
 

@@ -16,6 +16,9 @@ struct ComposeView: View {
     @State private var draftId: String?
     @State private var isSending = false
     @State private var didSend = false
+    /// The last try, when it ended without the server's answer: it may
+    /// have gone out.
+    @State private var unanswered: OutgoingMessage?
     @State private var error: String?
     @FocusState private var focus: Field?
     @Environment(\.dismiss) private var dismiss
@@ -191,11 +194,11 @@ struct ComposeView: View {
         HStack {
             Text("发件人").foregroundStyle(.secondary)
             Spacer()
-            if account.identities.count > 1 {
-                Picker("发件人", selection: identityBinding) {
-                    ForEach(account.identities) { identity in
-                        Text(identity.name.isEmpty ? identity.email : "\(identity.name) <\(identity.email)>")
-                            .tag(Optional(identity.id))
+            if senders.count > 1 {
+                Picker("发件人", selection: senderBinding) {
+                    ForEach(senders, id: \.email) { sender in
+                        Text(sender.name.map { $0.isEmpty ? sender.email : "\($0) <\(sender.email)>" } ?? sender.email)
+                            .tag(sender.email.lowercased())
                     }
                 }
                 .pickerStyle(.menu)
@@ -209,13 +212,29 @@ struct ComposeView: View {
         Divider().padding(.leading, 16)
     }
 
-    private var identityBinding: Binding<String?> {
+    /// What a message can go out from: the account's identities, and the
+    /// hidden address a reply was written from (the server sends it with
+    /// the default identity).
+    private var senders: [EmailAddress] {
+        var list = account.identities.map(\.address)
+        // The one it started with stays on offer after switching away.
+        for from in [original.from, message.from]
+        where !from.email.isEmpty
+            && !list.contains(where: { $0.email.caseInsensitiveCompare(from.email) == .orderedSame })
+        {
+            list.append(from)
+        }
+        return list
+    }
+
+    private var senderBinding: Binding<String> {
         Binding {
-            message.identityId
-        } set: { id in
-            guard let identity = account.identities.first(where: { $0.id == id }) else { return }
-            message.identityId = identity.id
-            message.from = identity.address
+            message.from.email.lowercased()
+        } set: { email in
+            guard let sender = senders.first(where: { $0.email.lowercased() == email }) else { return }
+            let identity = account.identities.first { $0.email.lowercased() == email }
+            message.identityId = identity?.id ?? account.defaultIdentity?.id
+            message.from = identity?.address ?? sender
         }
     }
 
@@ -223,11 +242,30 @@ struct ComposeView: View {
         isSending = true
         error = nil
         defer { isSending = false }
+        // Fixed before the first try, so a retry can tell whether that one
+        // went out after all.
+        if message.messageId == nil { message.messageId = OutgoingMessage.newMessageId(from: message.from) }
+        let attempt = current
         do {
-            try await account.send(current, replacingDraft: draftId, pending: pendingId)
+            let outcome = try await account.send(
+                attempt, replacingDraft: draftId, pending: pendingId, mayHaveSent: unanswered != nil)
+            if outcome == .alreadySent, let earlier = unanswered, earlier != attempt {
+                // The version before the edits went out; the edits did not.
+                // They stay here, as a new message, for the user to send.
+                unanswered = nil
+                draftId = nil
+                message.messageId = OutgoingMessage.newMessageId(from: message.from)
+                Feedback.warning()
+                self.error = "改动之前的那一版其实已经发出去了。要把改过的这一版也发出去，再点一次发送。"
+                return
+            }
+            if outcome == .alreadySent { account.toast = Toast(message: "刚才那次其实已经发出去了，没有再发一遍") }
             didSend = true
             dismiss()
         } catch {
+            // Kept from the first unanswered try: that is the one that may
+            // be out there.
+            if unanswered == nil, MailService.mayHaveSent(after: error) { unanswered = attempt }
             // Saved but not sent: the next try replaces that copy.
             if case MailError.notSubmitted(_, let saved?) = error { draftId = saved }
             Feedback.warning()

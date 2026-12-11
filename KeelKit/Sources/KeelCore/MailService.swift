@@ -93,6 +93,10 @@ public struct OutgoingMessage: Sendable, Equatable, Codable {
     public var forwarding: String?
     /// Files already on the server (a forward's, a draft's), sent by blob id.
     public var attachments: [EmailBodyPart]
+    /// The Message-ID, without angle brackets. Set once before the first
+    /// try and kept for every retry, so a send whose answer got lost can be
+    /// found in Sent instead of going out twice.
+    public var messageId: String?
 
     public init(
         identityId: String? = nil, from: EmailAddress, to: [EmailAddress] = [], cc: [EmailAddress] = [],
@@ -129,6 +133,13 @@ public struct OutgoingMessage: Sendable, Equatable, Codable {
         replyingTo = try c.decodeIfPresent(String.self, forKey: .replyingTo)
         forwarding = try c.decodeIfPresent(String.self, forKey: .forwarding)
         attachments = try c.decodeIfPresent([EmailBodyPart].self, forKey: .attachments) ?? []
+        messageId = try c.decodeIfPresent(String.self, forKey: .messageId)
+    }
+
+    /// A new Message-ID on the sender's domain.
+    public static func newMessageId(from address: EmailAddress) -> String {
+        let domain = address.email.split(separator: "@").last.map(String.init) ?? ""
+        return "\(UUID().uuidString.lowercased())@\(domain.isEmpty ? "keel.invalid" : domain)"
     }
 
     public var recipients: [EmailAddress] { to + cc + bcc }
@@ -525,12 +536,50 @@ public actor MailService {
         return id
     }
 
+    public enum SendOutcome: Sendable, Equatable {
+        case sent
+        /// An earlier try whose answer got lost had sent it already.
+        case alreadySent
+    }
+
+    /// Whether a send that failed this way may still have gone out: the
+    /// request reached the server, but the answer did not come back.
+    public static func mayHaveSent(after error: Error) -> Bool {
+        switch error {
+        case is MailError: return false
+        case let error as JMAPError:
+            switch error {
+            case .unauthorized, .method, .invalidSession: return false
+            case .http(let status, _): return !(400..<500).contains(status) || status == 408
+            default: return true
+            }
+        default: return true
+        }
+    }
+
     /// Creates the message and submits it in one request. On success the
     /// server moves it from Drafts to Sent and drops `$draft`; after that the
     /// original of a reply or forward gets `$answered` or `$forwarded`.
-    public func send(_ message: OutgoingMessage, replacingDraft draftId: String?) async throws {
+    ///
+    /// `mayHaveSent`: an earlier try of this message (same `messageId`)
+    /// ended without an answer. It is looked for in Sent first and not sent
+    /// again if it is there; copies of it left in Drafts are replaced.
+    @discardableResult
+    public func send(
+        _ message: OutgoingMessage, replacingDraft draftId: String?, mayHaveSent: Bool = false
+    ) async throws -> SendOutcome {
         let drafts = try await requireMailbox(.drafts)
         let sent = try await requireMailbox(.sent)
+        var leftovers: [String] = []
+        if mayHaveSent, let messageId = message.messageId {
+            let copies = try await copies(of: messageId, sent: sent.id, drafts: drafts.id)
+            if copies.sent {
+                let replaced = [draftId].compactMap { $0 } + copies.drafts.filter { $0 != draftId }
+                try? await tidyUp(after: message, destroying: replaced)
+                return .alreadySent
+            }
+            leftovers = copies.drafts.filter { $0 != draftId }
+        }
         guard let identityId = try await identityId(for: message) else { throw MailError.noIdentity }
 
         var builder = RequestBuilder(using: [Capability.mail, Capability.submission])
@@ -580,21 +629,55 @@ public actor MailService {
         // Tidy up only now that the new version exists: drop the draft it
         // replaces and, once sent, mark the original of a reply or forward.
         // A rejected message must not leave the original marked answered.
+        let replaced = draft == nil ? [] : [draftId].compactMap { $0 } + leftovers
+        // Best effort: what matters (sent, or kept in Drafts) already happened.
+        try? await tidyUp(after: failure == nil ? message : nil, destroying: replaced)
+        if let failure { throw failure }
+        return .sent
+    }
+
+    /// Drops drafts a send replaced and marks the original of a sent reply
+    /// or forward (`sent`; nil when the message did not go out).
+    private func tidyUp(after sent: OutgoingMessage?, destroying replaced: [String]) async throws {
         var cleanup: [String: JSONValue] = ["accountId": .string(accountId)]
-        if let draftId, draft != nil { cleanup["destroy"] = [.string(draftId)] }
-        if failure == nil {
+        if !replaced.isEmpty { cleanup["destroy"] = .strings(replaced) }
+        if let sent {
             var marks: [String: JSONValue] = [:]
-            if let replied = message.replyingTo { marks[replied] = ["keywords/$answered": true] }
-            if let forwarded = message.forwarding { marks[forwarded] = ["keywords/$forwarded": true] }
+            if let replied = sent.replyingTo { marks[replied] = ["keywords/$answered": true] }
+            if let forwarded = sent.forwarding { marks[forwarded] = ["keywords/$forwarded": true] }
             if !marks.isEmpty { cleanup["update"] = .object(marks) }
         }
-        if cleanup.count > 1 {
-            var followUp = RequestBuilder()
-            followUp.call("Email/set", cleanup)
-            // Best effort: what matters (sent, or kept in Drafts) already happened.
-            _ = try? await client.send(followUp)
+        guard cleanup.count > 1 else { return }
+        var followUp = RequestBuilder()
+        followUp.call("Email/set", cleanup)
+        _ = try await client.send(followUp)
+    }
+
+    /// Where an earlier try of a message ended up: in Sent, or left in
+    /// Drafts. Matched by Message-ID among the newest of both, read as
+    /// they are (the server's search index can lag behind).
+    func copies(of messageId: String, sent: String, drafts: String) async throws -> (sent: Bool, drafts: [String]) {
+        var builder = RequestBuilder()
+        let query = builder.call(
+            "Email/query",
+            [
+                "accountId": .string(accountId),
+                "filter": [
+                    "operator": "OR",
+                    "conditions": [["inMailbox": .string(sent)], ["inMailbox": .string(drafts)]],
+                ],
+                "sort": [["property": "receivedAt", "isAscending": false]],
+                "limit": 50,
+            ],
+            as: QueryResponse.self)
+        let get = builder.call(
+            "Email/get",
+            Args.get(accountId: accountId, idsFrom: query.reference("/ids"), properties: ["id", "mailboxIds", "messageId"]),
+            as: GetResponse<Email>.self)
+        let found = try await client.send(builder).get(get).list.filter {
+            $0.messageId?.contains(messageId) == true
         }
-        if let failure { throw failure }
+        return (found.contains { $0.isIn(sent) }, found.filter { !$0.isIn(sent) && $0.isIn(drafts) }.map(\.id))
     }
 
     private func identityId(for message: OutgoingMessage) async throws -> String? {
@@ -625,6 +708,7 @@ public actor MailService {
         if !message.bcc.isEmpty { draft["bcc"] = addresses(message.bcc) }
         if let inReplyTo = message.inReplyTo, !inReplyTo.isEmpty { draft["inReplyTo"] = .strings(inReplyTo) }
         if let references = message.references, !references.isEmpty { draft["references"] = .strings(references) }
+        if let messageId = message.messageId { draft["messageId"] = .strings([messageId]) }
         // Files already on the server go by blob id; nothing is uploaded again.
         let files = message.attachments.compactMap { part -> JSONValue? in
             guard let blobId = part.blobId else { return nil }
