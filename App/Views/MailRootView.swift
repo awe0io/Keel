@@ -44,7 +44,6 @@ struct MailRootView: View {
                     compose: { composing = $0 }
                 )
                 .id(mailboxId)
-                .hidesTabBarWhenCompact()
             } else if let error = account.connectionError {
                 EmptyState(title: "连不上服务器", systemImage: "wifi.exclamationmark", detail: error)
             } else {
@@ -61,11 +60,14 @@ struct MailRootView: View {
                     }
                 )
                 .id(reading.email.threadId)
-                .hidesTabBarWhenCompact()
             } else {
                 EmptyState(title: "没有选中邮件", systemImage: "envelope")
             }
         }
+        // iPhone: the tabs show over the mailboxes only. Set here, from the
+        // column on screen: set on the list itself, it hid them over the
+        // mailboxes too, the list being built before it is pushed.
+        .toolbar(sizeClass == .compact && compactColumn != .sidebar ? .hidden : .automatic, for: .tabBar)
         .sheet(item: $composing) { request in
             ComposeView(account: account, request: request)
         }
