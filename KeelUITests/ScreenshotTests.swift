@@ -45,17 +45,22 @@ final class ScreenshotTests: XCTestCase {
         XCTAssertFalse(row(app, "周末去爬山吗？").exists)
         capture("1b-inbox-filtered", appearance)
 
-        let offlineApp = launch(appearance, offline: true)
-        wait(for: row(offlineApp, "周五的发布计划"), "the offline inbox", in: appearance)
+        let offlineApp = launchToInbox(appearance, offline: true)
         wait(for: offlineApp.staticTexts["离线，检查网络连接"], "the offline bar", in: appearance)
         settle()
         capture("1c-inbox-offline", appearance)
     }
 
-    /// On iPad the sidebar is shown on demand.
+    /// iPhone opens on them; on iPad the sidebar is shown on demand.
     private func mailboxesAndSettings(_ appearance: String) {
-        let app = launchToInbox(appearance)
-        showMailboxes(app)
+        let app: XCUIApplication
+        if isPad {
+            app = launchToInbox(appearance)
+            showSidebar(app)
+        } else {
+            app = launch(appearance)
+            wait(for: row(app, "收件箱"), "the mailboxes", in: appearance)
+        }
         let settings = app.buttons["设置"].firstMatch
         wait(for: settings, "the mailboxes", in: appearance)
         settle()
@@ -149,9 +154,15 @@ final class ScreenshotTests: XCTestCase {
         return app
     }
 
-    /// Signed in, with the inbox listed.
-    private func launchToInbox(_ appearance: String) -> XCUIApplication {
-        let app = launch(appearance)
+    /// Signed in, with the inbox listed: on iPhone a tap from the mailboxes
+    /// the app opens on, on iPad beside them.
+    private func launchToInbox(_ appearance: String, offline: Bool = false) -> XCUIApplication {
+        let app = launch(appearance, offline: offline)
+        if !isPad {
+            let inbox = row(app, "收件箱")
+            wait(for: inbox, "the mailboxes", in: appearance)
+            inbox.tap()
+        }
         wait(for: row(app, "周五的发布计划"), "the inbox", in: appearance)
         settle()
         return app
@@ -164,12 +175,8 @@ final class ScreenshotTests: XCTestCase {
             .matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
     }
 
-    /// iPhone: back from the inbox. iPad: the sidebar button.
-    private func showMailboxes(_ app: XCUIApplication) {
-        if !isPad {
-            app.navigationBars.buttons.element(boundBy: 0).tap()
-            return
-        }
+    /// iPad: the sidebar button, unless the sidebar is already showing.
+    private func showSidebar(_ app: XCUIApplication) {
         guard !app.buttons["设置"].firstMatch.isHittable else { return }
         for label in ["ToggleSidebar", "显示边栏", "Show Sidebar"] where app.buttons[label].exists {
             app.buttons[label].firstMatch.tap()

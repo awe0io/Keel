@@ -28,7 +28,9 @@ struct MailRootView: View {
     @State private var selectedMailbox: String?
     @State private var selectedEmail: String?
     @State private var opened: OpenedEmail?
-    @State private var compactColumn: NavigationSplitViewColumn = .content
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    /// iPhone opens on the mailboxes; a tap on one lists it.
+    @State private var compactColumn: NavigationSplitViewColumn = .sidebar
     @State private var composing: ComposeRequest?
     @State private var showsSettings = false
     /// This window, for the account's count of windows in the foreground.
@@ -89,6 +91,9 @@ struct MailRootView: View {
             opened = nil
         }
         .task(id: account.inbox?.id) {
+            // iPad lists the inbox beside the mailboxes. On iPhone a selected
+            // mailbox would push its list over them.
+            guard sizeClass == .regular else { return }
             if selectedMailbox == nil, let inbox = account.inbox?.id { selectedMailbox = inbox }
         }
         .task(id: app.shouldRequestNotifications) {
