@@ -131,6 +131,26 @@ struct ComposingTests {
         #expect(reply.body.contains("> 周五下午三点发布 1.2"))
     }
 
+    @Test func aReplyToAHiddenAddressGoesOutFromIt() {
+        let original = Email(
+            id: "e1", threadId: "t", mailboxIds: ["a": true], receivedAt: Date(),
+            from: [EmailAddress(name: "Shop", email: "news@shop.example")],
+            to: [EmailAddress(email: "Shop.k2x9@example.org")],
+            cc: [EmailAddress(email: "friend@example.net"), EmailAddress(email: "shop.k2x9@example.org")],
+            subject: "Your order")
+        let me = Identity(id: "id1", name: "Keel Tester", email: "tester@example.org")
+        let hidden: Set<String> = ["shop.k2x9@example.org"]
+        let reply = ReplyComposer.draft(
+            .replyAll, to: original, from: me, myAddresses: ["tester@example.org"], hidden: hidden)
+        #expect(reply.from == EmailAddress(email: "Shop.k2x9@example.org"))
+        #expect(reply.identityId == "id1")
+        #expect(reply.to.map(\.email) == ["news@shop.example"])
+        #expect(reply.cc.map(\.email) == ["friend@example.net"])
+        // A forward is mine to send as myself.
+        let forward = ReplyComposer.draft(.forward, to: original, from: me, myAddresses: [], hidden: hidden)
+        #expect(forward.from.email == "tester@example.org")
+    }
+
     @Test func replyAllLeavesMeOut() {
         let original = {
             var email = Email(
@@ -524,6 +544,58 @@ struct MailServiceTests {
         #expect(followUp.methodNames == ["Email/set"])
         #expect(followUp.calls.first?.arguments["update"]?["e1"]?["keywords/$answered"] == .bool(true))
         #expect(followUp.calls.first?.arguments["destroy"] == ["old"])
+    }
+
+    @Test func aRetryFindsTheMessageAlreadySent() async throws {
+        let transport = fixtureServer { sent in
+            if sent.methodNames == ["Mailbox/get"] { return try renumbered("mailbox_get.json") }
+            if sent.methodNames == ["Email/query", "Email/get"] {
+                let json: JSONValue = [
+                    "methodResponses": [
+                        ["Email/query", ["accountId": "d333333", "queryState": "q", "canCalculateChanges": false,
+                                         "position": 0, "ids": ["e9", "e8", "e7"]], "c0"],
+                        ["Email/get", ["accountId": "d333333", "state": "s", "notFound": [], "list": [
+                            ["id": "e9", "mailboxIds": ["e": true], "messageId": ["abc@example.org"]],
+                            ["id": "e8", "mailboxIds": ["d": true], "messageId": ["abc@example.org"]],
+                            ["id": "e7", "mailboxIds": ["e": true], "messageId": ["other@example.org"]],
+                        ]], "c1"],
+                    ],
+                    "sessionState": "12a06551",
+                ]
+                return try JMAPCoding.encoder.encode(json)
+            }
+            let json: JSONValue = [
+                "methodResponses": [["Email/set", ["accountId": "d333333"], "c0"]], "sessionState": "12a06551",
+            ]
+            return try JMAPCoding.encoder.encode(json)
+        }
+        var message = OutgoingMessage(
+            identityId: "i1", from: EmailAddress(email: "me@example.org"),
+            to: [EmailAddress(email: "you@example.org")], subject: "Hi", body: "Hello", replyingTo: "e1")
+        message.messageId = "abc@example.org"
+        let outcome = try await service(transport).send(message, replacingDraft: "old", mayHaveSent: true)
+        #expect(outcome == .alreadySent)
+        let requests = transport.requests.compactMap(SentRequest.init)
+        #expect(!requests.contains { $0.call("EmailSubmission/set") != nil })
+        let followUp = try #require(requests.last)
+        #expect(followUp.calls.first?.arguments["update"]?["e1"]?["keywords/$answered"] == .bool(true))
+        #expect(followUp.calls.first?.arguments["destroy"] == ["old", "e8"])
+    }
+
+    @Test func theMessageIdTravelsWithTheMessage() {
+        var message = OutgoingMessage(from: EmailAddress(email: "me@example.org"))
+        message.messageId = OutgoingMessage.newMessageId(from: message.from)
+        #expect(message.messageId?.hasSuffix("@example.org") == true)
+        let draft = MailService.draftObject(message, mailboxId: "d")
+        #expect(draft["messageId"] == .strings([message.messageId!]))
+    }
+
+    @Test func onlyAnswerlessFailuresMayHaveSent() {
+        #expect(MailService.mayHaveSent(after: JMAPError.transport("服务器没有响应")))
+        #expect(MailService.mayHaveSent(after: JMAPError.http(status: 502, problem: nil)))
+        #expect(!MailService.mayHaveSent(after: JMAPError.http(status: 400, problem: nil)))
+        #expect(!MailService.mayHaveSent(after: JMAPError.unauthorized))
+        #expect(!MailService.mayHaveSent(after: MailError.noIdentity))
     }
 
     @Test func failedSubmissionKeepsTheDraftAndLeavesTheOriginalAlone() async throws {

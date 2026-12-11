@@ -320,3 +320,86 @@ struct MaskedEmailTests {
         #expect(MaskedEmail.sorted(addresses, now: now).map(\.id) == ["soon", "later", "new", "old", "gone"])
     }
 }
+
+@Suite("Credentials")
+struct CredentialTests {
+    final class Flag: @unchecked Sendable {
+        private let lock = NSLock()
+        private var count = 0
+        func raise() { lock.withLock { count += 1 } }
+        var raised: Int { lock.withLock { count } }
+    }
+
+    func query() -> RequestBuilder {
+        var builder = RequestBuilder()
+        _ = builder.call("Email/query", ["accountId": .string("a")], as: QueryResponse.self)
+        return builder
+    }
+
+    @Test func aRejectionStopsEveryLaterRequest() async throws {
+        let transport = MockTransport { request in
+            guard request.httpMethod == "POST" else { return (200, try Fixture.data("session.json")) }
+            return (401, Data())
+        }
+        let client = JMAPClient(
+            sessionURL: fixtureSessionURL, authenticator: BasicAuthenticator(username: "u", password: "p"),
+            transport: transport)
+        let flag = Flag()
+        await client.whenRejected { flag.raise() }
+        for _ in 0..<3 {
+            await #expect(throws: JMAPError.unauthorized) { _ = try await client.send(query()) }
+        }
+        await #expect(throws: JMAPError.unauthorized) {
+            _ = try await client.download(accountId: "a", blobId: "b", name: "n", type: "t")
+        }
+        #expect(transport.requests.filter { $0.httpMethod == "POST" }.count == 1)
+        #expect(flag.raised == 1)
+        #expect(await client.isRejected)
+    }
+
+    @Test func aManagementRejectionDoesNotEndTheSession() async throws {
+        let transport = MockTransport { request in
+            if request.url?.path == "/api/account" { return (401, Data()) }
+            return (200, try Fixture.data("session.json"))
+        }
+        let client = JMAPClient(
+            sessionURL: fixtureSessionURL, authenticator: BasicAuthenticator(username: "u", password: "p"),
+            transport: transport)
+        await #expect(throws: JMAPError.unauthorized) { _ = try await client.fetch(path: "/api/account") }
+        #expect(await !client.isRejected)
+        _ = try await client.fetchSession()
+    }
+
+    @Test func credentialsStayOnTheAccountsServer() async throws {
+        let body = Data(
+            try Fixture.text("session.json").replacingOccurrences(
+                of: "\"/jmap/download/", with: "\"https://elsewhere.example/jmap/download/"
+            ).utf8)
+        let transport = MockTransport { _ in (200, body) }
+        let client = JMAPClient(
+            sessionURL: fixtureSessionURL, authenticator: BasicAuthenticator(username: "u", password: "p"),
+            transport: transport)
+        await #expect(throws: JMAPError.self) {
+            _ = try await client.download(accountId: "a", blobId: "b", name: "n", type: "t")
+        }
+        #expect(transport.requests.allSatisfy { $0.url?.host == "127.0.0.1" })
+    }
+
+    @Test func aSchemaOnAnotherSiteIsFetchedWithoutCredentials() async throws {
+        let transport = MockTransport { _ in (200, Data("{}".utf8)) }
+        let client = JMAPClient(
+            sessionURL: fixtureSessionURL, authenticator: BasicAuthenticator(username: "u", password: "p"),
+            transport: transport)
+        _ = try await client.fetch(path: "https://cdn.example/schema/abc")
+        #expect(transport.requests.count == 1)
+        #expect(transport.requests[0].value(forHTTPHeaderField: "Authorization") == nil)
+    }
+
+    @Test func originsCompareSchemeHostAndPort() {
+        let base = URL(string: "https://mail.example.org/jmap/session")!
+        #expect(Origin.same(base, URL(string: "https://MAIL.example.org:443/jmap/")!))
+        #expect(!Origin.same(base, URL(string: "http://mail.example.org/jmap/")!))
+        #expect(!Origin.same(base, URL(string: "https://mail.example.org:8443/jmap/")!))
+        #expect(!Origin.same(base, URL(string: "https://example.org/jmap/")!))
+    }
+}

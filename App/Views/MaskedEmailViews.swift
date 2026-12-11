@@ -109,7 +109,7 @@ struct MaskedEmailsView: View {
     var body: some View {
         NavigationStack {
             ManagementGate(account: account, feature: "隐藏地址", systemImage: "eye.slash") { service in
-                MaskedAddressList(service: service)
+                MaskedAddressList(service: service, account: account)
             }
             .navigationTitle("隐藏地址")
         }
@@ -118,6 +118,7 @@ struct MaskedEmailsView: View {
 
 private struct MaskedAddressList: View {
     let service: MailService
+    let account: AccountModel
     @State private var addresses: [MaskedEmail]?
     @State private var error: String?
     @State private var creating = false
@@ -238,9 +239,9 @@ private struct MaskedAddressList: View {
         do {
             // Keel's own temporary ones live on their own tab; one made
             // elsewhere with an expiry shows here, with its time left.
-            addresses = try await service.maskedEmails().filter {
-                !TempMail.isOurs($0) && !deleted.contains($0.id)
-            }
+            let all = try await service.maskedEmails()
+            account.noteHiddenAddresses(all)
+            addresses = all.filter { !TempMail.isOurs($0) && !deleted.contains($0.id) }
             error = nil
         } catch {
             self.error = MaskedText.message(for: error)
