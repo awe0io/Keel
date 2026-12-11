@@ -64,10 +64,12 @@ struct MailRootView: View {
                 EmptyState(title: "没有选中邮件", systemImage: "envelope")
             }
         }
-        // iPhone: the tabs show over the mailboxes only. Set here, from the
-        // column on screen: set on the list itself, it hid them over the
-        // mailboxes too, the list being built before it is pushed.
-        .toolbar(sizeClass == .compact && compactColumn != .sidebar ? .hidden : .automatic, for: .tabBar)
+        // iPhone: the tabs show over the mailboxes only. A picked mailbox
+        // means its list (and maybe a message) is pushed over them; going
+        // back clears the pick. Not set on the list itself: it is built
+        // before it is pushed, so that hid the tabs over the mailboxes too.
+        // Nor by `compactColumn`: pushing doesn't update it.
+        .toolbar(sizeClass == .compact && selectedMailbox != nil ? .hidden : .automatic, for: .tabBar)
         .sheet(item: $composing) { request in
             ComposeView(account: account, request: request)
         }
