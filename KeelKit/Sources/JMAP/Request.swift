@@ -53,6 +53,14 @@ public struct RequestBuilder: Sendable {
         }
     }
 
+    /// Every call only reads, so sending the request twice does no harm.
+    public var isReadOnly: Bool {
+        !calls.isEmpty
+            && calls.allSatisfy { call in
+                ["/get", "/query", "/changes", "/queryChanges"].contains { call.name.hasSuffix($0) }
+            }
+    }
+
     public mutating func use(_ capability: String) {
         if !using.contains(capability) { using.append(capability) }
     }

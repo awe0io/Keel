@@ -383,6 +383,8 @@ final class AccountModel {
                 let page = try await service.emails(in: mailboxId, limit: max(50, min(loaded, 200)))
                 pages[mailboxId] = page
                 lastSync = Date()
+                // The server answered: an earlier failure is over.
+                connectionError = nil
                 persist()
             } catch {
                 handleBackground(error)
