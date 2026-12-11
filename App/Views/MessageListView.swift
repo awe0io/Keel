@@ -691,6 +691,9 @@ private struct FilterBar: View {
             }
         }
         .contentMargins(.horizontal, 16, for: .scrollContent)
+        // Glass casts a soft shadow; clipped to the strip it showed as a
+        // grey band behind the chips.
+        .scrollClipDisabled()
     }
 
     private func chip(_ item: MailFilter) -> some View {
@@ -709,6 +712,9 @@ private struct FilterBar: View {
                     .font(.subheadline.weight(isSelected ? .semibold : .regular))
                     .foregroundStyle(isSelected ? Color.accentColor : .primary)
             }
+            // The glass container proposes less than the label needs, which
+            // cut “未读” down to “…”.
+            .fixedSize()
             .padding(.horizontal, 14)
             .frame(minHeight: 34)
             .chipGlass(selected: isSelected)
