@@ -75,81 +75,94 @@ struct MessageListView: View {
         }
     }
 
+    // Split up so the compiler can type-check each part in time.
     var body: some View {
+        withListSync(withSearch(chrome))
+    }
+
+    private var chrome: some View {
         list
-        .listStyle(.plain)
-        .overlay { emptyState }
-        .navigationTitle(mailbox.map(MailboxTree.title(for:)) ?? "")
-        .modifier(SearchOnDemand(isOn: showsSearch, text: $query, isPresented: $searchFocused))
-        .onChange(of: searchFocused) {
-            // Cancelled: the field goes away again.
-            if !searchFocused { showsSearch = false }
-        }
-        .onSubmit(of: .search) { Task { await search() } }
-        .onChange(of: query) {
-            guard query.isEmpty else { return }
-            searchGeneration += 1
-            results = nil
-            isSearching = false
-            if filter != .all {
+            .listStyle(.plain)
+            .overlay { emptyState }
+            .navigationTitle(mailbox.map(MailboxTree.title(for:)) ?? "")
+            .toolbar { toolbarItems }
+            .safeAreaInset(edge: .bottom) {
+                VStack(spacing: 0) {
+                    if let undo = account.undo {
+                        UndoBar(title: undo.title) { account.performUndo() }
+                    }
+                    if !network.isOnline {
+                        OfflineBar()
+                    }
+                }
+            }
+            .animation(Motion.standard, value: account.undo?.id)
+            .animation(Motion.standard, value: network.isOnline)
+    }
+
+    private func withSearch(_ content: some View) -> some View {
+        content
+            .modifier(SearchOnDemand(isOn: showsSearch, text: $query, isPresented: $searchFocused))
+            .onChange(of: searchFocused) {
+                // Cancelled: the field goes away again.
+                if !searchFocused { showsSearch = false }
+            }
+            .onSubmit(of: .search) { Task { await search() } }
+            .onChange(of: query) {
+                guard query.isEmpty else { return }
+                searchGeneration += 1
+                results = nil
+                isSearching = false
+                if filter != .all {
+                    Task { await loadFilter(keepSelection: true) }
+                }
+            }
+            .refreshable {
+                if results != nil {
+                    await search()
+                } else if filter != .all {
+                    pinnedRow = nil
+                    await account.pullToRefresh(mailboxId)
+                    await loadFilter(keepSelection: false)
+                } else {
+                    await account.pullToRefresh(mailboxId)
+                }
+            }
+    }
+
+    private func withListSync(_ content: some View) -> some View {
+        content
+            .task {
+                account.beginShowing(mailboxId)
+                await account.refreshList(mailboxId)
+            }
+            .onDisappear { account.endShowing(mailboxId) }
+            .onChange(of: account.page(mailboxId)) { oldPage, newPage in
+                syncSnapshotsWithMailboxPage(from: oldPage, to: newPage)
+            }
+            .onChange(of: account.lastSync) {
+                guard filter != .all, results == nil else { return }
                 Task { await loadFilter(keepSelection: true) }
             }
-        }
-        .refreshable {
-            if results != nil {
-                await search()
-            } else if filter != .all {
-                pinnedRow = nil
-                await account.pullToRefresh(mailboxId)
-                await loadFilter(keepSelection: false)
-            } else {
-                await account.pullToRefresh(mailboxId)
+            .onChange(of: account.pendingDestroyThreads) {
+                guard filter != .all, results == nil else { return }
+                Task { await loadFilter(keepSelection: true) }
             }
-        }
-        .task {
-            account.beginShowing(mailboxId)
-            await account.refreshList(mailboxId)
-        }
-        .onDisappear { account.endShowing(mailboxId) }
-        .onChange(of: account.page(mailboxId)) { oldPage, newPage in
-            syncSnapshotsWithMailboxPage(from: oldPage, to: newPage)
-        }
-        .onChange(of: account.lastSync) {
-            guard filter != .all, results == nil else { return }
-            Task { await loadFilter(keepSelection: true) }
-        }
-        .onChange(of: account.pendingDestroyThreads) {
-            guard filter != .all, results == nil else { return }
-            Task { await loadFilter(keepSelection: true) }
-        }
-        .onChange(of: selection) {
-            if selection != pinnedRow?.id { pinnedRow = nil }
-            guard let email = rows.first(where: { $0.id == selection }) else {
-                opened = nil
-                return
-            }
-            opened = OpenedEmail(email: email, mailboxId: context(email))
-            Feedback.selection()
-        }
-        .onChange(of: rows) {
-            // The open email left this list (archived, deleted): close it.
-            if let selection, !rows.contains(where: { $0.id == selection }), results == nil, !isSearching, !isFiltering {
-                self.selection = nil
-            }
-        }
-        .toolbar { toolbarItems }
-        .safeAreaInset(edge: .bottom) {
-            VStack(spacing: 0) {
-                if let undo = account.undo {
-                    UndoBar(title: undo.title) { account.performUndo() }
+            .onChange(of: selection) {
+                if selection != pinnedRow?.id { pinnedRow = nil }
+                guard let email = rows.first(where: { $0.id == selection }) else {
+                    opened = nil
+                    return
                 }
-                if !network.isOnline {
-                    OfflineBar()
+                opened = OpenedEmail(email: email, mailboxId: context(email))
+                Feedback.selection()
+            }
+            .onChange(of: rows) {
+                // The open email left this list (archived, deleted): close it.
+                if let selection, !rows.contains(where: { $0.id == selection }), results == nil, !isSearching, !isFiltering {
+                    self.selection = nil
                 }
             }
-        }
-        .animation(Motion.standard, value: account.undo?.id)
-        .animation(Motion.standard, value: network.isOnline)
     }
 
     private var list: some View {
