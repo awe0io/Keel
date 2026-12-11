@@ -254,7 +254,8 @@ public actor MailService {
             as: QueryResponse.self)
         let get = builder.call(
             "Email/get",
-            Args.get(accountId: accountId, idsFrom: query.reference("/ids"), properties: Email.listProperties),
+            // Bcc too: `TempMail.isAddressed` looks there when a copy keeps it.
+            Args.get(accountId: accountId, idsFrom: query.reference("/ids"), properties: Email.listProperties + ["bcc"]),
             as: GetResponse<Email>.self)
         let response = try await client.send(builder)
         let order = try response.get(query).ids
