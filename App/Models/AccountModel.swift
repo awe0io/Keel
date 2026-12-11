@@ -418,12 +418,32 @@ final class AccountModel {
         }
     }
 
-    /// Mail sent to one address since a moment, newest first.
+    /// Mail sent to one address since a moment, newest first. Everything
+    /// received since is read page by page (up to 500) and matched here: a
+    /// code can arrive after plenty of other mail.
     func emails(to address: String, since date: Date) async throws -> [Email] {
-        guard let service else { throw NotConnected() }
-        // A minute's grace for the server's clock and this one disagreeing.
-        return try await service.emails(receivedSince: date.addingTimeInterval(-60))
-            .filter { TempMail.isAddressed($0, to: address) && !pendingDestroyThreads.contains($0.threadId) }
+        guard let service, !needsSignIn else { throw NotConnected() }
+        var found: [Email] = []
+        var position = 0
+        let pageSize = 100
+        do {
+            while position < 500 {
+                // A minute's grace for the server's clock and this one disagreeing.
+                let page = try await service.emails(
+                    receivedSince: date.addingTimeInterval(-60), position: position, limit: pageSize)
+                found += page.filter {
+                    TempMail.isAddressed($0, to: address) && !pendingDestroyThreads.contains($0.threadId)
+                }
+                if page.count < pageSize { break }
+                position += pageSize
+            }
+        } catch JMAPError.unauthorized {
+            // Stop here, as every other request does: asking again with
+            // rejected credentials gets the address banned.
+            needsSignIn = true
+            throw JMAPError.unauthorized
+        }
+        return found
     }
 
     func search(_ text: String, position: Int = 0) async throws -> EmailPage {

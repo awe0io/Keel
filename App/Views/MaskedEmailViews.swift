@@ -64,7 +64,10 @@ struct ManagementGate<Content: View>: View {
     @State private var granting = false
 
     var body: some View {
-        if account.features.management, let service = account.service {
+        if account.needsSignIn {
+            EmptyState(title: "登录已失效", systemImage: "person.crop.circle.badge.exclamationmark",
+                detail: "在“邮件”里重新登录后再用。")
+        } else if account.features.management, let service = account.service {
             content(service)
         } else if account.needsManagementGrant {
             GeometryReader { proxy in
@@ -253,7 +256,7 @@ private struct TempMailPage: View {
             // Pushes say when mail changes; this covers the moments without them.
             while !Task.isCancelled {
                 await loadMail()
-                guard let current, !current.isExpired() else { return }
+                guard let current, !current.isExpired(), !account.needsSignIn else { return }
                 try? await Task.sleep(for: .seconds(8))
             }
         }
@@ -460,8 +463,9 @@ private struct TempMailPage: View {
             // counts against the server's limit.
             let stale = all.filter { $0.isTemporary && ($0.expiresAt ?? now) < now.addingTimeInterval(-3600) }
             for address in stale { try? await service.destroyMaskedEmail(address.id) }
+            // Switched off elsewhere: it takes no mail, so it is not offered.
             addresses = all
-                .filter { $0.isTemporary && !stale.contains($0) }
+                .filter { $0.isTemporary && $0.enable && !stale.contains($0) }
                 .sorted { ($0.createdAt ?? .distantPast) > ($1.createdAt ?? .distantPast) }
             error = nil
         } catch {
@@ -474,6 +478,8 @@ private struct TempMailPage: View {
             mails = []
             return
         }
+        // Another address's mail (and code) never shows on this one's card.
+        if loadedFor != current.id { mails = [] }
         let since = current.createdAt ?? (current.expiresAt ?? Date()).addingTimeInterval(-86_400)
         guard let found = try? await account.emails(to: current.email, since: since),
             current.id == self.current?.id
@@ -507,9 +513,11 @@ private struct TempMailPage: View {
     }
 
     private func discard(_ address: MaskedEmail) {
+        // The card may show it without it being picked (the newest is).
+        let wasShown = current?.id == address.id
         withAnimation(Motion.standard) {
             addresses?.removeAll { $0.id == address.id }
-            if currentId == address.id {
+            if wasShown {
                 currentId = nil
                 mails = []
             }
