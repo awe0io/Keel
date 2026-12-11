@@ -410,13 +410,19 @@ private struct TempAddressRow: View {
                     status(count: count, isExpired: isExpired)
                 }
                 Spacer(minLength: 0)
+                // VoiceOver reads the row as one: the code is in its value,
+                // copying in its actions.
                 if let code, !isExpired {
                     CodeChip(store: store, code: code)
+                        .accessibilityHidden(true)
                 } else if !isExpired {
                     CopyIconButton(store: store, text: address.email, label: "拷贝地址")
+                        .accessibilityHidden(true)
                 }
             }
         }
+        .accessibilityValue(code.map { "验证码 \($0)" } ?? "")
+        .accessibilityIdentifier("temp-mail-row")
         .swipeActions {
             Button("作废", role: .destructive) { store.discard(address) }
         }
@@ -490,7 +496,6 @@ private struct CodeChip: View {
         }
         .buttonStyle(.borderless)
         .accessibilityLabel("拷贝验证码 \(code)")
-        .accessibilityIdentifier("temp-mail-code")
     }
 }
 

@@ -99,13 +99,14 @@ final class ScreenshotTests: XCTestCase {
         wait(for: temporary, "the tabs", in: appearance)
         temporary.tap()
         // The list: each address with the newest code at the end of its row.
-        let code = app.buttons["temp-mail-code"].firstMatch
-        wait(for: code, "the temporary address", in: appearance)
-        XCTAssertEqual(code.label, "拷贝验证码 482913")
+        // The row reads as one, the code in its value once the mail is in.
+        let code = app.descendants(matching: .any).matching(identifier: "temp-mail-row")
+            .matching(NSPredicate(format: "value CONTAINS %@", "482913")).firstMatch
+        wait(for: code, "the temporary address with its code", in: appearance)
         settle()
         capture("8-temp-mail", appearance)
         // One address: the whole of it, its time left, the mail sent to it.
-        row(app, "calm_otter27").tap()
+        code.tap()
         wait(for: app.staticTexts["temp-mail-address"], "the temporary address's page", in: appearance)
         settle()
         capture("8b-temp-address", appearance)
