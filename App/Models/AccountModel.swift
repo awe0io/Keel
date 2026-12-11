@@ -472,8 +472,11 @@ final class AccountModel {
     }
 
     /// The code in an email's whole text, for one whose preview cut it off.
-    func verificationCode(inBodyOf email: Email) async -> String? {
-        guard let service, !needsSignIn, let full = try? await service.email(email.id) else { return nil }
+    /// Throws when the mail couldn't be read, so it can be tried again;
+    /// nil means it was read and holds no code.
+    func verificationCode(inBodyOf email: Email) async throws -> String? {
+        guard let service, !needsSignIn else { throw NotConnected() }
+        let full = try await service.email(email.id)
         return VerificationCode.find(subject: full.subject, text: ReplyComposer.plainText(of: full))
     }
 

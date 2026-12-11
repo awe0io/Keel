@@ -252,14 +252,11 @@ public actor MailService {
                 "limit": .int(limit),
             ],
             as: QueryResponse.self)
-        let get = builder.call(
-            "Email/get",
-            // Bcc too: `TempMail.isAddressed` looks there when a copy keeps it.
-            Args.get(accountId: accountId, idsFrom: query.reference("/ids"), properties: Email.listProperties + ["bcc"]),
-            as: GetResponse<Email>.self)
-        let response = try await client.send(builder)
-        let order = try response.get(query).ids
-        let byId = Dictionary(try response.get(get).list.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        let order = try await client.send(builder).get(query).ids
+        // Fetched apart, in pieces the server's get limit allows.
+        // Bcc too: `TempMail.isAddressed` looks there when a copy keeps it.
+        let emails = try await getEmails(order, properties: Email.listProperties + ["bcc"])
+        let byId = Dictionary(emails.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         return order.compactMap { byId[$0] }
     }
 

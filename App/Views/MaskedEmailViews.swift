@@ -137,6 +137,9 @@ private struct TempMailPage: View {
     @State private var bodyChecked: Set<String> = []
     /// Bumped per mail fetch: an older fetch that returns late is dropped.
     @State private var mailGeneration = 0
+    /// A full fetch was asked for and hasn't landed: the next fetch, even
+    /// a poll that overtook it, is a full one.
+    @State private var needsFull = false
     /// The address whose mail has loaded once: a code after that is news.
     @State private var loadedFor: String?
     /// Made on this page: kept when a list fetched before it came back
@@ -530,6 +533,8 @@ private struct TempMailPage: View {
     /// `full`: everything since the address was made. Otherwise only what
     /// came after the newest mail already listed, added to the list.
     private func loadMail(full: Bool) async {
+        if full { needsFull = true }
+        let full = needsFull
         guard let current else {
             mails = []
             return
@@ -544,6 +549,7 @@ private struct TempMailPage: View {
         guard let found = try? await account.emails(to: current.email, since: since),
             generation == mailGeneration, current.id == self.current?.id
         else { return }
+        if full { needsFull = false }
         let hadCode = latestCode?.code
         let merged: [Email]
         if full || fresh {
@@ -567,8 +573,15 @@ private struct TempMailPage: View {
             VerificationCode.find(in: $0) == nil && !bodyChecked.contains($0.id)
         }
         for mail in unread {
+            let code: String?
+            do {
+                code = try await account.verificationCode(inBodyOf: mail)
+            } catch {
+                // Not read (offline, say): try again on the next fetch.
+                continue
+            }
             bodyChecked.insert(mail.id)
-            if let code = await account.verificationCode(inBodyOf: mail) {
+            if let code {
                 withAnimation(Motion.standard) { bodyCodes[mail.id] = code }
             }
         }
@@ -818,8 +831,9 @@ private struct MaskedAddressList: View {
                 if let index = addresses?.firstIndex(where: { $0.id == address.id }) {
                     addresses?[index].enable = !enabled
                 }
-                self.error = MaskedText.message(for: error)
                 await load()
+                // After the reload, which clears the old error.
+                self.error = MaskedText.message(for: error)
             }
         }
     }
