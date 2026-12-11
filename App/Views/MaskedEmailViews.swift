@@ -131,6 +131,9 @@ private struct TempMailPage: View {
     @State private var composing: ComposeRequest?
     /// The address whose mail has loaded once: a code after that is news.
     @State private var loadedFor: String?
+    /// Made on this page: kept when a list fetched before it came back
+    /// without it.
+    @State private var made: [MaskedEmail] = []
     /// Bumped when the current address expires, to redraw the page.
     @State private var expiredTick = 0
 
@@ -464,8 +467,13 @@ private struct TempMailPage: View {
             let stale = all.filter { $0.isTemporary && ($0.expiresAt ?? now) < now.addingTimeInterval(-3600) }
             for address in stale { try? await service.destroyMaskedEmail(address.id) }
             // Switched off elsewhere: it takes no mail, so it is not offered.
-            addresses = all
-                .filter { $0.isTemporary && $0.enable && !stale.contains($0) }
+            let fetched = all.filter { $0.isTemporary && $0.enable && !stale.contains($0) }
+            let missing = made.filter { mine in
+                !fetched.contains { $0.id == mine.id } && addresses?.contains { $0.id == mine.id } != false
+            }
+            // Once the server lists one, it speaks for it from then on.
+            made.removeAll { mine in fetched.contains { $0.id == mine.id } }
+            addresses = (fetched + missing)
                 .sorted { ($0.createdAt ?? .distantPast) > ($1.createdAt ?? .distantPast) }
             error = nil
         } catch {
@@ -506,6 +514,7 @@ private struct TempMailPage: View {
                 await load()
                 made = try await create()
             }
+            self.made.append(made)
             withAnimation(Motion.standard) {
                 addresses = [made] + (addresses ?? [])
                 currentId = made.id
