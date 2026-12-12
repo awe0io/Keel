@@ -146,7 +146,7 @@ struct AccountSettingsView: View {
                         NavigationLink("收信规则") { RulesView(account: account, service: service) }
                         NavigationLink("应用密码") { AppPasswordsView(service: service) }
                     } else if account.needsManagementGrant {
-                        Button("再授权一次，开启收信规则、应用密码、临时邮箱和隐藏地址") { grantingManagement = true }
+                        Button("再授权一次，开启收信规则、应用密码和临时邮箱") { grantingManagement = true }
                     }
                 } header: {
                     Text("服务器")

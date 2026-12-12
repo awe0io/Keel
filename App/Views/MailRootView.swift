@@ -23,6 +23,8 @@ struct OpenedEmail: Equatable {
 /// Mailboxes → list → reader, three columns on iPad and a stack on iPhone.
 struct MailRootView: View {
     let account: AccountModel
+    let tempMail: TempMailStore
+    let openTempMail: () -> Void
     @State private var selectedMailbox: String?
     @State private var selectedEmail: String?
     @State private var opened: OpenedEmail?
@@ -36,7 +38,9 @@ struct MailRootView: View {
 
     var body: some View {
         NavigationSplitView(preferredCompactColumn: $compactColumn) {
-            MailboxListView(account: account, selection: $selectedMailbox, showsSettings: $showsSettings)
+            MailboxListView(
+                account: account, tempMail: tempMail, openTempMail: openTempMail,
+                selection: $selectedMailbox, showsSettings: $showsSettings)
         } content: {
             if let mailboxId = currentMailbox {
                 MessageListView(
@@ -64,12 +68,6 @@ struct MailRootView: View {
                 EmptyState(title: "没有选中邮件", systemImage: "envelope")
             }
         }
-        // iPhone: the tabs show over the mailboxes only. A picked mailbox
-        // means its list (and maybe a message) is pushed over them; going
-        // back clears the pick. Not set on the list itself: it is built
-        // before it is pushed, so that hid the tabs over the mailboxes too.
-        // Nor by `compactColumn`: pushing doesn't update it.
-        .hidesTabBarWhenCompact(pushed: selectedMailbox != nil)
         .sheet(item: $composing) { request in
             ComposeView(account: account, request: request)
         }
@@ -89,24 +87,19 @@ struct MailRootView: View {
     }
 }
 
-enum AppTab: String {
-    case mail, temporary, masked
-}
-
-/// Mail, temporary addresses and masked addresses, a tab each. What keeps
-/// the account alive (push, badge, toasts) sits here, so it runs whichever
-/// tab the app opens on.
-struct AppTabsView: View {
+/// The account's mail, with what keeps the account alive (push, badge,
+/// toasts) and its temporary addresses, which are looked after here from
+/// the start: their mail leaves the inbox as it arrives.
+struct AccountRootView: View {
     let account: AccountModel
     @Environment(AppModel.self) private var app
     @Environment(\.scenePhase) private var scenePhase
-    /// Opens on mail every time.
-    @State private var tab = AppTab.mail
     /// This window, for the account's count of windows in the foreground.
     @State private var sceneId = UUID()
-    /// The temporary addresses and their mail. The tabs are made again
-    /// for another account, so another account's never show.
+    /// The temporary addresses and their mail. The view is made again for
+    /// another account, so another account's never show.
     @State private var tempMail: TempMailStore
+    @State private var showsTempMail = false
 
     init(account: AccountModel) {
         self.account = account
@@ -114,66 +107,70 @@ struct AppTabsView: View {
     }
 
     var body: some View {
-        TabView(selection: $tab) {
-            Tab("邮件", systemImage: "envelope", value: AppTab.mail) {
-                MailRootView(account: account)
-            }
-            Tab("临时邮箱", systemImage: "timer", value: AppTab.temporary) {
-                TempMailView(account: account, store: tempMail)
-            }
-            Tab("隐藏地址", systemImage: "eye.slash", value: AppTab.masked) {
-                MaskedEmailsView(account: account)
-            }
-        }
-        .overlay(alignment: .top) {
-            if let toast = account.toast {
-                ToastView(toast: toast) {
-                    withAnimation(Motion.standard) { account.toast = nil }
+        MailRootView(account: account, tempMail: tempMail, openTempMail: { showsTempMail = true })
+            .overlay(alignment: .top) {
+                VStack(spacing: 8) {
+                    if let toast = account.toast {
+                        ToastView(toast: toast) {
+                            withAnimation(Motion.standard) { account.toast = nil }
+                        }
+                    }
+                    // The sheet lists the code already.
+                    if let arrived = tempMail.arrived, !showsTempMail {
+                        CodeBanner(store: tempMail, arrived: arrived)
+                    }
                 }
             }
-        }
-        .animation(Motion.standard, value: account.toast)
-        // The temporary addresses are looked after here, whichever tab is
-        // open: their mail leaves the inbox as it arrives, before their
-        // tab is ever opened.
-        .task(id: account.service != nil && account.features.management) {
-            guard account.service != nil, account.features.management else { return }
-            await tempMail.load()
-            await tempMail.loadMail(full: true)
-            var ticks = 0
-            while !Task.isCancelled, !account.needsSignIn {
-                try? await Task.sleep(for: .seconds(15))
-                if Task.isCancelled { return }
-                ticks += 1
-                tempMail.bumpTick()
-                // Pushes say when mail changes; this covers the moments
-                // without them. Nothing to wait for once all have expired.
-                if !tempMail.live.isEmpty { await tempMail.loadMail(full: false) }
-                // Another device may have made or dropped some.
-                if ticks % 4 == 0 { await tempMail.load() }
+            .animation(Motion.standard, value: account.toast)
+            .animation(Motion.standard, value: tempMail.arrived)
+            .sheet(isPresented: $showsTempMail) {
+                TempMailView(account: account, store: tempMail)
+                    .presentationDetents([.fraction(0.72), .fraction(0.94)])
+                    .presentationDragIndicator(.visible)
             }
-        }
-        .onChange(of: account.mailChanges) {
-            // Something moved or went: look at all of it again.
-            Task { await tempMail.loadMail(full: true) }
-        }
-        .onChange(of: scenePhase, initial: true) { _, phase in
-            account.setActive(phase == .active, scene: sceneId)
-        }
-        .onDisappear { account.setActive(false, scene: sceneId) }
-        .task(id: app.shouldRequestNotifications) {
-            if app.shouldRequestNotifications {
-                await app.requestNotificationsAfterSignIn()
+            .onChange(of: showsTempMail) {
+                if showsTempMail { tempMail.dismissArrived() }
             }
-        }
-        .onChange(of: account.inbox?.unreadEmails, initial: true) {
-            Task { await app.syncBadge() }
-        }
+            .task(id: account.service != nil && account.features.management) {
+                guard account.service != nil, account.features.management else { return }
+                await tempMail.load()
+                await tempMail.loadMail(full: true)
+                var ticks = 0
+                while !Task.isCancelled, !account.needsSignIn {
+                    try? await Task.sleep(for: .seconds(15))
+                    if Task.isCancelled { return }
+                    ticks += 1
+                    tempMail.bumpTick()
+                    // Pushes say when mail changes; this covers the moments
+                    // without them. Nothing to wait for once all have expired.
+                    if !tempMail.live.isEmpty { await tempMail.loadMail(full: false) }
+                    // Another device may have made or dropped some.
+                    if ticks % 4 == 0 { await tempMail.load() }
+                }
+            }
+            .onChange(of: account.mailChanges) {
+                // Something moved or went: look at all of it again.
+                Task { await tempMail.loadMail(full: true) }
+            }
+            .onChange(of: scenePhase, initial: true) { _, phase in
+                account.setActive(phase == .active, scene: sceneId)
+            }
+            .onDisappear { account.setActive(false, scene: sceneId) }
+            .task(id: app.shouldRequestNotifications) {
+                if app.shouldRequestNotifications {
+                    await app.requestNotificationsAfterSignIn()
+                }
+            }
+            .onChange(of: account.inbox?.unreadEmails, initial: true) {
+                Task { await app.syncBadge() }
+            }
     }
 }
 
 struct MailboxListView: View {
     let account: AccountModel
+    let tempMail: TempMailStore
+    let openTempMail: () -> Void
     @Binding var selection: String?
     @Binding var showsSettings: Bool
     @Environment(AppModel.self) private var app
@@ -207,6 +204,11 @@ struct MailboxListView: View {
                 // Which account these are, once there is more than one.
                 if app.accounts.count > 1 {
                     Text(account.config.email).textCase(nil)
+                }
+            }
+            if account.features.management || account.needsManagementGrant {
+                Section {
+                    TempMailEntryRow(account: account, store: tempMail, open: openTempMail)
                 }
             }
             if !folders.isEmpty {
