@@ -182,7 +182,14 @@ struct MailboxListView: View {
 
     var body: some View {
         let system = account.nodes.filter(\.isSystem)
-        let folders = account.nodes.filter { !$0.isSystem }
+        let showsTempMail = account.features.management || account.needsManagementGrant
+        // The temporary addresses' folder: its mail is under their row, and
+        // two rows called "临时邮箱" would only puzzle.
+        let folders = account.nodes.filter {
+            !$0.isSystem
+                && !(showsTempMail && $0.depth == 0 && $0.mailbox.parentId == nil
+                    && $0.mailbox.name == TempMail.folderName)
+        }
         List(selection: $selection) {
             if account.needsSignIn {
                 Section {
@@ -207,7 +214,7 @@ struct MailboxListView: View {
                     Text(account.config.email).textCase(nil)
                 }
             }
-            if account.features.management || account.needsManagementGrant {
+            if showsTempMail {
                 Section {
                     TempMailEntryRow(account: account, store: tempMail, open: openTempMail)
                 }
