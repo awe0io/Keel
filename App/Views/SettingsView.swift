@@ -55,7 +55,7 @@ struct SettingsView: View {
                                 ServerHomeView(model: server)
                             } label: {
                                 ServerEntryRow(
-                                    title: "服务器管理", detail: "用户、域名、收发记录和垃圾邮件",
+                                    title: "服务器管理", detail: "",
                                     symbol: "server.rack", color: .blue, count: nil)
                             }
                         case .accountSettings:
@@ -69,7 +69,7 @@ struct SettingsView: View {
                             } label: {
                                 ServerEntryRow(
                                     title: title,
-                                    detail: accountOnly ? "密码、两步验证、通行密钥和 API 密钥" : "这个账号在服务器上能管的设置",
+                                    detail: accountOnly ? "密码和两步验证" : "",
                                     symbol: "lock.shield", color: .blue, count: nil)
                             }
                         case .failed:
@@ -77,7 +77,7 @@ struct SettingsView: View {
                                 Task { await load(server) }
                             } label: {
                                 ServerEntryRow(
-                                    title: "服务器管理", detail: "没读到这个账号在服务器上的权限，点一下重试",
+                                    title: "服务器管理", detail: "读取失败，点一下重试",
                                     symbol: "server.rack", color: .red, count: nil)
                             }
                             .foregroundStyle(Color.primary)
@@ -89,7 +89,7 @@ struct SettingsView: View {
                             grantingManagement = true
                         } label: {
                             ServerEntryRow(
-                                title: "服务器管理", detail: "要再授权一次：登录时 Keel 只请求了收发邮件的权限",
+                                title: "服务器管理", detail: "需要再授权一次",
                                 symbol: "server.rack", color: .blue, count: nil)
                         }
                         .foregroundStyle(Color.primary)
@@ -237,7 +237,7 @@ struct AccountSettingsView: View {
                 } header: {
                     Text("服务器")
                 } footer: {
-                    Text("这些设置存在 Stalwart 上，换设备、用别的客户端也一样生效。")
+                    Text("存在服务器上，换设备也生效。")
                 }
             }
 
