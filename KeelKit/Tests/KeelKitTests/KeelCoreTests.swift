@@ -848,6 +848,17 @@ struct MailServiceTests {
         let old = Data(#"{"mailboxes":[],"pages":{},"savedAt":"2026-12-01T00:00:00Z"}"#.utf8)
         let snapshot = try JMAPCoding.decoder.decode(MailSnapshot.self, from: old)
         #expect(snapshot.hiddenAddresses.isEmpty)
+        #expect(snapshot.features == .none)
+        #expect(!snapshot.needsManagementGrant)
+    }
+
+    @Test func theCacheKeepsWhatTheServerAllows() throws {
+        let saved = MailSnapshot(features: ServerFeatures(vacation: true, management: true), needsManagementGrant: true)
+        let data = try JMAPCoding.encoder.encode(saved)
+        let loaded = try JMAPCoding.decoder.decode(MailSnapshot.self, from: data)
+        #expect(loaded.features.management)
+        #expect(loaded.features.vacation)
+        #expect(loaded.needsManagementGrant)
     }
 
     @Test func aResumedDraftKeepsItsMessageId() {

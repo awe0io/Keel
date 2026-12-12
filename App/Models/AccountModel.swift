@@ -133,6 +133,9 @@ final class AccountModel {
             pages = snapshot.pages
             lastSync = snapshot.savedAt
             hiddenAddresses = Set(snapshot.hiddenAddresses)
+            // The admin row shows with the cached mailboxes, not a beat later.
+            features = snapshot.features
+            needsManagementGrant = snapshot.needsManagementGrant
         }
     }
 
@@ -188,8 +191,9 @@ final class AccountModel {
                 connectionError = nil
                 needsSignIn = false
                 reconnectDelay = 2
-                // From the session already fetched: the admin row shows now,
-                // not after every mailbox has loaded.
+                // From the session already fetched, before the mail: pages
+                // that need management know at once. Saved with the cache, so
+                // the admin row shows with the cached mailboxes next launch.
                 features = await service.serverFeatures()
                 // Before the mail: pages that need the grant say so right
                 // away instead of "not on this server" for a few seconds.
@@ -1112,6 +1116,7 @@ final class AccountModel {
         cache.save(
             MailSnapshot(
                 mailboxes: mailboxes, pages: pages, savedAt: lastSync ?? Date(),
-                hiddenAddresses: hiddenAddresses.sorted()))
+                hiddenAddresses: hiddenAddresses.sorted(), features: features,
+                needsManagementGrant: needsManagementGrant))
     }
 }

@@ -186,7 +186,11 @@ struct MailboxListView: View {
                     }
                 }
             }
-            if account.features.management {
+            // With the mailboxes, not before them (first sign-in) or after
+            // them (launch, from the cache). Signed out, the card above says
+            // what to do.
+            let showsServer = !account.nodes.isEmpty && !account.needsSignIn
+            if showsServer && account.features.management {
                 Section {
                     Button {
                         showsAdmin = true
@@ -195,7 +199,7 @@ struct MailboxListView: View {
                             .foregroundStyle(Color.primary)
                     }
                 }
-            } else if account.needsManagementGrant {
+            } else if showsServer && account.needsManagementGrant {
                 Section {
                     Button {
                         grantingManagement = true
@@ -221,10 +225,26 @@ struct MailboxListView: View {
             SignInView(existing: account.config, grantingManagement: true)
         }
         .sheet(isPresented: $showsAdmin) {
-            if let service = account.service {
-                AdminRootView(account: account, mail: service)
-                    .presentationSizing(.page)
+            Group {
+                if let service = account.service {
+                    AdminRootView(account: account, mail: service)
+                } else {
+                    // Shown from the cache before connecting: opens once
+                    // the connection is up.
+                    NavigationStack {
+                        Group {
+                            if let error = account.connectionError {
+                                EmptyState(title: "连不上服务器", systemImage: "wifi.exclamationmark", detail: error)
+                            } else {
+                                ProgressView()
+                            }
+                        }
+                        .navigationTitle("服务器")
+                        .navigationBarTitleDisplayMode(.inline)
+                    }
+                }
             }
+            .presentationSizing(.page)
         }
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {

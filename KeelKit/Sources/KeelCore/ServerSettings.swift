@@ -3,7 +3,7 @@ import JMAP
 
 /// What this account can change on the server from Keel. Capabilities
 /// follow the account's permissions and, with OAuth, the granted scopes.
-public struct ServerFeatures: Sendable, Equatable {
+public struct ServerFeatures: Codable, Sendable, Equatable {
     public var vacation: Bool
     /// Rules and app passwords: Stalwart's management API.
     public var management: Bool
