@@ -88,6 +88,140 @@ struct MessageRendererTests {
         #expect(!clean.contains("javascript:"))
     }
 
+    @Test func leavesTextThatLooksLikeAnAttributeAlone() {
+        let html = #"<p title="a>b" onclick="x()">Rule one = "test" and online = true</p>"#
+        let clean = MessageRenderer.sanitize(html)
+        #expect(clean.contains(#"Rule one = "test" and online = true"#))
+        #expect(!clean.contains("onclick"))
+        #expect(clean.contains(#"title="a>b""#))
+    }
+
+    @Test func aSplitTagDoesNotComeBackTogether() {
+        let clean = MessageRenderer.sanitize("<scr<script></script>ipt>alert(1)</script><if<iframe></iframe>rame>")
+        #expect(!clean.lowercased().contains("<script"))
+        #expect(!clean.lowercased().contains("<iframe"))
+    }
+
+    @Test func anEmailCannotNameBlobsItself() throws {
+        let newsletter = try #require(try bodies().first { $0.subject == "Stalwart 1.2 is out" })
+        let own = MessageRenderer.render(newsletter, allowRemoteContent: false)
+        // Its own parts may load, by the type and name the email gives them.
+        #expect(!own.blobs.isEmpty)
+        for part in newsletter.attachments ?? [] {
+            guard let blobId = part.blobId else { continue }
+            #expect(own.blobs[blobId] == BlobFile(type: part.type, name: part.name ?? "file"))
+        }
+        let html = #"<img src="keel-blob://blob/someoneElse?type=image/png"><img src="KEEL-BLOB://blob/x">"#
+        let clean = MessageRenderer.sanitize(html)
+        #expect(!clean.lowercased().contains("keel-blob:"))
+    }
+
+    /// Written the ways a browser still reads as attributes.
+    @Test func cleansAttributesHoweverTheyAreWritten() {
+        let cases = [
+            #"<img src=x alt=it's onerror=alert(1)>"#,
+            #"<img/onerror=alert(1)>"#,
+            #"<img src="x"onerror=alert(1)>"#,
+            #"<a title=x" href="keel-blob://blob/OTHER">"#,
+            #"<a href="jav&#x61;script:alert(1)">"#,
+            #"<a href="java\#tscript:alert(1)">"#,
+            #"<img src="keel&#45;blob://blob/OTHER">"#,
+            #"<img title=x" alt="y>z" src="keel-blob://blob/OTHER">"#,
+            #"<a title=x" alt="y>z" onclick=alert(1) href="javascript:alert(1)">"#,
+            #"<div style="background:url(keel\-blob://blob/X)">"#,
+            #"<div style="background:url(\6b eel-blob://blob/X)">"#,
+            // Markup a browser does not read as tags, holding a value that
+            // crosses where it ends.
+            #"<!-- <a title="--><img src=x onerror=alert(1)>"> -->"#,
+            #"<style><a title="</style><img src=x onerror=alert(1)>"></style>"#,
+            #"<? x <a title='?><img src=x onerror=alert(1)>'>"#,
+            #"</x y="<a title='"><img src=x onerror=alert(1)>'>"#,
+            #"<ä title='<img src=x onerror=alert(1)>'>"#,
+            #"<svg><a><animate attributeName=href values="x;javascript:alert(1)"/></a></svg>"#,
+            #"<style>body{background:url(keel-blob://blob/OTHER)}</style>"#,
+        ]
+        for html in cases {
+            let clean = MessageRenderer.sanitize(html).lowercased()
+            #expect(!clean.contains("onerror"), "\(html)")
+            #expect(!clean.contains("keel-blob") && !clean.contains("keel&#45;blob"), "\(html)")
+            #expect(!clean.contains("script:"), "\(html)")
+        }
+    }
+
+    /// "on" inside a value is text, not a handler: nothing after it is lost.
+    @Test func keepsValuesThatMentionOn() {
+        let html = #"<img alt="Shop online = save" src=a>Important text</p>"#
+        #expect(MessageRenderer.sanitize(html) == html)
+        // A stray quote after a value starts no value: the text stays.
+        let stray = #"<td width="50%"">Sign up online, only once</td><td class="x">ok</td>"#
+        #expect(MessageRenderer.sanitize(stray).contains("Sign up online, only once</td>"))
+    }
+
+    /// Comments (Outlook's conditional ones too) and a `<style>` stay as written.
+    @Test func keepsCommentsAndStyles() {
+        let html = #"<!--[if mso]><v:rect fill="t"/><![endif]--><style>p > a { color: red }</style><p>ok</p>"#
+        #expect(MessageRenderer.sanitize(html) == html)
+        #expect(!MessageRenderer.sanitize(#"<title><a title="</title><iframe src=x></iframe>"></title>"#).contains("<iframe"))
+        // Text that only mentions a script URL stays; a style using one goes.
+        let text = #"<textarea>Bookmark javascript:history.back() for later</textarea><p>After</p>"#
+        #expect(MessageRenderer.sanitize(text) == text)
+        #expect(!MessageRenderer.sanitize(#"<style>p { background: url(javascript:x) }</style>"#).contains("javascript"))
+    }
+
+    @Test func showsANestingTooDeepAsText() {
+        let deep = String(repeating: "<scr", count: 12) + "<script></script>" + String(repeating: "ipt>", count: 12)
+        let clean = MessageRenderer.sanitize(deep)
+        #expect(!clean.lowercased().contains("<script"))
+    }
+
+    @Test func aBodyOfOpenTagsStaysQuick() {
+        let bodies = [
+            String(repeating: "<a ", count: 50_000),
+            String(repeating: "<a ", count: 50_000) + ">",
+            String(repeating: "<meta ", count: 20_000) + ">",
+            String(repeating: "<script>", count: 20_000),
+            String(repeating: "<a", count: 50_000) + " x>",
+        ]
+        for html in bodies {
+            let start = Date()
+            _ = MessageRenderer.sanitize(html)
+            #expect(Date().timeIntervalSince(start) < 3)
+        }
+    }
+
+    @Test func replacesACidWithoutQuotesOrInAStyle() {
+        var email = Email(id: "e", threadId: "t", mailboxIds: [:], receivedAt: Date())
+        email.htmlBody = [EmailBodyPart(partId: "1", type: "text/html")]
+        email.bodyValues = [
+            "1": EmailBodyValue(value: "<img src=cid:img1>\nHello <b>x</b><div style=\"background:url(&quot;cid:img2&quot;)\">")
+        ]
+        email.attachments = [
+            EmailBodyPart(blobId: "B1", type: "image/png", cid: "img1"),
+            EmailBodyPart(blobId: "B2", type: "image/png", cid: "img2"),
+        ]
+        let html = MessageRenderer.render(email, allowRemoteContent: false).html
+        #expect(html.contains("name=file>") || html.contains("image/png>"))
+        #expect(html.contains("\nHello <b>x</b>"))
+        #expect(html.contains("keel-blob://blob/B2?"))
+    }
+
+    @Test func replacesEachCidExactly() {
+        var email = Email(id: "e", threadId: "t", mailboxIds: [:], receivedAt: Date())
+        email.htmlBody = [EmailBodyPart(partId: "1", type: "text/html")]
+        email.bodyValues = ["1": EmailBodyValue(value: #"<img src="cid:img1"><img src="CID:img10"><img src='cid:<logo@x>'>"#)]
+        email.attachments = [
+            EmailBodyPart(blobId: "B1", type: "image/png", cid: "img1"),
+            EmailBodyPart(blobId: "B10", type: "image/png", cid: "img10"),
+            EmailBodyPart(blobId: "BL", type: "image/png", cid: "<logo@x>"),
+        ]
+        let rendered = MessageRenderer.render(email, allowRemoteContent: false)
+        #expect(rendered.html.contains("keel-blob://blob/B1?"))
+        #expect(rendered.html.contains("keel-blob://blob/B10?"))
+        #expect(rendered.html.contains("keel-blob://blob/BL?"))
+        #expect(!rendered.html.lowercased().contains("cid:"))
+        #expect(rendered.attachments.isEmpty)
+    }
+
     @Test func roundTripsBlobURLs() throws {
         let string = MessageRenderer.blobURL(blobId: "cAbC123", type: "image/png", name: "logo 1.png")
         let url = try #require(URL(string: string))

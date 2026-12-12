@@ -221,8 +221,10 @@ private struct MessageView: View {
     @State private var loadingAttachment: String?
     @Environment(\.openURL) private var openURL
 
+    /// Rendered once per email and setting: the body never changes, and
+    /// the view is redrawn often (each height change of the web view).
     private var rendered: RenderedMessage {
-        MessageRenderer.render(email, allowRemoteContent: allowsRemoteContent)
+        RenderCache.shared.rendered(email, account: account.config.id, allowRemoteContent: allowsRemoteContent)
     }
 
     var body: some View {
@@ -245,6 +247,7 @@ private struct MessageView: View {
                 }
                 MessageBodyView(
                     html: content.html,
+                    blobs: content.blobs,
                     height: $bodyHeight,
                     loadBlob: { id, type, name in try await account.blob(id: id, name: name, type: type) },
                     open: open
@@ -382,8 +385,45 @@ private struct MessageView: View {
             message.subject = components?.queryItems?.first { $0.name.lowercased() == "subject" }?.value ?? ""
             message.body = components?.queryItems?.first { $0.name.lowercased() == "body" }?.value ?? ""
             compose(ComposeRequest(title: "新邮件", message: message))
-        } else {
+        } else if Self.opensOutside(url) {
             openURL(url)
+        } else {
+            // shortcuts:, other apps' schemes: an email does not get to
+            // start those with one tap.
+            account.show(LinkRefused())
         }
+    }
+
+    /// Web pages, and phone numbers (the system asks before calling).
+    static func opensOutside(_ url: URL) -> Bool {
+        ["http", "https", "tel"].contains(url.scheme?.lowercased() ?? "")
+    }
+}
+
+private struct LinkRefused: LocalizedError {
+    var errorDescription: String? { "这种链接不会从邮件里直接打开" }
+}
+
+/// Rendered bodies by account, email and remote-content setting (email ids
+/// are only unique within an account). NSCache lets the system drop them
+/// under memory pressure.
+@MainActor
+final class RenderCache {
+    static let shared = RenderCache()
+    private let cache = NSCache<NSString, Box>()
+
+    private final class Box {
+        let value: RenderedMessage
+        init(_ value: RenderedMessage) { self.value = value }
+    }
+
+    init() { cache.countLimit = 50 }
+
+    func rendered(_ email: Email, account: UUID, allowRemoteContent: Bool) -> RenderedMessage {
+        let key = "\(account.uuidString)|\(email.id)|\(allowRemoteContent)" as NSString
+        if let hit = cache.object(forKey: key) { return hit.value }
+        let value = MessageRenderer.render(email, allowRemoteContent: allowRemoteContent)
+        cache.setObject(Box(value), forKey: key)
+        return value
     }
 }

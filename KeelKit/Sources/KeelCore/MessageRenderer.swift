@@ -10,6 +10,14 @@ public struct RenderedMessage: Sendable, Equatable {
     public var usesOwnColors: Bool
     /// Attachments to list under the body (inline images excluded).
     public var attachments: [EmailBodyPart]
+    /// The blobs the document may load, by id: this email's own parts. The
+    /// type and name to serve each with come from here, never from the URL.
+    public var blobs: [String: BlobFile] = [:]
+}
+
+public struct BlobFile: Sendable, Equatable {
+    public var type: String
+    public var name: String
 }
 
 /// Builds the reader's HTML. Nothing in it can run script or reach the
@@ -41,30 +49,51 @@ public enum MessageRenderer {
         }
         var content = fragments.joined(separator: "\n")
 
-        // cid: references point at the email's own parts.
+        // cid: references point at the email's own parts. Longest first and
+        // up to the end of the value, so cid:img1 leaves cid:img10 alone.
         var referencedCids = Set<String>()
-        for part in email.attachments ?? [] {
-            guard let cid = part.cid, let blobId = part.blobId else { continue }
-            let url = blobURL(blobId: blobId, type: part.type, name: part.name)
-            for variant in ["cid:\(cid)", "CID:\(cid)", "cid:<\(cid)>"] where content.contains(variant) {
-                content = content.replacingOccurrences(of: variant, with: url)
+        let cidParts = (email.attachments ?? []).compactMap { part -> (cid: String, url: String)? in
+            guard let raw = part.cid, let blobId = part.blobId else { return nil }
+            let cid = raw.trimmingCharacters(in: CharacterSet(charactersIn: "<> "))
+            guard !cid.isEmpty else { return nil }
+            return (cid, blobURL(blobId: blobId, type: part.type, name: part.name))
+        }
+        for (cid, url) in cidParts.sorted(by: { $0.cid.count > $1.cid.count }) {
+            // Bracketed only as a pair, so the ">" ending an unquoted tag stays.
+            let escaped = NSRegularExpression.escapedPattern(for: cid)
+            let pattern = "cid:(?:<" + escaped + ">|" + escaped + ")(?=[\"'\\s)>&,;]|$)"
+            let replaced = content.replacingOccurrences(
+                of: pattern, with: NSRegularExpression.escapedTemplate(for: url),
+                options: [.regularExpression, .caseInsensitive])
+            if replaced != content {
+                content = replaced
                 referencedCids.insert(cid)
             }
         }
 
         let attachments = (email.attachments ?? []).filter { part in
-            if let cid = part.cid, referencedCids.contains(cid) { return false }
+            if let cid = part.cid?.trimmingCharacters(in: CharacterSet(charactersIn: "<> ")),
+                referencedCids.contains(cid)
+            {
+                return false
+            }
             if let partId = part.partId, inlinePartIds.contains(partId) { return false }
             return true
         }
 
         let hasRemote = containsRemoteContent(content)
         let ownColors = specifiesColors(content)
+        var blobs: [String: BlobFile] = [:]
+        for part in parts + (email.attachments ?? []) {
+            guard let blobId = part.blobId else { continue }
+            blobs[blobId] = BlobFile(type: part.type, name: part.name ?? "file")
+        }
         return RenderedMessage(
             html: document(body: content, allowRemote: allowRemoteContent, ownColors: ownColors),
             hasRemoteContent: hasRemote,
             usesOwnColors: ownColors,
-            attachments: attachments
+            attachments: attachments,
+            blobs: blobs
         )
     }
 
@@ -102,25 +131,294 @@ public enum MessageRenderer {
 
     /// Strips what has no business in a mail body. Script cannot run anyway
     /// (JavaScript is off and the CSP has no script-src); this keeps the
-    /// document tidy and stops refreshes and frames.
+    /// document tidy and stops refreshes and frames. Repeated until nothing
+    /// changes, so a tag split by another (`<scr<script></script>ipt>`)
+    /// does not come back together; nested deeper than any real mail, the
+    /// body is shown as text.
     static func sanitize(_ html: String) -> String {
         var result = html
-        let patterns = [
-            "<script\\b[^>]*>[\\s\\S]*?</script\\s*>",
-            "<script\\b[^>]*/?>",
-            "<(iframe|frame|frameset|object|embed|applet)\\b[^>]*>[\\s\\S]*?</\\1\\s*>",
-            "<(iframe|frame|frameset|object|embed|applet|base)\\b[^>]*/?>",
-            "<meta\\b[^>]*http-equiv\\s*=\\s*[\"']?(refresh|content-security-policy|set-cookie)[^>]*>",
-            "\\son[a-z]+\\s*=\\s*(\"[^\"]*\"|'[^']*'|[^\\s>]+)",
-        ]
-        for pattern in patterns {
-            result = result.replacingOccurrences(
-                of: pattern, with: "", options: [.regularExpression, .caseInsensitive])
+        for _ in 0..<8 {
+            let next = sanitizeOnce(result)
+            if next == result { return result }
+            result = next
         }
-        result = result.replacingOccurrences(
-            of: "(href|src)\\s*=\\s*([\"']?)\\s*javascript:", with: "$1=$2about:blank#",
-            options: [.regularExpression, .caseInsensitive])
-        return result
+        return "<pre>" + escape(result) + "</pre>"
+    }
+
+    /// Dropped with what they hold when closed, else the tag alone.
+    private static let droppedWithContent: Set<String> = [
+        "script", "iframe", "frame", "frameset", "object", "embed", "applet",
+    ]
+    /// Elements a browser reads as text up to their end tag: nothing in them
+    /// is a tag, so nothing in them is cleaned as one.
+    private static let rawText: Set<String> = ["style", "title", "textarea", "xmp", "noembed", "noframes", "plaintext"]
+
+    static func isLetter(_ c: Unicode.Scalar) -> Bool { ("a"..."z").contains(c) || ("A"..."Z").contains(c) }
+
+    /// One pass, reading the way a browser does (a quote opens a value only
+    /// after "=", a value may hold ">", comments and the content of `<style>`
+    /// are not markup), in time that grows with the length: event handlers
+    /// go, as do scripts, frames, `<base>` and `<meta http-equiv>`.
+    static func sanitizeOnce(_ html: String) -> String {
+        let s = Array(html.unicodeScalars)
+        let n = s.count
+        var out = String.UnicodeScalarView()
+        var closers = Closers(s)
+        var i = 0
+        while i < n {
+            guard s[i] == "<", i + 1 < n else {
+                out.append(s[i])
+                i += 1
+                continue
+            }
+            let next = s[i + 1]
+            if next == "!" || next == "?" || next == "/" && !(i + 2 < n && isLetter(s[i + 2])) {
+                // A comment, doctype, CDATA or the like: inert, kept as is.
+                // Never closed: a browser drops the rest, and so does this.
+                guard let end = commentEnd(s, at: i) else { break }
+                out.append(contentsOf: s[i..<end])
+                i = end
+                continue
+            }
+            if next == "/" {
+                // An end tag: whatever attributes it has mean nothing, and go.
+                guard let tag = StartTag.read(s, at: i + 1) else { break }
+                out.append(contentsOf: ("</" + tag.name + ">").unicodeScalars)
+                i = tag.end
+                continue
+            }
+            guard isLetter(next) else {
+                out.append(s[i])
+                i += 1
+                continue
+            }
+            guard let tag = StartTag.read(s, at: i) else { break }
+            if let cut = tag.name.unicodeScalars.lastIndex(of: "<") {
+                // "<scr<script>": shown as text up to the last "<", which is
+                // read again from there, so the tag inside is read (and
+                // dropped) as one.
+                let resume = i + 1 + tag.name.unicodeScalars.distance(from: tag.name.unicodeScalars.startIndex, to: cut)
+                for c in s[i..<resume] {
+                    if c == "<" { out.append(contentsOf: "&lt;".unicodeScalars) } else { out.append(c) }
+                }
+                i = resume
+                continue
+            }
+            let name = tag.name.lowercased()
+            if droppedWithContent.contains(name) {
+                i = closers.find(name, from: tag.end)?.end ?? tag.end
+                continue
+            }
+            if name == "base" || name == "meta" && tag.attributes.contains(where: { $0.name.lowercased() == "http-equiv" }) {
+                i = tag.end
+                continue
+            }
+            out.append(contentsOf: cleaned(tag, in: s).unicodeScalars)
+            i = tag.end
+            if rawText.contains(name) {
+                // Its text as is, up to its end tag; a style that runs
+                // script or names the app's blob URLs loses it. The others
+                // only show their text, which loads nothing.
+                let closer = closers.find(name, from: i)
+                let stop = closer?.start ?? n
+                let content = String(String.UnicodeScalarView(s[i..<stop]))
+                if name != "style" || !runsOrLoadsBlobs(content, anywhere: true) {
+                    out.append(contentsOf: s[i..<stop])
+                }
+                i = stop
+                if closer == nil { break }
+            }
+        }
+        return String(out)
+    }
+
+    /// Just past the end of the comment (or doctype, CDATA, processing
+    /// instruction) starting at `start`, as a browser ends it; nil when
+    /// nothing does.
+    static func commentEnd(_ s: [Unicode.Scalar], at start: Int) -> Int? {
+        let n = s.count
+        func at(_ i: Int, _ text: String) -> Bool {
+            let t = Array(text.unicodeScalars)
+            return i + t.count <= n && zip(t.indices, t).allSatisfy { s[i + $0.0] == $0.1 }
+        }
+        if at(start, "<!--") {
+            let body = start + 4
+            if at(body, ">") { return body + 1 }
+            if at(body, "->") { return body + 2 }
+            var k = body
+            while k < n {
+                if at(k, "-->") { return k + 3 }
+                if at(k, "--!>") { return k + 4 }
+                k += 1
+            }
+            return nil
+        }
+        var k = start + 2
+        while k < n, s[k] != ">" { k += 1 }
+        return k < n ? k + 1 : nil
+    }
+
+    /// A start tag rebuilt without event handlers; a value that would run
+    /// script or names the app's own `keel-blob:` URLs (only the app's may
+    /// load the email's parts) becomes `about:blank#`.
+    private static func cleaned(_ tag: StartTag, in s: [Unicode.Scalar]) -> String {
+        var text = "<" + tag.name
+        for attribute in tag.attributes where !attribute.name.lowercased().hasPrefix("on") {
+            // SVG animation lists ("x;javascript:…") may set a link later on.
+            let list = ["values", "to", "from", "by"].contains(attribute.name.lowercased())
+            if let value = attribute.value, runsOrLoadsBlobs(value, anywhere: list) {
+                text += " " + attribute.name + "=\"about:blank#\""
+            } else {
+                text += " " + String(String.UnicodeScalarView(s[attribute.raw]))
+            }
+        }
+        // "/>" kept for SVG, unless the "/" ends an unquoted value.
+        if tag.end >= 2, s[tag.end - 2] == "/", (tag.attributes.last?.raw.upperBound ?? 0) < tag.end - 1 {
+            text += "/"
+        }
+        return text + ">"
+    }
+
+    struct Attribute {
+        var name: String
+        var value: String?
+        /// The whole of it in the source: name, "=" and value.
+        var raw: Range<Int>
+    }
+
+    struct StartTag {
+        var name: String
+        var attributes: [Attribute]
+        /// Just after its ">".
+        var end: Int
+
+        static func isSpace(_ c: Unicode.Scalar) -> Bool {
+            c == " " || c == "\t" || c == "\n" || c == "\r" || c == "\u{0C}"
+        }
+
+        /// The tag starting with the "<" at `start`; nil when no ">" ends it.
+        static func read(_ s: [Unicode.Scalar], at start: Int) -> StartTag? {
+            let n = s.count
+            var i = start + 1
+            while i < n, !isSpace(s[i]), s[i] != "/", s[i] != ">" { i += 1 }
+            let name = String(String.UnicodeScalarView(s[(start + 1)..<i]))
+            var attributes: [Attribute] = []
+            while i < n {
+                if s[i] == ">" { return StartTag(name: name, attributes: attributes, end: i + 1) }
+                if isSpace(s[i]) || s[i] == "/" {
+                    i += 1
+                    continue
+                }
+                // A name (it may begin with "=" or a quote), then maybe a value.
+                let begin = i
+                i += 1
+                while i < n, !isSpace(s[i]), s[i] != "/", s[i] != ">", s[i] != "=" { i += 1 }
+                let attributeName = String(String.UnicodeScalarView(s[begin..<i]))
+                var value: String?
+                var j = i
+                while j < n, isSpace(s[j]) { j += 1 }
+                if j < n, s[j] == "=" {
+                    j += 1
+                    while j < n, isSpace(s[j]) { j += 1 }
+                    if j < n, s[j] == "\"" || s[j] == "'" {
+                        let quote = s[j]
+                        var k = j + 1
+                        while k < n, s[k] != quote { k += 1 }
+                        guard k < n else { return nil }
+                        value = String(String.UnicodeScalarView(s[(j + 1)..<k]))
+                        i = k + 1
+                    } else {
+                        var k = j
+                        while k < n, !isSpace(s[k]), s[k] != ">" { k += 1 }
+                        value = String(String.UnicodeScalarView(s[j..<k]))
+                        i = k
+                    }
+                }
+                attributes.append(Attribute(name: attributeName, value: value, raw: begin..<i))
+            }
+            return nil
+        }
+    }
+
+    /// Where `</name …>` ends, for elements dropped with their content.
+    /// Remembers what it found and where there is none, so a body full of
+    /// unclosed `<script>` is still read once.
+    private struct Closers {
+        let s: [Unicode.Scalar]
+        private var found: [String: (start: Int, end: Int)] = [:]
+        private var noneFrom: [String: Int] = [:]
+
+        init(_ s: [Unicode.Scalar]) { self.s = s }
+
+        /// The next `</name …>` at or after `from`: where it starts, and
+        /// just past its ">".
+        mutating func find(_ name: String, from: Int) -> (start: Int, end: Int)? {
+            if let none = noneFrom[name], from >= none { return nil }
+            if let hit = found[name], hit.start >= from { return hit }
+            let target = Array(("</" + name).unicodeScalars)
+            var i = from
+            while i + target.count <= s.count {
+                if zip(target.indices, target).allSatisfy({ lower(s[i + $0.0]) == $0.1 }) {
+                    let after = i + target.count
+                    if after == s.count || StartTag.isSpace(s[after]) || s[after] == "/" || s[after] == ">" {
+                        var k = after
+                        while k < s.count, s[k] != ">" { k += 1 }
+                        let hit = (start: i, end: min(k + 1, s.count))
+                        found[name] = hit
+                        return hit
+                    }
+                }
+                i += 1
+            }
+            noneFrom[name] = from
+            return nil
+        }
+
+        private func lower(_ c: Unicode.Scalar) -> Unicode.Scalar {
+            ("A"..."Z").contains(c) ? Unicode.Scalar(c.value + 32)! : c
+        }
+    }
+
+    /// A URL value starting with `javascript:` or `vbscript:`, or
+    /// `keel-blob:` anywhere (a style's `url()` too); also written with
+    /// character references, CSS escapes or broken up by spaces.
+    static func runsOrLoadsBlobs(_ value: String, anywhere: Bool = false) -> Bool {
+        var text = value
+        if text.contains("&") {
+            for (entity, plain) in ["&colon;": ":", "&tab;": "", "&newline;": ""] {
+                text = text.replacingOccurrences(of: entity, with: plain, options: .caseInsensitive)
+            }
+            text = replacing(text, pattern: "&#(x[0-9a-f]+|[0-9]+);?") { digits in
+                digits.lowercased().hasPrefix("x") ? UInt32(digits.dropFirst(), radix: 16) : UInt32(digits, radix: 10)
+            }
+        }
+        if text.contains("\\") {
+            text = replacing(text, pattern: "\\\\([0-9a-f]{1,6})\\s?") { UInt32($0, radix: 16) }
+            text = text.replacingOccurrences(of: "\\", with: "")
+        }
+        let squeezed = String(
+            String.UnicodeScalarView(text.lowercased().unicodeScalars.filter { $0.value > 0x20 && !$0.properties.isWhitespace }))
+        let runs = anywhere
+            ? squeezed.contains("javascript:") || squeezed.contains("vbscript:")
+            : squeezed.hasPrefix("javascript:") || squeezed.hasPrefix("vbscript:")
+        return runs || squeezed.contains("\(blobScheme):")
+    }
+
+    /// Each match of `pattern` (case-insensitive) becomes the character its
+    /// first group's number names.
+    private static func replacing(_ text: String, pattern: String, number: (String) -> UInt32?) -> String {
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive) else { return text }
+        let source = text as NSString
+        var result = ""
+        var last = 0
+        for match in regex.matches(in: text, range: NSRange(location: 0, length: source.length)) {
+            result += source.substring(with: NSRange(location: last, length: match.range.location - last))
+            if let value = number(source.substring(with: match.range(at: 1))), let scalar = Unicode.Scalar(value) {
+                result.unicodeScalars.append(scalar)
+            }
+            last = match.range.location + match.range.length
+        }
+        return result + source.substring(from: last)
     }
 
     static func containsRemoteContent(_ html: String) -> Bool {

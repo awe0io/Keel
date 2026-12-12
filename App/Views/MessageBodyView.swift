@@ -7,6 +7,8 @@ import WebKit
 /// the rest of the reader.
 struct MessageBodyView: UIViewRepresentable {
     let html: String
+    /// The blobs the body may load: this email's own parts.
+    let blobs: [String: BlobFile]
     @Binding var height: CGFloat
     let loadBlob: @MainActor (String, String, String) async throws -> Data
     let open: (URL) -> Void
@@ -38,6 +40,7 @@ struct MessageBodyView: UIViewRepresentable {
 
     func updateUIView(_ webView: WKWebView, context: Context) {
         context.coordinator.parent = self
+        context.coordinator.blobs.allowed = blobs
         context.coordinator.load(html, in: webView)
     }
 
@@ -51,6 +54,7 @@ struct MessageBodyView: UIViewRepresentable {
         init(parent: MessageBodyView) {
             self.parent = parent
             blobs = BlobSchemeHandler(load: parent.loadBlob)
+            blobs.allowed = parent.blobs
         }
 
         func load(_ html: String, in webView: WKWebView) {
@@ -114,21 +118,28 @@ struct MessageBodyView: UIViewRepresentable {
 }
 
 /// Serves `keel-blob://blob/<blobId>` from the JMAP download endpoint, so
-/// inline images show without the web view ever touching the network.
+/// inline images show without the web view ever touching the network. Only
+/// the email's own parts: a blob id the email wrote into its HTML itself
+/// would otherwise fetch anything in the account with its credentials.
 @MainActor
 final class BlobSchemeHandler: NSObject, WKURLSchemeHandler {
     private let load: @MainActor (String, String, String) async throws -> Data
     private var tasks: [ObjectIdentifier: Task<Void, Never>] = [:]
+    var allowed: [String: BlobFile] = [:]
 
     init(load: @escaping @MainActor (String, String, String) async throws -> Data) {
         self.load = load
     }
 
     func webView(_ webView: WKWebView, start urlSchemeTask: any WKURLSchemeTask) {
-        guard let url = urlSchemeTask.request.url, let blob = MessageRenderer.blobReference(from: url) else {
+        guard let url = urlSchemeTask.request.url, let reference = MessageRenderer.blobReference(from: url),
+            let file = allowed[reference.blobId]
+        else {
             urlSchemeTask.didFailWithError(URLError(.badURL))
             return
         }
+        // Type and name from the email's own part, not from the URL.
+        let blob = (blobId: reference.blobId, type: file.type, name: file.name)
         let key = ObjectIdentifier(urlSchemeTask)
         tasks[key] = Task { [weak self] in
             do {
