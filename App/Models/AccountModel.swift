@@ -110,6 +110,16 @@ final class AccountModel {
     /// connection stays up while any of them is.
     private var activeScenes: Set<UUID> = []
     private var isFlushingDrafts = false
+    /// Replaced credentials' clients a draft upload or a send may still be
+    /// using: closed once none is under way.
+    private var retiringClients: [JMAPClient] = []
+
+    private func closeRetiredClientsIfIdle() {
+        guard !isFlushingDrafts, sending == 0 else { return }
+        let retiring = retiringClients
+        retiringClients = []
+        for client in retiring { Task { await client.close() } }
+    }
     /// Drafts were kept while a flush ran; it goes round once more.
     private var flushAgain = false
     private var announceAgain = false
@@ -293,6 +303,14 @@ final class AccountModel {
         self.config = config
         pushTask?.cancel()
         pushTask = nil
+        // The old credentials' client stops: nothing still under way on it
+        // refreshes or retries with them. A draft upload or a send under way
+        // finishes on it first, tidying up included, or the old draft would
+        // stay in Drafts and a reply go without its mark.
+        if let client = service?.client {
+            retiringClients.append(client)
+            closeRetiredClientsIfIdle()
+        }
         service = nil
         needsSignIn = false
         needsManagementGrant = false
@@ -307,7 +325,16 @@ final class AccountModel {
         connect()
     }
 
+    /// Signed out: nothing more is written to the device or sent.
+    private(set) var isClosed = false
+
     func stop() {
+        isClosed = true
+        if let client = service?.client { Task { await client.close() } }
+        for client in retiringClients { Task { await client.close() } }
+        retiringClients = []
+        service = nil
+        flushAgain = false
         pushTask?.cancel()
         connectTask?.cancel()
         reconnectTask?.cancel()
@@ -616,12 +643,25 @@ final class AccountModel {
     func file(for part: EmailBodyPart) async throws -> URL {
         guard let service else { throw NotConnected() }
         let data = try await service.blob(part)
-        let directory = FileManager.default.temporaryDirectory.appending(path: part.blobId ?? UUID().uuidString)
+        guard !isClosed else { throw NotConnected() }
+        let directory = filesDirectory.appending(path: part.blobId ?? UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let name = (part.name?.isEmpty == false ? part.name! : "附件").replacingOccurrences(of: "/", with: "-")
-        let url = directory.appending(path: name)
-        try data.write(to: url, options: .atomic)
+        let url = directory.appending(path: Self.safeFileName(part.name))
+        try data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         return url
+    }
+
+    /// Where this account's attachments are written for Quick Look; removed
+    /// when it signs out.
+    var filesDirectory: URL {
+        FileManager.default.temporaryDirectory.appending(path: "Keel-\(config.id.uuidString)", directoryHint: .isDirectory)
+    }
+
+    /// One path component: no slashes, never "." or "..".
+    static func safeFileName(_ name: String?) -> String {
+        let cleaned = (name ?? "").replacingOccurrences(of: "/", with: "-")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return cleaned.isEmpty || cleaned.allSatisfy({ $0 == "." }) ? "附件" : cleaned
     }
 
     // MARK: Actions
@@ -892,7 +932,10 @@ final class AccountModel {
     ) async throws -> MailService.SendOutcome {
         guard let service else { throw NotConnected() }
         sending += 1
-        defer { sending -= 1 }
+        defer {
+            sending -= 1
+            closeRetiredClientsIfIdle()
+        }
         let replaced = serverDraftId(draftId, pending: pendingId)
         let outcome: MailService.SendOutcome
         do {
@@ -919,6 +962,7 @@ final class AccountModel {
     /// Leaving the composer: the draft goes to the device first, then to
     /// the server, so nothing typed is lost when the server is out of reach.
     func keepDraft(_ message: OutgoingMessage, replacing draftId: String?, pending pendingId: UUID?) {
+        guard !isClosed else { return }
         let draft = PendingDraft(
             id: pendingId ?? UUID(), message: message, replacing: serverDraftId(draftId, pending: pendingId))
         pendingDrafts.removeAll { $0.id == draft.id }
@@ -954,6 +998,7 @@ final class AccountModel {
 
     /// Saves the drafts kept on the device to the server, oldest first.
     func flushDrafts(announce: Bool) async {
+        guard !isClosed else { return }
         guard !pendingDrafts.isEmpty else { return }
         guard !isFlushingDrafts else {
             // The pass under way goes round once more when it is done.
@@ -966,7 +1011,10 @@ final class AccountModel {
             return
         }
         isFlushingDrafts = true
-        defer { isFlushingDrafts = false }
+        defer {
+            isFlushingDrafts = false
+            closeRetiredClientsIfIdle()
+        }
         var announce = announce
         var saved = false
         var refused: Error?
@@ -979,7 +1027,8 @@ final class AccountModel {
                 do {
                     serverId = try await service.saveDraft(draft.message, replacing: draft.replacing)
                 } catch JMAPError.unauthorized {
-                    needsSignIn = true
+                    // Not when it was the replaced credentials that failed.
+                    if self.service === service { needsSignIn = true }
                     return
                 } catch let error as MailError {
                     // Refused for good: it stays on the device, where it can be
@@ -1019,6 +1068,7 @@ final class AccountModel {
     private static let keptOnDevice = "没连上服务器，草稿先存在这台设备上，连上后会自动存进草稿箱"
 
     private func persistDrafts() {
+        guard !isClosed else { return }
         do {
             try outbox.save(pendingDrafts)
         } catch {
@@ -1109,6 +1159,7 @@ final class AccountModel {
     }
 
     private func persist() {
+        guard !isClosed else { return }
         cache.save(
             MailSnapshot(
                 mailboxes: mailboxes, pages: pages, savedAt: lastSync ?? Date(),

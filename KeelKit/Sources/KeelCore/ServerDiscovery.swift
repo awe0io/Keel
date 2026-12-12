@@ -103,6 +103,12 @@ public struct ServerDiscovery: Sendable {
             do {
                 let (data, response) = try await transport.data(for: request)
                 let sessionURL = response.url ?? request.url!
+                // Redirected from HTTPS to plain HTTP: the password would go
+                // out unencrypted to an address the user never typed.
+                if base.scheme?.lowercased() == "https", sessionURL.scheme?.lowercased() != "https" {
+                    lastError = JMAPError.transport("服务器把连接转到了不加密的地址，为了安全没有继续")
+                    break
+                }
                 if response.statusCode == 200, let session = try? JMAPCoding.decoder.decode(Session.self, from: data) {
                     found = (sessionURL, session)
                     break

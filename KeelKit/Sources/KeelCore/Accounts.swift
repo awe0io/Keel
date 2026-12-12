@@ -146,6 +146,22 @@ public final class InMemorySecretStore: SecretStore, @unchecked Sendable {
     public func delete(_ key: String) throws { lock.withLock { items[key] = nil } }
 }
 
+/// The tokens an authenticator last wrote, to tell its own from a newer
+/// sign-in's.
+private final class Written: @unchecked Sendable {
+    private let lock = NSLock()
+    private var last: OAuthTokens
+
+    init(_ tokens: OAuthTokens) { last = tokens }
+
+    /// `write` gets the tokens last written and says whether it wrote.
+    func replace(with fresh: OAuthTokens, _ write: (OAuthTokens) throws -> Bool) throws {
+        try lock.withLock {
+            if try write(last) { last = fresh }
+        }
+    }
+}
+
 /// The signed-in accounts (a JSON file) and their credentials (the secret store).
 public final class AccountStore: @unchecked Sendable {
     private let fileURL: URL
@@ -180,13 +196,22 @@ public final class AccountStore: @unchecked Sendable {
         }
     }
 
+    /// Off the list first, so a token refresh in flight no longer writes back;
+    /// the credential goes even if the list cannot be written (a full disk),
+    /// so a failed sign-out never leaves a working password behind.
     public func remove(_ id: UUID) throws {
-        try secrets.delete(id.uuidString)
-        try lock.withLock {
-            var all = (try? JMAPCoding.decoder.decode([AccountConfig].self, from: Data(contentsOf: fileURL))) ?? []
-            all.removeAll { $0.id == id }
-            try write(all)
+        var listError: Error?
+        do {
+            try lock.withLock {
+                var all = (try? JMAPCoding.decoder.decode([AccountConfig].self, from: Data(contentsOf: fileURL))) ?? []
+                all.removeAll { $0.id == id }
+                try write(all)
+            }
+        } catch {
+            listError = error
         }
+        try secrets.delete(id.uuidString)
+        if let listError { throw listError }
     }
 
     public func credential(for id: UUID) throws -> Credential? {
@@ -206,16 +231,30 @@ public final class AccountStore: @unchecked Sendable {
 
     /// The authenticator for an account's credential. OAuth refreshes are
     /// written back to the store before the new token is used.
-    public func authenticator(for account: AccountConfig) throws -> Authenticator {
+    public func authenticator(for account: AccountConfig, oauth: OAuthClient = OAuthClient()) throws -> Authenticator {
         guard let credential = try credential(for: account.id) else { throw JMAPError.unauthorized }
         switch (account.auth, credential) {
         case (.password, .password(let password)):
             return BasicAuthenticator(username: account.username, password: password)
         case (.oauth(let clientId, let snapshot), .oauth(let tokens)):
             let id = account.id
-            return OAuthAuthenticator(tokens: tokens, clientId: clientId, metadata: snapshot.metadata) {
+            let written = Written(tokens)
+            return OAuthAuthenticator(tokens: tokens, clientId: clientId, metadata: snapshot.metadata, client: oauth) {
                 [weak self] fresh in
-                try self?.storeCredential(.oauth(fresh), for: id)
+                // Signed out meanwhile: the tokens stay off the device.
+                guard let self, self.accounts().contains(where: { $0.id == id }) else { return }
+                try written.replace(with: fresh) { last in
+                    // Only over the grant this authenticator wrote last. Signed
+                    // in again meanwhile (a newer grant, or a password), or
+                    // signed out (nothing there): the keychain keeps it.
+                    // Compared by token: dates lose their fraction of a
+                    // second on the way into the keychain.
+                    guard case .oauth(let stored)? = try self.credential(for: id),
+                        stored.refreshToken == last.refreshToken, stored.accessToken == last.accessToken
+                    else { return false }
+                    try self.storeCredential(.oauth(fresh), for: id)
+                    return true
+                }
             }
         default:
             throw JMAPError.unauthorized

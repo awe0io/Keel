@@ -448,6 +448,24 @@ struct DiscoveryTests {
         #expect(server.oauth?.supportsKeelSignIn == true)
         #expect(server.implementation?.hasPrefix("Stalwart") == true)
     }
+    /// An HTTPS server redirected to plain HTTP: the password is not sent there.
+    @Test func refusesARedirectToPlainHTTP() async throws {
+        struct Downgrading: HTTPTransport {
+            func data(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+                var components = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)!
+                components.scheme = "http"
+                let response = HTTPURLResponse(
+                    url: components.url!, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: nil)!
+                return (try Fixture.data("session_anonymous.json"), response)
+            }
+            func lines(for request: URLRequest) async throws -> (AsyncThrowingStream<String, Error>, HTTPURLResponse) {
+                throw URLError(.unsupportedURL)
+            }
+        }
+        await #expect(throws: JMAPError.self) {
+            _ = try await ServerDiscovery(transport: Downgrading()).probe(URL(string: "https://mail.example.org")!)
+        }
+    }
 }
 
 @Suite("OAuth")
@@ -591,6 +609,18 @@ extension OAuthTests {
         // A local server on plain HTTP, as the captured metadata comes.
         let local = URL(string: "http://127.0.0.1:18890")!
         #expect(OAuthClient.trusts(try metadata(issuer: "http://127.0.0.1:18890"), from: local, answeredBy: nil))
+    }
+
+    /// A token endpoint answering with a redirect: the form (code verifier,
+    /// refresh token) is not sent on to wherever it points.
+    @Test func tokenRequestsDoNotFollowRedirects() async throws {
+        let metadata = try JSONDecoder().decode(OAuthMetadata.self, from: Fixture.data("oauth_metadata.json"))
+        let transport = MockTransport(headers: { _ in (307, Data(), ["Location": "https://elsewhere.example/token"]) })
+        await #expect(throws: OAuthError.invalidResponse) {
+            _ = try await OAuthClient(transport: transport).refresh(
+                OAuthTokens(accessToken: "a1", refreshToken: "r1", expiresAt: Date()), clientId: "c", metadata: metadata)
+        }
+        #expect(transport.requests.count == 1)
     }
 
     @Test func aRejectedRefreshMeansSigningInAgain() async throws {
@@ -1337,4 +1367,53 @@ struct MovingRowTests {
             $0.hasPrefix("mailboxIds")
         })
     }
+}
+
+extension AccountTests {
+    /// Refreshes keep reaching the keychain, however many there are; a grant
+    /// from signing in again, or signing out, is not overwritten by an old
+    /// authenticator's refresh.
+    @Test func refreshedTokensReachTheKeychainUntilAnotherGrantReplacesThem() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = AccountStore(directory: directory, secrets: InMemorySecretStore())
+        let metadata = try JSONDecoder().decode(OAuthMetadata.self, from: Fixture.data("oauth_metadata.json"))
+        let account = config(
+            "https://mail.example.org", "lin", auth: .oauth(clientId: "swc1.x", metadata: OAuthMetadataSnapshot(metadata)))
+        // A fraction of a second, as a fresh token's expiry has.
+        let first = OAuthTokens(accessToken: "a0", refreshToken: "r0", expiresAt: Date().addingTimeInterval(3000.5))
+        try store.save(account, credential: .oauth(first))
+        let counter = TokenCounter()
+        let transport = MockTransport { _ in
+            let n = counter.next()
+            return (200, Data(#"{"access_token":"a\#(n)","refresh_token":"r\#(n)","expires_in":3600}"#.utf8))
+        }
+        let authenticator = try store.authenticator(for: account, oauth: OAuthClient(transport: transport))
+        func refreshToken() throws -> String? {
+            guard case .oauth(let tokens)? = try store.credential(for: account.id) else { return nil }
+            return tokens.refreshToken
+        }
+
+        #expect(try await authenticator.recoverFromUnauthorized(rejected: "Bearer a0"))
+        #expect(try refreshToken() == "r1")
+        #expect(try await authenticator.recoverFromUnauthorized(rejected: "Bearer a1"))
+        #expect(try refreshToken() == "r2")
+
+        // Signed in again: the new grant stays.
+        let again = OAuthTokens(accessToken: "b0", refreshToken: "s0", expiresAt: Date().addingTimeInterval(3000))
+        try store.save(account, credential: .oauth(again))
+        #expect(try await authenticator.recoverFromUnauthorized(rejected: "Bearer a2"))
+        #expect(try refreshToken() == "s0")
+
+        // Signed out: nothing comes back.
+        try store.remove(account.id)
+        _ = try? await authenticator.recoverFromUnauthorized(rejected: "Bearer a3")
+        #expect(try store.credential(for: account.id) == nil)
+    }
+}
+
+private final class TokenCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = 0
+    func next() -> Int { lock.withLock { value += 1; return value } }
 }

@@ -147,6 +147,7 @@ public actor JMAPClient {
     /// The server turned the credentials down for good. Nothing more is
     /// sent with them: Stalwart bans addresses that keep failing.
     private var rejected = false
+    private var closed = false
     private var onRejected: (@Sendable () async -> Void)?
 
     public init(sessionURL: URL, authenticator: Authenticator, transport: HTTPTransport = URLSessionTransport()) {
@@ -166,6 +167,14 @@ public actor JMAPClient {
 
     public var isRejected: Bool { rejected }
 
+    /// The account is going away (signed out) or has new credentials:
+    /// nothing more is sent, and every request after this fails as
+    /// cancelled.
+    public func close() {
+        closed = true
+        onRejected = nil
+    }
+
     private func reject() async {
         guard !rejected else { return }
         rejected = true
@@ -178,6 +187,8 @@ public actor JMAPClient {
         do {
             return try await authenticator.authorizationHeader()
         } catch JMAPError.unauthorized {
+            // Closed meanwhile: its old credentials failing says nothing.
+            if closed { throw JMAPError.cancelled }
             await reject()
             throw JMAPError.unauthorized
         }
@@ -187,6 +198,8 @@ public actor JMAPClient {
         do {
             return try await authenticator.recoverFromUnauthorized(rejected: header)
         } catch JMAPError.unauthorized {
+            // Closed meanwhile: its old credentials failing says nothing.
+            if closed { throw JMAPError.cancelled }
             await reject()
             throw JMAPError.unauthorized
         }
@@ -303,20 +316,28 @@ public actor JMAPClient {
         guard let url = endpoints.eventSourceURL(types: "*", closeAfter: "no", ping: max(ping, 30)) else {
             throw JMAPError.invalidSession("会话里没有 eventSourceUrl")
         }
+        // Closed on purpose: dropped, not a failure (it is not the
+        // credentials, so nobody is asked to sign in again).
+        if closed { throw JMAPError.cancelled }
         if rejected { throw JMAPError.unauthorized }
         try checkOrigin(url)
         var request = URLRequest(url: url)
         request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
         request.timeoutInterval = TimeInterval(max(ping, 30) * 2 + 15)
         var header = try await authorizationHeader()
+        if closed { throw JMAPError.cancelled }
         request.setValue(header, forHTTPHeaderField: "Authorization")
         var (lines, response) = try await transport.lines(for: request)
+        if closed { throw JMAPError.cancelled }
         if response.statusCode == 401, try await recover(rejected: header) {
             header = try await authorizationHeader()
+            if closed { throw JMAPError.cancelled }
             request.setValue(header, forHTTPHeaderField: "Authorization")
             (lines, response) = try await transport.lines(for: request)
+            if closed { throw JMAPError.cancelled }
         }
         if response.statusCode == 401 {
+            if closed { throw JMAPError.cancelled }
             await reject()
             throw JMAPError.unauthorized
         }
@@ -379,18 +400,28 @@ public actor JMAPClient {
     private func perform(
         _ original: URLRequest, followRedirects: Bool, safeToRepeat: Bool? = nil, endsSession: Bool = true
     ) async throws -> (Data, HTTPURLResponse) {
+        // Closed on purpose: dropped, not a failure (it is not the
+        // credentials, so nobody is asked to sign in again).
+        if closed { throw JMAPError.cancelled }
         if rejected { throw JMAPError.unauthorized }
         if let url = original.url { try checkOrigin(url) }
         let repeatable = safeToRepeat ?? ((original.httpMethod ?? "GET") == "GET")
         var request = original
         var header = try await authorizationHeader()
+        // Closed while this waited (a refresh, the network): not sent, and
+        // its answer neither retried nor taken as the credentials failing.
+        if closed { throw JMAPError.cancelled }
         request.setValue(header, forHTTPHeaderField: "Authorization")
         var (data, response) = try await send(request, followRedirects: followRedirects, repeatable: repeatable)
+        // Closed while it was on its way: an answer the server gave is still
+        // returned, as a draft it created must not be saved twice; only a
+        // 401 is not acted on.
         // Only for requests whose 401 means the credentials: the management
         // API's may mean no permission, and refreshing a token for each
         // such page would rotate it for nothing.
-        if response.statusCode == 401, endsSession, try await recover(rejected: header) {
+        if response.statusCode == 401, endsSession, !closed, try await recover(rejected: header) {
             header = try await authorizationHeader()
+            if closed { throw JMAPError.cancelled }
             request.setValue(header, forHTTPHeaderField: "Authorization")
             (data, response) = try await send(request, followRedirects: followRedirects, repeatable: repeatable)
         }
@@ -403,6 +434,7 @@ public actor JMAPClient {
             // Followed unless it led to another site with the credentials.
             throw Self.offSite
         case 401:
+            if closed { throw JMAPError.cancelled }
             if endsSession { await reject() }
             throw JMAPError.unauthorized
         default:
@@ -425,6 +457,7 @@ public actor JMAPClient {
                 // connection the network already dropped: the first request
                 // on it fails although the server is fine.
                 try await Task.sleep(for: Self.retryDelays[retries])
+                if closed { throw JMAPError.cancelled }
                 retries += 1
                 continue
             } catch {

@@ -120,7 +120,9 @@ final class SignInModel {
         isWorking = true
         error = nil
         defer { isWorking = false }
-        let user = username.trimmingCharacters(in: .whitespaces).isEmpty ? email : username
+        let email = email.trimmingCharacters(in: .whitespacesAndNewlines)
+        let typed = username.trimmingCharacters(in: .whitespacesAndNewlines)
+        let user = typed.isEmpty ? email : typed
         let client = JMAPClient(
             sessionURL: found.sessionURL, authenticator: BasicAuthenticator(username: user, password: password))
         do {
@@ -145,6 +147,7 @@ final class SignInModel {
         error = nil
         defer { isWorking = false }
         let oauth = OAuthClient()
+        let email = email.trimmingCharacters(in: .whitespacesAndNewlines)
         do {
             let clientId = try await oauth.register(with: metadata)
             let pkce = PKCE.generate()
