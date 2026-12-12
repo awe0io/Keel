@@ -39,8 +39,8 @@ struct MailRootView: View {
     @State private var showsSettings = false
     @State private var showsAdmin = false
     @State private var searchRequested = false
-    /// A message for the list to open (from the widget).
-    @State private var openRequest: String?
+    /// A message from the widget the list must not hide (search, filter).
+    @State private var revealRequest: String?
 
     private var currentMailbox: String? { selectedMailbox ?? account.inbox?.id }
 
@@ -53,7 +53,7 @@ struct MailRootView: View {
             if let mailboxId = currentMailbox {
                 MessageListView(
                     account: account, mailboxId: mailboxId, selection: $selectedEmail, opened: $opened,
-                    searchRequested: $searchRequested, openRequest: $openRequest, compose: { composing = $0 }
+                    searchRequested: $searchRequested, revealRequest: $revealRequest, compose: { composing = $0 }
                 )
                 .id(mailboxId)
             } else if let error = account.connectionError {
@@ -83,6 +83,8 @@ struct MailRootView: View {
             SettingsView(account: account)
         }
         .onChange(of: selectedMailbox) {
+            // Not a message opened with it (from the widget).
+            guard opened?.mailboxId != selectedMailbox else { return }
             selectedEmail = nil
             opened = nil
         }
@@ -109,9 +111,13 @@ struct MailRootView: View {
                 showsAdmin = false
                 try? await Task.sleep(for: .milliseconds(400))
             }
+            // Not over a sheet left open (composer, signing in): it would not
+            // show, and the composer's message stays.
+            if link == .compose || link == .newTempAddress, composing != nil || Presentation.showsSheet {
+                return
+            }
             switch link {
             case .compose:
-                guard composing == nil else { return }
                 composing = ComposeRequest(title: "新邮件", message: account.newMessage())
             case .search:
                 showInbox()
@@ -139,14 +145,17 @@ struct MailRootView: View {
     }
 
     /// A message from the widget: it lists the inbox's first page, so it is
-    /// there unless it went since. Then the inbox opens instead. The list
-    /// opens it, clearing a search or filter that would hide it.
+    /// there unless it went since. Then the inbox opens instead. Opened
+    /// here, not by the list, which iPhone may not show on the way; the
+    /// list only drops a search or filter that would hide it.
     private func open(_ id: String) {
         guard let inbox = account.inbox?.id,
-            account.page(inbox)?.emails.contains(where: { $0.id == id }) == true
+            let email = account.page(inbox)?.emails.first(where: { $0.id == id })
         else { return showInbox() }
-        if selectedMailbox != inbox { selectedMailbox = inbox }
-        openRequest = id
+        revealRequest = id
+        opened = OpenedEmail(email: email, mailboxId: inbox)
+        selectedEmail = id
+        selectedMailbox = inbox
         compactColumn = .detail
     }
 }
@@ -266,8 +275,10 @@ struct AccountRootView: View {
         let actions = AppActions.shared
         guard let link = actions.pending, link.account == nil || link.account == account.config.id else { return }
         actions.pending = nil
+        // Already showing the addresses: make one there.
+        if link == .newTempAddress, showsTempMail { return makeTempAddress() }
         Task {
-            if link != .newTempAddress, showsTempMail {
+            if showsTempMail {
                 showsTempMail = false
                 try? await Task.sleep(for: .milliseconds(400))
             }

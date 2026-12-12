@@ -120,3 +120,21 @@ enum WidgetBridge {
         }
     }
 }
+
+@MainActor
+enum Presentation {
+    /// Something is presented over the active window: a sheet that a link
+    /// can't close (the composer, signing in) and that would block another.
+    static var showsSheet: Bool {
+        UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .filter { $0.activationState == .foregroundActive }
+            .flatMap(\.windows)
+            .contains { window in
+                guard window.isKeyWindow, let presented = window.rootViewController?.presentedViewController
+                else { return false }
+                // One just closed to make way doesn't count.
+                return !presented.isBeingDismissed
+            }
+    }
+}
