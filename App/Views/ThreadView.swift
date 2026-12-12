@@ -420,10 +420,17 @@ final class RenderCache {
     init() { cache.countLimit = 50 }
 
     func rendered(_ email: Email, account: UUID, allowRemoteContent: Bool) -> RenderedMessage {
-        let key = "\(account.uuidString)|\(email.id)|\(allowRemoteContent)" as NSString
+        // How much of the body is in hand too: a page rendered from the
+        // preview or a cut-off body is not kept once the whole one comes.
+        let values = email.bodyValues ?? [:]
+        let body = "\(values.count)\(values.values.contains(where: \.isTruncated) ? "t" : "")"
+        let key = "\(account.uuidString)|\(email.id)|\(body)|\(allowRemoteContent)" as NSString
         if let hit = cache.object(forKey: key) { return hit.value }
         let value = MessageRenderer.render(email, allowRemoteContent: allowRemoteContent)
         cache.setObject(Box(value), forKey: key)
         return value
     }
+
+    /// Signed out: the pages and their parts' ids leave memory too.
+    func removeAll() { cache.removeAllObjects() }
 }

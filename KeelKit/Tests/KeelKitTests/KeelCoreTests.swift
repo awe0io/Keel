@@ -168,6 +168,31 @@ struct MessageRendererTests {
         #expect(!MessageRenderer.sanitize(#"<style>p { background: url(javascript:x) }</style>"#).contains("javascript"))
     }
 
+    /// Inside `<svg>` a title, a style or CDATA holds markup, not text:
+    /// nothing in them gets through as a tag.
+    @Test func foreignContentHidesNoMarkup() {
+        let cases = [
+            #"<svg><title><img src=x onerror=alert(1)><iframe src=https://evil.example></iframe></title></svg>"#,
+            #"<svg><style><img src=x onerror=alert(1)><a href="javascript:alert(1)">x</a></style></svg>"#,
+            #"<svg><plaintext><p><img src=x onerror=alert(1)><iframe src=https://evil.example></iframe>"#,
+            #"<svg><![CDATA[><a title="]]><p><img src=x onerror=alert(1)><iframe src=x></iframe>"></a></svg>"#,
+            #"<![CDATA[><img src=x onerror=alert(1)>]]>"#,
+        ]
+        for html in cases {
+            let clean = MessageRenderer.sanitize(html).lowercased()
+            #expect(clean.range(of: #"<[a-z][^>]*(onerror|javascript:)"#, options: .regularExpression) == nil, "\(html)")
+            #expect(!clean.contains("<iframe") && !clean.contains("<plaintext"), "\(html)")
+        }
+        // Text in a title still reads as written.
+        #expect(MessageRenderer.sanitize("<title>a < b</title>") == "<title>a &lt; b</title>")
+    }
+
+    /// A highlighter's style sheet naming the language stays.
+    @Test func keepsAStyleThatOnlyNamesJavaScript() {
+        let css = "<style>.language-javascript:before { content: \"JS\" } /* JavaScript: */</style>"
+        #expect(MessageRenderer.sanitize(css) == css)
+    }
+
     @Test func showsANestingTooDeepAsText() {
         let deep = String(repeating: "<scr", count: 12) + "<script></script>" + String(repeating: "ipt>", count: 12)
         let clean = MessageRenderer.sanitize(deep)
@@ -218,6 +243,32 @@ struct MessageRendererTests {
         #expect(rendered.html.contains("keel-blob://blob/B1?"))
         #expect(rendered.html.contains("keel-blob://blob/B10?"))
         #expect(rendered.html.contains("keel-blob://blob/BL?"))
+        #expect(!rendered.html.lowercased().contains("cid:"))
+        #expect(rendered.attachments.isEmpty)
+    }
+
+    /// Percent-encoded (RFC 2392), closing an unquoted `<img/>`, with
+    /// "&amp;", and an image in the body itself (multipart/mixed) that the
+    /// HTML shows: each shown once, where the HTML puts it.
+    @Test func replacesCidsHoweverTheyAreWritten() {
+        var email = Email(id: "e", threadId: "t", mailboxIds: [:], receivedAt: Date())
+        email.htmlBody = [
+            EmailBodyPart(partId: "1", type: "text/html"),
+            EmailBodyPart(partId: "2", blobId: "BI", type: "image/png", cid: "<inline@x>"),
+        ]
+        email.bodyValues = [
+            "1": EmailBodyValue(
+                value: #"<img src="cid:logo%40example.com"><img src=cid:img1/><img src="cid:a&amp;b"><img src="cid:inline@x">"#)
+        ]
+        email.attachments = [
+            EmailBodyPart(partId: "3", blobId: "BL", type: "image/png", cid: "<logo@example.com>"),
+            EmailBodyPart(partId: "4", blobId: "B1", type: "image/png", cid: "img1"),
+            EmailBodyPart(partId: "5", blobId: "BA", type: "image/png", cid: "a&b"),
+        ]
+        let rendered = MessageRenderer.render(email, allowRemoteContent: false)
+        for blob in ["BL", "B1", "BA", "BI"] {
+            #expect(rendered.html.components(separatedBy: "keel-blob://blob/\(blob)?").count == 2, "\(blob)")
+        }
         #expect(!rendered.html.lowercased().contains("cid:"))
         #expect(rendered.attachments.isEmpty)
     }

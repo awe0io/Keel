@@ -95,6 +95,7 @@ final class AppModel {
         try? FileManager.default.removeItem(at: account.filesDirectory)
         // Attachments and inline images fetched with its credentials.
         URLCache.shared.removeAllCachedResponses()
+        RenderCache.shared.removeAll()
         accounts.removeAll { $0 === account }
         if currentId == account.config.id {
             currentId = accounts.first?.config.id
