@@ -439,6 +439,7 @@ final class AccountModel {
             reloadAfterLoading.remove(mailboxId)
             let loaded = pages[mailboxId]?.emails.count ?? 0
             let read = holds.beginRead()
+            defer { holds.endRead(read) }
             do {
                 let fetched = try await service.emails(in: mailboxId, limit: max(50, min(loaded, 200)))
                 pages[mailboxId] = withoutPending(holds.finish(fetched, in: mailboxId, read: read), in: mailboxId)
@@ -458,6 +459,7 @@ final class AccountModel {
         loading.insert(mailboxId)
         defer { loading.remove(mailboxId) }
         let read = holds.beginRead()
+        defer { holds.endRead(read) }
         do {
             let fetched = try await service.emails(in: mailboxId, position: current.emails.count)
             let next = withoutPending(holds.finish(fetched, in: mailboxId, read: read), in: mailboxId)
@@ -561,6 +563,7 @@ final class AccountModel {
     ) async throws -> EmailPage {
         if let service {
             let read = holds.beginRead()
+            defer { holds.endRead(read) }
             do {
                 let found = try await service.emails(in: mailboxId, filter: filter, position: position, limit: limit)
                 return withoutPending(holds.filter(found, in: mailboxId, read: read), in: mailboxId)
