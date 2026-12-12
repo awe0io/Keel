@@ -229,6 +229,30 @@ public actor MailService {
         return try await requireMailbox(.archive)
     }
 
+    /// The folder the temporary addresses' mail goes to, so it stays out
+    /// of the inbox: a top-level one of that name, made on first use.
+    public func temporaryMailbox() async throws -> Mailbox {
+        func find() -> Mailbox? {
+            mailboxes.values.first { $0.role == nil && $0.parentId == nil && $0.name == TempMail.folderName }
+        }
+        if let found = find() { return found }
+        _ = try await fetchMailboxes()
+        if let found = find() { return found }
+        var builder = RequestBuilder()
+        let set = builder.call(
+            "Mailbox/set",
+            [
+                "accountId": .string(accountId),
+                "create": ["temporary": ["name": .string(TempMail.folderName), "parentId": nil]],
+            ],
+            as: SetResponse.self)
+        let response = try await client.send(builder).get(set)
+        if let error = response.notCreated?["temporary"] { throw MailError.rejected(error) }
+        _ = try await fetchMailboxes()
+        if let found = find() { return found }
+        throw MailError.missingMailbox(TempMail.folderName)
+    }
+
     // MARK: Listing
 
     /// A page of a mailbox, newest first, one row per thread.

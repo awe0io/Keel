@@ -87,8 +87,14 @@ final class TempMailStore {
             account.noteHiddenAddresses(all)
             // Expired over an hour ago: nothing will arrive, and each one
             // counts against the server's limit. Only Keel's own.
-            let stale = (try? await service.clearExpiredTemporaryAddresses(
-                among: all, before: Date().addingTimeInterval(-3600))) ?? []
+            // Their mail goes to the trash first: once an address is gone
+            // nothing finds its mail again, so it waits for the next look
+            // when that fails.
+            let cutoff = Date().addingTimeInterval(-3600)
+            let due = all.filter { TempMail.isOurs($0) && ($0.expiresAt ?? cutoff) < cutoff }
+            var tidied: [MaskedEmail] = []
+            if !due.isEmpty, (try? await trashMail(of: due)) != nil { tidied = due }
+            let stale = (try? await service.clearExpiredTemporaryAddresses(among: tidied, before: cutoff)) ?? []
             // Switched off elsewhere: it takes no mail, so it is not offered.
             let fetched = all.filter {
                 TempMail.isOurs($0) && $0.enable && !stale.contains($0.id) && !discarded.contains($0.id)
@@ -212,16 +218,35 @@ final class TempMailStore {
             addresses?.removeAll { $0.id == address.id }
         }
         Task {
+            var switchedOff = false
             do {
+                // Switched off first, so nothing more arrives; then its mail
+                // goes to the trash, all of it, not only what this list has
+                // fetched: once it is gone nothing finds that mail again.
+                if address.enable {
+                    try await service.setMaskedEmail(address.id, enabled: false)
+                    switchedOff = true
+                }
+                try await trashMail(of: [address])
                 try await service.destroyMaskedEmail(address.id)
+                await loadMail(full: true)
             } catch {
-                // Still there: show it again, and why.
+                // Still there: show it again, as it was, and why.
+                if switchedOff { try? await service.setMaskedEmail(address.id, enabled: true) }
                 account.noteFailure(error)
                 discarded.remove(address.id)
                 await load()
                 self.error = MaskedText.message(for: error)
             }
         }
+    }
+
+    /// All the mail sent to these addresses, to the trash.
+    private func trashMail(of addresses: [MaskedEmail]) async throws {
+        let since = addresses.map { $0.createdAt ?? ($0.expiresAt ?? Date()).addingTimeInterval(-86_400) }.min()
+        guard let since else { return }
+        let theirs = try await account.emails(to: addresses.map(\.email), since: since, scanning: .max)
+        try await account.trashMail(theirs)
     }
 
     func copy(_ text: String, isCode: Bool = false) {
@@ -242,14 +267,10 @@ final class TempMailStore {
 /// with its time left and the newest code sent to it.
 struct TempMailView: View {
     let account: AccountModel
-    @State private var store: TempMailStore
+    /// Made by the tabs, which keep it going (see `AppTabsView`).
+    let store: TempMailStore
     /// The address's page (and a message over it) pushed on the list.
     @State private var path = NavigationPath()
-
-    init(account: AccountModel) {
-        self.account = account
-        _store = State(initialValue: TempMailStore(account: account))
-    }
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -259,29 +280,6 @@ struct TempMailView: View {
             .navigationTitle("临时邮箱")
         }
         .hidesTabBarWhenCompact(pushed: !path.isEmpty)
-        // Here rather than on the list, so the polling goes on while an
-        // address's page is open on top of it.
-        .task(id: account.service != nil && account.features.management) {
-            guard account.service != nil, account.features.management else { return }
-            await store.load()
-            await store.loadMail(full: true)
-            var ticks = 0
-            while !Task.isCancelled, !account.needsSignIn {
-                try? await Task.sleep(for: .seconds(15))
-                if Task.isCancelled { return }
-                ticks += 1
-                store.bumpTick()
-                // Pushes say when mail changes; this covers the moments
-                // without them. Nothing to wait for once all have expired.
-                if !store.live.isEmpty { await store.loadMail(full: false) }
-                // Another device may have made or dropped some.
-                if ticks % 4 == 0 { await store.load() }
-            }
-        }
-        .onChange(of: account.mailChanges) {
-            // Something moved or went: look at all of it again.
-            Task { await store.loadMail(full: true) }
-        }
     }
 }
 
