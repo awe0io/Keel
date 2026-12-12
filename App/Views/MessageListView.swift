@@ -326,7 +326,12 @@ struct MessageListView: View {
         if isFiltering, filtered == nil, results == nil {
             ProgressView()
                 .allowsHitTesting(false)
-        } else if rows.isEmpty, pending.isEmpty, !account.isLoading(mailboxId), !isSearching, !isFiltering {
+        } else if rows.isEmpty, pending.isEmpty, !account.isLoading(mailboxId) || account.page(mailboxId) != nil,
+            !isSearching || results != nil, !isFiltering || filtered != nil
+        {
+            // Not while refreshing what is already shown (pull to refresh):
+            // the empty state went away for the moment it loaded and came
+            // back, a flash. Only while nothing has loaded yet.
             if results != nil {
                 EmptyState(title: "没有找到", systemImage: "magnifyingglass", detail: "换个关键词试试。")
             } else if filter != .all, filtered != nil {
@@ -790,37 +795,41 @@ private struct FilterBar: View {
     }
 
     private func chip(_ item: MailFilter, isSelected: Bool) -> some View {
-        Button {
+        let choose = {
             Feedback.selection()
             pick(isSelected && item != .all ? .all : item)
-        } label: {
-            HStack(spacing: 5) {
-                if let symbol = item.symbol {
-                    Image(systemName: symbol)
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(isSelected ? Color.white : item.color)
-                }
-                // One weight selected or not: a bolder one widened the chip
-                // after the glass had set off for it.
-                Text(item.title)
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(isSelected ? Color.white : .primary)
-            }
-            // The glass container proposes less than the label needs, which
-            // cut “未读” down to “…”.
-            .fixedSize()
-            .padding(.horizontal, 14)
-            .frame(minHeight: 34)
-            .chipGlass(selected: isSelected)
-            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.row)) } action: { frame in
-                frames[item] = frame
-            }
-            .padding(.vertical, 5)
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        return HStack(spacing: 5) {
+            if let symbol = item.symbol {
+                Image(systemName: symbol)
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(isSelected ? Color.white : item.color)
+            }
+            // One weight selected or not: a bolder one widened the chip
+            // after the glass had set off for it.
+            Text(item.title)
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(isSelected ? Color.white : .primary)
+        }
+        // The glass container proposes less than the label needs, which
+        // cut “未读” down to “…”.
+        .fixedSize()
+        .padding(.horizontal, 14)
+        .frame(minHeight: 34)
+        .chipGlass(selected: isSelected)
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.row)) } action: { frame in
+            frames[item] = frame
+        }
+        .padding(.vertical, 5)
+        .contentShape(Rectangle())
+        // A tap, not a Button: in the list row a Button picked the filter
+        // while a finger still held it (the user). A tap only counts when
+        // the finger lifts; the glass still swells under it.
+        .onTapGesture(perform: choose)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+        .accessibilityAction(choose)
         .accessibilityIdentifier("filter-\(item.rawValue)")
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 
