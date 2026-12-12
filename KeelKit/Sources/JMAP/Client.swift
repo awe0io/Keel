@@ -187,6 +187,8 @@ public actor JMAPClient {
         do {
             return try await authenticator.authorizationHeader()
         } catch JMAPError.unauthorized {
+            // Closed meanwhile: its old credentials failing says nothing.
+            if closed { throw JMAPError.cancelled }
             await reject()
             throw JMAPError.unauthorized
         }
@@ -196,6 +198,8 @@ public actor JMAPClient {
         do {
             return try await authenticator.recoverFromUnauthorized(rejected: header)
         } catch JMAPError.unauthorized {
+            // Closed meanwhile: its old credentials failing says nothing.
+            if closed { throw JMAPError.cancelled }
             await reject()
             throw JMAPError.unauthorized
         }
@@ -424,6 +428,7 @@ public actor JMAPClient {
             // Followed unless it led to another site with the credentials.
             throw Self.offSite
         case 401:
+            if closed { throw JMAPError.cancelled }
             if endsSession { await reject() }
             throw JMAPError.unauthorized
         default:
@@ -446,6 +451,7 @@ public actor JMAPClient {
                 // connection the network already dropped: the first request
                 // on it fails although the server is fine.
                 try await Task.sleep(for: Self.retryDelays[retries])
+                if closed { throw JMAPError.cancelled }
                 retries += 1
                 continue
             } catch {
