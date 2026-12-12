@@ -239,7 +239,7 @@ final class TempMailStore {
     private func trashMail(of addresses: [MaskedEmail]) async throws {
         let since = addresses.map { $0.createdAt ?? ($0.expiresAt ?? Date()).addingTimeInterval(-86_400) }.min()
         guard let since else { return }
-        let theirs = try await account.emails(to: addresses.map(\.email), since: since)
+        let theirs = try await account.emails(to: addresses.map(\.email), since: since, scanning: .max)
         try await account.trashMail(theirs)
     }
 

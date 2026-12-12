@@ -484,14 +484,17 @@ final class AccountModel {
     /// received since is read page by page (up to 500) and matched here: a
     /// code can arrive after plenty of other mail. Not what is in the trash:
     /// deleted from there, it is gone from here too.
-    func emails(to addresses: [String], since date: Date) async throws -> [Email] {
+    /// `scanning`: how many of the newest mails since `date` are looked
+    /// through. The list shows what the first 500 hold; clearing an
+    /// address away looks through all of them, or its older mail would stay.
+    func emails(to addresses: [String], since date: Date, scanning: Int = 500) async throws -> [Email] {
         guard let service, !needsSignIn else { throw NotConnected() }
         let trash = mailbox(role: .trash)?.id
         var found: [Email] = []
         var position = 0
         let pageSize = 100
         do {
-            while position < 500 {
+            while position < scanning {
                 // A minute's grace for the server's clock and this one disagreeing.
                 let page = try await service.emails(
                     receivedSince: date.addingTimeInterval(-60), position: position, limit: pageSize)
