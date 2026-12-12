@@ -312,18 +312,20 @@ final class TempMailStore {
 
 // MARK: - List
 
-/// The "+" makes a random address and copies it; each row is one address
-/// with its time left and the newest code sent to it. Shown in a sheet
-/// from the mailboxes.
+/// The "+" makes a random address and copies it. Each address is a group:
+/// its time left, then the newest mail sent to it with the code at the end,
+/// one tap to read and one to copy. Shown in a sheet from the mailboxes.
 struct TempMailView: View {
     let account: AccountModel
     /// Kept going by `AccountRootView`, sheet open or not.
     let store: TempMailStore
+    /// An address's page, and a message over the list or the page.
+    @State private var path = NavigationPath()
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             ManagementGate(account: account, feature: "临时邮箱", systemImage: "timer") { _ in
-                TempMailList(store: store)
+                TempMailList(store: store, path: $path)
             }
             .navigationTitle("临时邮箱")
             .navigationBarTitleDisplayMode(.inline)
@@ -486,11 +488,22 @@ struct CodeBanner: View {
     }
 }
 
+/// A page pushed on the temporary addresses: one address, or a message
+/// sent to one. The message itself, not its id, so a refresh that drops it
+/// (moved to the trash) doesn't blank the open page.
+private enum TempRoute: Hashable {
+    case address(String)
+    case mail(Email)
+}
+
 private struct TempMailList: View {
     let store: TempMailStore
+    @Binding var path: NavigationPath
     @AppStorage(TempLifetime.storageKey) private var minutes = TempLifetime.standard.rawValue
+    @State private var composing: ComposeRequest?
 
     private var lifetime: TempLifetime { TempLifetime(rawValue: minutes) ?? .standard }
+    private var account: AccountModel { store.account }
 
     var body: some View {
         let _ = store.tick
@@ -503,11 +516,17 @@ private struct TempMailList: View {
                         .listRowBackground(Color.red.opacity(0.12))
                 }
             }
-            if !live.isEmpty {
+            ForEach(live) { address in
                 Section {
-                    ForEach(live) { TempAddressRow(store: store, address: $0) }
+                    TempAddressRow(store: store, address: address)
+                    // The newest few; the address's page has them all.
+                    ForEach(store.mails(for: address).prefix(3), id: \.id) { mail in
+                        TempMailRow(store: store, mail: mail)
+                    }
                 } footer: {
-                    Text("轻点看收到的邮件，行尾的验证码点一下就拷贝。到期后发到那里的邮件会被退回。")
+                    if address.id == live.last?.id {
+                        Text("到期后发到这些地址的邮件会被退回。")
+                    }
                 }
             }
             if !expired.isEmpty {
@@ -556,9 +575,31 @@ private struct TempMailList: View {
                 empty
             }
         }
-        .navigationDestination(for: TempAddressRoute.self) { route in
-            TempAddressPage(store: store, id: route.id)
+        // For the whole stack: the address's page opens its mail through
+        // these too.
+        .navigationDestination(for: TempRoute.self) { route in
+            switch route {
+            case .address(let id):
+                TempAddressPage(store: store, id: id)
+            case .mail(let mail):
+                ThreadView(
+                    account: account, email: mail,
+                    mailboxId: account.home(of: mail) ?? account.inbox?.id ?? "",
+                    compose: { composing = $0 },
+                    close: { if !path.isEmpty { path.removeLast() } })
+            }
         }
+        .sheet(item: $composing) { request in
+            ComposeView(account: account, request: request)
+        }
+        // Archive or delete in the reader closes it: undo from here, as
+        // from the mail list.
+        .safeAreaInset(edge: .bottom) {
+            if let undo = account.undo {
+                UndoBar(title: undo.title) { account.performUndo() }
+            }
+        }
+        .animation(Motion.standard, value: account.undo?.id)
         .refreshable {
             await store.load()
             await store.loadMail(full: true)
@@ -592,36 +633,29 @@ private struct TempMailList: View {
     }
 }
 
-private struct TempAddressRoute: Hashable {
-    let id: String
-}
-
-/// The address, its time left, and at the end the newest code (tap to
-/// copy) or, before one comes, a copy button for the address.
+/// The address, its time left, and a copy button at the end. Its mail is
+/// listed under it, each code at the end of its own row.
 private struct TempAddressRow: View {
     let store: TempMailStore
     let address: MaskedEmail
 
     var body: some View {
         let code = store.latestCode(for: address)
-        let count = store.mails(for: address).count
         let isExpired = address.isExpired()
-        NavigationLink(value: TempAddressRoute(id: address.id)) {
+        NavigationLink(value: TempRoute.address(address.id)) {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(address.email)
                         .foregroundStyle(isExpired ? Color.secondary : Color.primary)
                         .lineLimit(1)
                         .truncationMode(.middle)
-                    status(count: count, isExpired: isExpired)
+                    TempStatusLine(store: store, address: address)
+                        .font(.footnote)
                 }
                 Spacer(minLength: 0)
                 // VoiceOver reads the row as one: the code is in its value,
                 // copying in its actions.
-                if let code, !isExpired {
-                    CodeChip(store: store, code: code)
-                        .accessibilityHidden(true)
-                } else if !isExpired {
+                if !isExpired {
                     CopyIconButton(store: store, text: address.email, label: "拷贝地址")
                         .accessibilityHidden(true)
                 }
@@ -656,14 +690,22 @@ private struct TempAddressRow: View {
             if let code { store.copy(code, isCode: true) }
         }
     }
+}
 
-    /// "还剩 14 分钟 · 等邮件中". Redrawn with the store's tick (every 15
-    /// seconds), not every second: a list of ticking rows keeps VoiceOver
-    /// and the system busy for nothing. The address's page counts seconds.
-    private func status(count: Int, isExpired: Bool) -> some View {
+/// "还剩 14 分钟 · 等邮件中", or "已拷贝" for a moment. Redrawn with the
+/// store's tick (every 15 seconds), not every second: a list of ticking
+/// rows keeps VoiceOver and the system busy for nothing. The address's
+/// page counts seconds.
+private struct TempStatusLine: View {
+    let store: TempMailStore
+    let address: MaskedEmail
+
+    var body: some View {
         let _ = store.tick
+        let count = store.mails(for: address).count
+        let isExpired = address.isExpired()
         let mail = count == 0 ? (isExpired ? "没有收到邮件" : "等邮件中") : "\(count) 封邮件"
-        return Group {
+        Group {
             if store.copied == address.email {
                 Text("已拷贝").foregroundStyle(Color.accentColor)
             } else if let expiresAt = address.expiresAt, !isExpired {
@@ -674,9 +716,45 @@ private struct TempAddressRow: View {
                 Text(mail).foregroundStyle(.secondary)
             }
         }
-        .font(.footnote)
         .monospacedDigit()
         .lineLimit(1)
+    }
+}
+
+/// A message sent to an address: who, what, and its code at the end.
+/// Tap to read; the code copies on its own.
+private struct TempMailRow: View {
+    let store: TempMailStore
+    let mail: Email
+
+    var body: some View {
+        let code = store.code(in: mail)
+        NavigationLink(value: TempRoute.mail(mail)) {
+            HStack(alignment: .center, spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack {
+                        Text(mail.from?.first?.displayName ?? "未知发件人")
+                            .font(.subheadline.weight(mail.isSeen ? .regular : .semibold))
+                            .lineLimit(1)
+                        Spacer()
+                        Text(MailDateFormatter.listString(for: mail.receivedAt))
+                            .font(.footnote)
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                    }
+                    Text(mail.subject?.isEmpty == false ? mail.subject! : "无主题")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                if let code {
+                    CodeChip(store: store, code: code)
+                }
+            }
+        }
+        .accessibilityAction(named: code.map { "拷贝验证码 \($0)" } ?? "拷贝验证码") {
+            if let code { store.copy(code, isCode: true) }
+        }
     }
 }
 
@@ -729,16 +807,12 @@ private struct CopyIconButton: View {
 
 // MARK: - One address
 
-/// One address: the whole of it, its time left, and the mail sent to it.
+/// One address: the whole of it, its time left, and all the mail sent to
+/// it. A message opens through the list's destinations.
 private struct TempAddressPage: View {
     let store: TempMailStore
     let id: String
     @Environment(\.dismiss) private var dismiss
-    @State private var reading: String?
-    /// The email open in the reader, kept apart from the list: a refresh
-    /// that drops it (moved to the trash) doesn't blank the open page.
-    @State private var opened: Email?
-    @State private var composing: ComposeRequest?
 
     private var account: AccountModel { store.account }
 
@@ -775,11 +849,11 @@ private struct TempAddressPage: View {
                             .foregroundStyle(.secondary)
                     }
                 } else {
-                    ForEach(mails, id: \.id) { mailRow($0) }
+                    ForEach(mails, id: \.id) { TempMailRow(store: store, mail: $0) }
                 }
             }
         }
-        .navigationTitle(String(address.email.prefix { $0 != "." && $0 != "@" }))
+        .navigationTitle(TempMail.shortName(of: address))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -801,26 +875,13 @@ private struct TempAddressPage: View {
             }
         }
         .refreshable { await store.loadMail(full: true) }
-        .navigationDestination(item: $reading) { _ in
-            if let mail = opened {
-                ThreadView(
-                    account: account, email: mail,
-                    mailboxId: account.home(of: mail) ?? account.inbox?.id ?? "",
-                    compose: { composing = $0 },
-                    close: { reading = nil })
-            }
-        }
-        // Archive or delete in the reader closes it: undo from here, as
-        // from the mail list.
+        // Archive or delete in the reader comes back here: undo from here.
         .safeAreaInset(edge: .bottom) {
             if let undo = account.undo {
                 UndoBar(title: undo.title) { account.performUndo() }
             }
         }
         .animation(Motion.standard, value: account.undo?.id)
-        .sheet(item: $composing) { request in
-            ComposeView(account: account, request: request)
-        }
     }
 
     private func countdown(_ address: MaskedEmail) -> some View {
@@ -851,44 +912,11 @@ private struct TempAddressPage: View {
             }
         }
     }
+}
 
-    private func mailRow(_ mail: Email) -> some View {
-        let code = store.code(in: mail)
-        return Button {
-            opened = mail
-            reading = mail.id
-        } label: {
-            HStack(alignment: .center, spacing: 12) {
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack {
-                        Text(mail.from?.first?.displayName ?? "未知发件人")
-                            .font(.body.weight(mail.isSeen ? .regular : .semibold))
-                            .lineLimit(1)
-                        Spacer()
-                        Text(MailDateFormatter.listString(for: mail.receivedAt))
-                            .font(.subheadline)
-                            .monospacedDigit()
-                            .foregroundStyle(.secondary)
-                    }
-                    Text(mail.subject?.isEmpty == false ? mail.subject! : "无主题")
-                        .font(.subheadline)
-                        .lineLimit(1)
-                    if code == nil, let preview = mail.preview, !preview.isEmpty {
-                        Text(preview)
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(2)
-                    }
-                }
-                if let code {
-                    CodeChip(store: store, code: code)
-                }
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityAction(named: code.map { "拷贝验证码 \($0)" } ?? "打开") {
-            if let code { store.copy(code, isCode: true) }
-        }
+extension TempMail {
+    /// "calm_otter27": the random name before the server's string.
+    static func shortName(of address: MaskedEmail) -> String {
+        String(address.email.prefix { $0 != "." && $0 != "@" })
     }
 }
