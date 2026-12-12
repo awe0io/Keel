@@ -448,6 +448,21 @@ struct MessageListView: View {
             } else {
                 pinnedRow = nil
             }
+            // Opened from the cached matches before this came back: reading
+            // it may have marked it read and so out of “未读”, which closed
+            // the reader. It came from the mailbox's own page, so it is still
+            // there: keep it pinned like a message opened from the results.
+            if pinnedRow == nil, let selectedId = selection,
+                !found.emails.contains(where: { $0.id == selectedId }),
+                let previewRow = cachedMatches?.first(where: { $0.id == selectedId }),
+                !account.pendingDestroyThreads.contains(previewRow.threadId)
+            {
+                var kept = previewRow
+                if let updated = account.page(mailboxId)?.emails.first(where: { $0.id == kept.id }) {
+                    kept.keywords = updated.keywords
+                }
+                pinnedRow = kept
+            }
             filtered = found
             cachedMatches = nil
         } catch {
