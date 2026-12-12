@@ -55,34 +55,16 @@ extension View {
         }
     }
 
-    /// A filter chip: Liquid Glass, filled with the filter's own colour
-    /// while selected. The coloured glass carries one id across the row,
-    /// so picking another chip moves that glass over to it (stretching
-    /// through the ones between, its colour turning on the way) instead of
-    /// switching colours in place. Without `morphs` (Reduce Motion) each
-    /// chip keeps its own glass and only the colour fades.
+    /// A filter chip's own glass. The selected chip has none: the coloured
+    /// glass sliding under the row (`FilterIndicator`) is its glass.
     @ViewBuilder
-    func chipGlass(
-        selected: Bool, color: Color, id: String, in namespace: Namespace.ID, morphs: Bool
-    ) -> some View {
+    func chipGlass(selected: Bool) -> some View {
         if #available(iOS 26.0, *) {
-            self.glassEffect(
-                selected ? .regular.tint(color).interactive() : .regular.interactive(),
-                in: Capsule()
-            )
-            .glassEffectID(selected && morphs ? "selected-chip" : id, in: namespace)
+            self.glassEffect(selected ? .identity : .regular.interactive(), in: Capsule())
+        } else if selected {
+            self
         } else {
-            self.background {
-                if selected && morphs {
-                    Capsule().fill(color)
-                        .matchedGeometryEffect(id: "selected-chip", in: namespace)
-                } else if selected {
-                    Capsule().fill(color)
-                        .transition(.opacity)
-                } else {
-                    Capsule().fill(.ultraThinMaterial)
-                }
-            }
+            self.background(.ultraThinMaterial, in: Capsule())
         }
     }
 

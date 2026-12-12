@@ -742,6 +742,9 @@ extension MailFilter {
 }
 
 /// Edge-to-edge horizontal filter capsules at the top of a mailbox list.
+/// The selected one sits on a piece of glass in the filter's colour, which
+/// slides along the row to the chip picked next (one view moving, so it
+/// reads as a slide, not a fade), merging with the chips it passes.
 private struct FilterBar: View {
     let selected: MailFilter
     let pick: (MailFilter) -> Void
@@ -749,17 +752,32 @@ private struct FilterBar: View {
     /// animation, so the glass slides over and the list doesn't animate
     /// along.
     @State private var shown: MailFilter?
-    @Namespace private var glass
+    /// Where each chip is in the row, for the glass to slide to.
+    @State private var frames: [MailFilter: CGRect] = [:]
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private static let row = "filter-row"
 
     var body: some View {
+        let current = shown ?? selected
         ScrollView(.horizontal, showsIndicators: false) {
             GlassGroup {
                 HStack(spacing: 8) {
                     ForEach(MailFilter.allCases, id: \.self) { item in
-                        chip(item, isSelected: (shown ?? selected) == item)
+                        chip(item, isSelected: current == item)
                     }
                 }
+                .background(alignment: .topLeading) {
+                    if let frame = frames[current] {
+                        FilterIndicator(color: current.color)
+                            .frame(width: frame.width, height: frame.height)
+                            .offset(x: frame.minX, y: frame.minY)
+                            // Reduce Motion: a new one fades in where the
+                            // old one fades out, nothing moves.
+                            .id(reduceMotion ? current.rawValue : "indicator")
+                            .transition(.opacity)
+                    }
+                }
+                .coordinateSpace(.named(Self.row))
             }
         }
         .contentMargins(.horizontal, 16, for: .scrollContent)
@@ -782,8 +800,10 @@ private struct FilterBar: View {
                         .font(.footnote.weight(.semibold))
                         .foregroundStyle(isSelected ? Color.white : item.color)
                 }
+                // One weight selected or not: a bolder one widened the chip
+                // after the glass had set off for it.
                 Text(item.title)
-                    .font(.subheadline.weight(isSelected ? .semibold : .regular))
+                    .font(.subheadline.weight(.medium))
                     .foregroundStyle(isSelected ? Color.white : .primary)
             }
             // The glass container proposes less than the label needs, which
@@ -791,13 +811,29 @@ private struct FilterBar: View {
             .fixedSize()
             .padding(.horizontal, 14)
             .frame(minHeight: 34)
-            .chipGlass(selected: isSelected, color: item.color, id: item.rawValue, in: glass, morphs: !reduceMotion)
+            .chipGlass(selected: isSelected)
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.row)) } action: { frame in
+                frames[item] = frame
+            }
             .padding(.vertical, 5)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("filter-\(item.rawValue)")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+
+/// The selected filter's glass, in its colour.
+private struct FilterIndicator: View {
+    let color: Color
+
+    var body: some View {
+        if #available(iOS 26.0, *) {
+            Color.clear.glassEffect(.regular.tint(color), in: Capsule())
+        } else {
+            Capsule().fill(color)
+        }
     }
 }
 
