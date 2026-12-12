@@ -294,7 +294,10 @@ private struct MessageView: View {
             VStack(alignment: .leading, spacing: 2) {
                 if !to.isEmpty { addressLine("收件人", to) }
                 if !cc.isEmpty { addressLine("抄送", cc) }
-                Text(MailDateFormatter.detailString(for: email.sentAt ?? email.receivedAt))
+                // The time it arrived, as the list and the header show: the
+                // Date the sender wrote can be minutes or hours off (a draft
+                // started earlier, a wrong clock).
+                Text(MailDateFormatter.detailString(for: email.receivedAt))
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
