@@ -128,7 +128,10 @@ test("REST: make an address, get the code, read the mail, discard it", { skip },
   assert.equal(read.body.address, address.email);
   assert.match(read.body.html, /K7M2QX/);
   const newest = await api("GET", `/v1/addresses/${address.id}/code?since=${encodeURIComponent(new Date(Date.now() - 20_000).toISOString())}`);
-  assert.ok(["K7M2QX", "482913"].includes(newest.body.code));
+  // The plain part only says "open the HTML": the code is still found.
+  assert.equal(read.body.code, "K7M2QX");
+  assert.equal(newest.body.code, "K7M2QX");
+  assert.equal(newest.body.message.id, htmlId);
 
   // Mail not sent to a temporary address is not this API's to read.
   const other = await deliver(user, "Private", "Not for the API");
@@ -162,6 +165,11 @@ test("REST: rejected credentials are not sent to Stalwart twice", { skip }, asyn
   const other = await serve({ stalwartUrl: url, fetch: counting }, { port: 0 });
   const otherBase = `http://127.0.0.1:${other.address().port}`;
   try {
+    // At once, before the first answer is back: still one attempt.
+    const burst = await Promise.all(
+      Array.from({ length: 8 }, () => fetch(`${otherBase}/v1/addresses`, { headers: { Authorization: wrong } })),
+    );
+    assert.deepEqual(burst.map((r) => r.status), Array(8).fill(401));
     for (let i = 0; i < 3; i++) {
       const response = await fetch(`${otherBase}/v1/addresses`, { headers: { Authorization: wrong } });
       assert.equal(response.status, 401);

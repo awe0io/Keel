@@ -54,6 +54,13 @@ export class SignInGuard {
 }
 
 const sessions = new Map();
+/** Sign-ins under way, by credentials: callers with the same ones share one. */
+const signingIn = new Map();
+/** New sign-ins go to Stalwart one at a time, so a failure is counted
+ * before the next one is let through: a burst of requests with wrong
+ * credentials sends Stalwart one attempt, not one each. Rare: sessions
+ * are kept for ten minutes. */
+let signInQueue = Promise.resolve();
 const SESSION_TTL = 10 * 60_000;
 
 export function credentialKey(authorization) {
@@ -100,6 +107,22 @@ export class JMAPClient {
   }
 
   async session() {
+    const cached = sessions.get(this.key);
+    if (cached && cached.at > Date.now() - SESSION_TTL) return cached.session;
+    const pending = signingIn.get(this.key);
+    if (pending) return pending;
+    const attempt = signInQueue.then(() => this.signIn());
+    signInQueue = attempt.catch(() => {});
+    signingIn.set(this.key, attempt);
+    try {
+      return await attempt;
+    } finally {
+      if (signingIn.get(this.key) === attempt) signingIn.delete(this.key);
+    }
+  }
+
+  async signIn() {
+    // Signed in meanwhile, by a request that queued ahead.
     const cached = sessions.get(this.key);
     if (cached && cached.at > Date.now() - SESSION_TTL) return cached.session;
     this.guard?.check(this.key, false);

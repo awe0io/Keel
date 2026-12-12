@@ -102,26 +102,12 @@ export class TempMail {
     return result.list.map((masked) => ({ ...masked, enable: masked.enable ?? true }));
   }
 
-  /**
-   * Keel's temporary addresses that take mail, newest first. Those expired
-   * over an hour ago are cleared away first, with their mail, as the app does.
-   */
+  /** Keel's temporary addresses that take mail, newest first. Only reads. */
   async addresses({ includeExpired = true } = {}) {
     const all = await this.allMasked();
     const now = Date.now();
-    const due = all.filter((m) => isOurs(m) && new Date(m.expiresAt).getTime() < now - CLEAR_AFTER);
-    let cleared = new Set();
-    if (due.length) {
-      try {
-        await this.trashMail(due);
-        await this.destroyMasked(due.map((m) => m.id));
-        cleared = new Set(due.map((m) => m.id));
-      } catch {
-        // Left for the next look.
-      }
-    }
     return all
-      .filter((m) => isOurs(m) && m.enable && !cleared.has(m.id))
+      .filter((m) => isOurs(m) && m.enable)
       .map((m) => addressView(m, now))
       .filter((a) => includeExpired || !a.expired)
       .sort((a, b) => (b.createdAt ?? "").localeCompare(a.createdAt ?? ""));
@@ -137,11 +123,29 @@ export class TempMail {
     return found;
   }
 
+  /**
+   * Those expired over an hour ago are cleared away, with their mail, as the
+   * app does: nothing more arrives, and each still counts against the limit.
+   * Done when an address is made, never on a read.
+   */
+  async tidy() {
+    const now = Date.now();
+    const due = (await this.allMasked()).filter((m) => isOurs(m) && new Date(m.expiresAt).getTime() < now - CLEAR_AFTER);
+    if (!due.length) return;
+    try {
+      await this.trashMail(due);
+      await this.destroyMasked(due.map((m) => m.id));
+    } catch {
+      // Left for the next time.
+    }
+  }
+
   async create({ minutes = DEFAULT_MINUTES } = {}) {
     const value = Number(minutes);
     if (!Number.isInteger(value) || value < MIN_MINUTES || value > MAX_MINUTES) {
       throw new ApiError(400, "invalidArguments", `有效期是 ${MIN_MINUTES} 到 ${MAX_MINUTES} 分钟的整数`);
     }
+    await this.tidy();
     const make = async () => {
       const expiresAt = jmapDate(new Date(Date.now() + value * 60_000));
       const [result] = await this.client.call(
@@ -292,7 +296,13 @@ export class TempMail {
     const size = await this.client.limit("maxObjectsInSet", 500);
     for (const part of chunks(theirs, size)) {
       const update = Object.fromEntries(part.map((e) => [e.id, { mailboxIds: { [trash]: true } }]));
-      await this.client.call([["Email/set", { update }]]);
+      const [result] = await this.client.call([["Email/set", { update }]]);
+      // Left outside the trash, the mail would outlive its address, and
+      // nothing here finds it again: the address stays until it moves.
+      const failed = Object.entries(result.notUpdated ?? {}).filter(([, e]) => e.type !== "notFound");
+      if (failed.length) {
+        throw new ApiError(502, "notUpdated", `有 ${failed.length} 封信没能移进废纸篓：${failed[0][1].type}`, failed[0][1]);
+      }
     }
   }
 
@@ -332,10 +342,12 @@ export class TempMail {
         .join("\n");
     const plain = text(email.textBody?.filter((p) => p.type === "text/plain"));
     const html = text(email.htmlBody?.filter((p) => p.type === "text/html"));
-    const body = plain || htmlToText(html);
+    const htmlText = html ? htmlToText(html) : "";
+    const body = plain || htmlText;
     return messageView(email, {
       address: address.email,
-      code: findCode(email.subject, body) ?? findCode(email.subject, email.preview),
+      // The plain part may only say "open the HTML": look in both.
+      code: findCode(email.subject, plain) ?? findCode(email.subject, htmlText) ?? findCode(email.subject, email.preview),
       text: body,
       html: html || null,
       attachments: (email.attachments ?? []).map(({ name, type, size }) => ({ name: name ?? null, type, size })),
@@ -358,10 +370,11 @@ export class TempMail {
       const { address, messages } = await this.messages(idOrEmail, { after });
       for (const message of messages) {
         if (message.code) return { code: message.code, message, address };
-        // The preview may cut the code off: read the whole mail once.
+        // The preview may cut the code off: read the whole mail, once it
+        // has been read; one that failed to load is tried again next time.
         if (looked.has(message.id)) continue;
-        looked.add(message.id);
         const full = await this.message(message.id).catch(() => null);
+        if (full) looked.add(message.id);
         if (full?.code) return { code: full.code, message: { ...message, code: full.code }, address };
       }
       if (address.expired || Date.now() + interval > deadline || signal?.aborted) {

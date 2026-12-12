@@ -20,7 +20,7 @@ export const TOOLS = [
   {
     name: "create_temp_address",
     title: "新建临时邮箱",
-    description: "新建一个会过期的临时收信地址，返回地址和过期时间。过期后不再收信，一小时后连同收到的信一起清掉。",
+    description: "新建一个会过期的临时收信地址，返回地址和过期时间。过期后不再收信；新建时会把过期超过一小时的临时邮箱连同收到的信一起清掉。",
     inputSchema: {
       type: "object",
       properties: {
@@ -32,7 +32,8 @@ export const TOOLS = [
         },
       },
     },
-    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    // Clears away addresses that expired over an hour ago, with their mail.
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
     run: (mail, args) => mail.create({ minutes: args.minutes ?? DEFAULT_MINUTES }),
   },
   {
@@ -55,7 +56,8 @@ export const TOOLS = [
       },
       required: ["address"],
     },
-    annotations: { readOnlyHint: true, openWorldHint: false },
+    // Files the mail it finds out of the inbox, as the app does.
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     run: (mail, args) => mail.messages(args.address, { after: args.since }),
   },
   {
@@ -86,7 +88,8 @@ export const TOOLS = [
       },
       required: ["address"],
     },
-    annotations: { readOnlyHint: true, openWorldHint: true },
+    // Files the mail it finds out of the inbox, as the app does.
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     run: (mail, args, { signal }) =>
       mail.waitForCode(args.address, { timeout: args.timeout_seconds ?? 60, since: args.since, signal }),
   },
