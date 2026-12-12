@@ -89,6 +89,13 @@ final class TempMailStore {
             // counts against the server's limit. Only Keel's own.
             let stale = (try? await service.clearExpiredTemporaryAddresses(
                 among: all, before: Date().addingTimeInterval(-3600))) ?? []
+            // Their mail goes to the trash with them.
+            let cleared = all.filter { stale.contains($0.id) }
+            if let since = cleared.compactMap(\.createdAt).min(),
+                let theirs = try? await account.emails(to: cleared.map(\.email), since: since)
+            {
+                await account.trashMail(theirs)
+            }
             // Switched off elsewhere: it takes no mail, so it is not offered.
             let fetched = all.filter {
                 TempMail.isOurs($0) && $0.enable && !stale.contains($0.id) && !discarded.contains($0.id)
@@ -214,6 +221,9 @@ final class TempMailStore {
         Task {
             do {
                 try await service.destroyMaskedEmail(address.id)
+                // Its mail goes to the trash with it.
+                await account.trashMail(mails(for: address))
+                await loadMail(full: true)
             } catch {
                 // Still there: show it again, and why.
                 account.noteFailure(error)
@@ -242,14 +252,10 @@ final class TempMailStore {
 /// with its time left and the newest code sent to it.
 struct TempMailView: View {
     let account: AccountModel
-    @State private var store: TempMailStore
+    /// Made by the tabs, which keep it going (see `AppTabsView`).
+    let store: TempMailStore
     /// The address's page (and a message over it) pushed on the list.
     @State private var path = NavigationPath()
-
-    init(account: AccountModel) {
-        self.account = account
-        _store = State(initialValue: TempMailStore(account: account))
-    }
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -259,29 +265,6 @@ struct TempMailView: View {
             .navigationTitle("临时邮箱")
         }
         .hidesTabBarWhenCompact(pushed: !path.isEmpty)
-        // Here rather than on the list, so the polling goes on while an
-        // address's page is open on top of it.
-        .task(id: account.service != nil && account.features.management) {
-            guard account.service != nil, account.features.management else { return }
-            await store.load()
-            await store.loadMail(full: true)
-            var ticks = 0
-            while !Task.isCancelled, !account.needsSignIn {
-                try? await Task.sleep(for: .seconds(15))
-                if Task.isCancelled { return }
-                ticks += 1
-                store.bumpTick()
-                // Pushes say when mail changes; this covers the moments
-                // without them. Nothing to wait for once all have expired.
-                if !store.live.isEmpty { await store.loadMail(full: false) }
-                // Another device may have made or dropped some.
-                if ticks % 4 == 0 { await store.load() }
-            }
-        }
-        .onChange(of: account.mailChanges) {
-            // Something moved or went: look at all of it again.
-            Task { await store.loadMail(full: true) }
-        }
     }
 }
 

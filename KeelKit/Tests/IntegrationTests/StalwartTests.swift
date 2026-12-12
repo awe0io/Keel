@@ -120,6 +120,22 @@ struct StalwartTests {
         #expect(try await mail.email(id) == nil)
     }
 
+    /// The temporary addresses' folder: made once, found again after, and
+    /// mail moves in and on to the trash, as when its address is gone.
+    @Test func filesTemporaryMailInItsOwnFolder() async throws {
+        let mail = try await LiveServer.mail()
+        let id = try await LiveServer.importMessage(mail, subject: "Keel temp \(UUID().uuidString.prefix(8))")
+        let inbox = try #require(try await mail.fetchMailboxes().first { $0.role == "inbox" })
+        let folder = try await mail.temporaryMailbox()
+        #expect(folder.name == TempMail.folderName)
+        #expect(try await mail.temporaryMailbox().id == folder.id)
+        try await mail.move([id], from: inbox.id, to: folder.id)
+        #expect(try #require(try await mail.email(id)).mailboxIds == [folder.id: true])
+        let trash = try #require(try await mail.trash([id], from: nil))
+        #expect(try #require(try await mail.email(id)).mailboxIds == [trash: true])
+        try await mail.destroy([id])
+    }
+
     @Test func filtersMailboxByUnreadFlaggedAndAttachments() async throws {
         let mail = try await LiveServer.mail()
         let mailboxes = try await mail.fetchMailboxes()

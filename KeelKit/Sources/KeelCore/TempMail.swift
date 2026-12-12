@@ -9,6 +9,9 @@ public enum TempMail {
     /// admin or elsewhere stays a masked address, and is never cleared.
     public static let marker = "临时邮箱"
 
+    /// The folder their mail is filed in, out of the inbox.
+    public static let folderName = "临时邮箱"
+
     public static func isOurs(_ address: MaskedEmail) -> Bool {
         address.expiresAt != nil && address.description == marker
     }

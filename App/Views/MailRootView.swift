@@ -104,6 +104,14 @@ struct AppTabsView: View {
     @State private var tab = AppTab.mail
     /// This window, for the account's count of windows in the foreground.
     @State private var sceneId = UUID()
+    /// The temporary addresses and their mail. The tabs are made again
+    /// for another account, so another account's never show.
+    @State private var tempMail: TempMailStore
+
+    init(account: AccountModel) {
+        self.account = account
+        _tempMail = State(initialValue: TempMailStore(account: account))
+    }
 
     var body: some View {
         TabView(selection: $tab) {
@@ -111,9 +119,7 @@ struct AppTabsView: View {
                 MailRootView(account: account)
             }
             Tab("临时邮箱", systemImage: "timer", value: AppTab.temporary) {
-                // A store per account: another account's addresses never show.
-                TempMailView(account: account)
-                    .id(ObjectIdentifier(account))
+                TempMailView(account: account, store: tempMail)
             }
             Tab("隐藏地址", systemImage: "eye.slash", value: AppTab.masked) {
                 MaskedEmailsView(account: account)
@@ -127,6 +133,30 @@ struct AppTabsView: View {
             }
         }
         .animation(Motion.standard, value: account.toast)
+        // The temporary addresses are looked after here, whichever tab is
+        // open: their mail leaves the inbox as it arrives, before their
+        // tab is ever opened.
+        .task(id: account.service != nil && account.features.management) {
+            guard account.service != nil, account.features.management else { return }
+            await tempMail.load()
+            await tempMail.loadMail(full: true)
+            var ticks = 0
+            while !Task.isCancelled, !account.needsSignIn {
+                try? await Task.sleep(for: .seconds(15))
+                if Task.isCancelled { return }
+                ticks += 1
+                tempMail.bumpTick()
+                // Pushes say when mail changes; this covers the moments
+                // without them. Nothing to wait for once all have expired.
+                if !tempMail.live.isEmpty { await tempMail.loadMail(full: false) }
+                // Another device may have made or dropped some.
+                if ticks % 4 == 0 { await tempMail.load() }
+            }
+        }
+        .onChange(of: account.mailChanges) {
+            // Something moved or went: look at all of it again.
+            Task { await tempMail.loadMail(full: true) }
+        }
         .onChange(of: scenePhase, initial: true) { _, phase in
             account.setActive(phase == .active, scene: sceneId)
         }

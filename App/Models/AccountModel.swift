@@ -508,7 +508,38 @@ final class AccountModel {
             needsSignIn = true
             throw JMAPError.unauthorized
         }
-        return found
+        return await filedAway(found, service: service)
+    }
+
+    /// Mail to the temporary addresses leaves the inbox for a folder of
+    /// its own: sign-up codes don't crowd out real mail. Left where it is
+    /// when that fails; the next look tries again.
+    private func filedAway(_ found: [Email], service: MailService) async -> [Email] {
+        guard let inbox = mailbox(role: .inbox)?.id else { return found }
+        let ids = Set(found.filter { $0.isIn(inbox) }.map(\.id))
+        guard !ids.isEmpty, let folder = try? await service.temporaryMailbox(),
+            (try? await service.move(Array(ids), from: inbox, to: folder.id)) != nil
+        else { return found }
+        await refreshMailboxes()
+        if visible.contains(inbox) { await refreshList(inbox) }
+        return found.map { email in
+            guard ids.contains(email.id) else { return email }
+            var moved = email
+            moved.mailboxIds[inbox] = nil
+            moved.mailboxIds[folder.id] = true
+            return moved
+        }
+    }
+
+    /// The mail of temporary addresses that are gone goes to the trash
+    /// with them.
+    func trashMail(_ emails: [Email]) async {
+        guard let service, !emails.isEmpty else { return }
+        do {
+            _ = try await service.trash(emails.map(\.id), from: nil)
+        } catch {
+            noteFailure(error)
+        }
     }
 
     /// For requests made outside this model (the temporary addresses'):
