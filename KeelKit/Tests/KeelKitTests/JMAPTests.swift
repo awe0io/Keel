@@ -370,19 +370,44 @@ struct CredentialTests {
         _ = try await client.fetchSession()
     }
 
-    @Test func credentialsStayOnTheAccountsServer() async throws {
+    /// An HTTPS account never sends its credentials over plain HTTP, even
+    /// to an endpoint its session names.
+    @Test func credentialsNeverDropToPlainHTTP() async throws {
         let body = Data(
             try Fixture.text("session.json").replacingOccurrences(
-                of: "\"/jmap/download/", with: "\"https://elsewhere.example/jmap/download/"
+                of: "\"/jmap/download/", with: "\"http://mail.example.org/jmap/download/"
             ).utf8)
         let transport = MockTransport { _ in (200, body) }
         let client = JMAPClient(
-            sessionURL: fixtureSessionURL, authenticator: BasicAuthenticator(username: "u", password: "p"),
-            transport: transport)
+            sessionURL: URL(string: "https://mail.example.org/jmap/session")!,
+            authenticator: BasicAuthenticator(username: "u", password: "p"), transport: transport)
         await #expect(throws: JMAPError.self) {
             _ = try await client.download(accountId: "a", blobId: "b", name: "n", type: "t")
         }
-        #expect(transport.requests.allSatisfy { $0.url?.host == "127.0.0.1" })
+        #expect(transport.requests.allSatisfy { $0.url?.scheme == "https" })
+    }
+
+    /// A server whose session names its endpoints on another host (its
+    /// configured URL differs from the one signed in to) still works:
+    /// the session is the server's own word.
+    @Test func endpointsTheSessionNamesAreTrusted() async throws {
+        let body = Data(
+            try Fixture.text("session.json")
+                .replacingOccurrences(of: "\"/jmap/", with: "\"https://mail.example.org/jmap/")
+                .utf8)
+        let transport = MockTransport { request in
+            if request.httpMethod == "POST" {
+                let answer: JSONValue = ["methodResponses": .array([]), "sessionState": .string("s")]
+                return (200, try JMAPCoding.encoder.encode(answer))
+            }
+            return (200, body)
+        }
+        let client = JMAPClient(
+            sessionURL: fixtureSessionURL, authenticator: BasicAuthenticator(username: "u", password: "p"),
+            transport: transport)
+        _ = try await client.send(query())
+        #expect(transport.requests.last?.url?.host == "mail.example.org")
+        #expect(transport.requests.last?.value(forHTTPHeaderField: "Authorization") != nil)
     }
 
     @Test func aSchemaOnAnotherSiteIsFetchedWithoutCredentials() async throws {

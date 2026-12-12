@@ -129,6 +129,7 @@ final class AccountModel {
             nodes = MailboxTree.nodes(snapshot.mailboxes)
             pages = snapshot.pages
             lastSync = snapshot.savedAt
+            hiddenAddresses = Set(snapshot.hiddenAddresses)
         }
     }
 
@@ -191,15 +192,16 @@ final class AccountModel {
                 // away instead of "not on this server" for a few seconds.
                 needsManagementGrant = await lacksManagementGrant()
                 managementChecked = true
+                // Before the mail: a reply opened meanwhile needs them.
+                if features.management, let hidden = try? await service.maskedEmails() {
+                    noteHiddenAddresses(hidden)
+                }
                 await refreshAll()
                 // Rejected meanwhile: ask nothing more with these credentials.
                 guard !needsSignIn, generation == connectGeneration else { return }
                 if isActive { startPush() }
                 identities = (try? await service.identities()) ?? []
                 quotas = (try? await service.quotas()) ?? []
-                if features.management, let hidden = try? await service.maskedEmails() {
-                    noteHiddenAddresses(hidden)
-                }
             } catch JMAPError.unauthorized {
                 // Final: retrying wrong credentials gets the address banned.
                 guard generation == connectGeneration else { return }
@@ -781,7 +783,10 @@ final class AccountModel {
     /// server listed them. Kept once seen, even after one is deleted: a
     /// reply to old mail sent to it should still not show the real address.
     func noteHiddenAddresses(_ list: [MaskedEmail]) {
-        hiddenAddresses.formUnion(list.map { $0.email.lowercased() })
+        let seen = Set(list.map { $0.email.lowercased() })
+        guard !seen.isSubset(of: hiddenAddresses) else { return }
+        hiddenAddresses.formUnion(seen)
+        persist()
     }
 
     func newMessage() -> OutgoingMessage {
@@ -822,7 +827,7 @@ final class AccountModel {
 
     /// `draftId` is the server draft the composer opened, `pendingId` the
     /// device copy it came from, if any. `mayHaveSent`: an earlier try of
-    /// this message ended without an answer.
+    /// this message may have gone out.
     @discardableResult
     func send(
         _ message: OutgoingMessage, replacingDraft draftId: String?, pending pendingId: UUID?, mayHaveSent: Bool
@@ -841,7 +846,8 @@ final class AccountModel {
             throw MailError.notSubmitted(reason: reason, draftId: saved)
         }
         settleDeviceCopy(pendingId, replaced: replaced, now: nil)
-        Feedback.success()
+        // An earlier version went out, not this one: the composer says so.
+        if outcome != .alreadySent(asWritten: false) { Feedback.success() }
         threadCache.removeAll()
         Task { await refreshAll() }
         return outcome
@@ -1042,6 +1048,9 @@ final class AccountModel {
     }
 
     private func persist() {
-        cache.save(MailSnapshot(mailboxes: mailboxes, pages: pages, savedAt: lastSync ?? Date()))
+        cache.save(
+            MailSnapshot(
+                mailboxes: mailboxes, pages: pages, savedAt: lastSync ?? Date(),
+                hiddenAddresses: hiddenAddresses.sorted()))
     }
 }

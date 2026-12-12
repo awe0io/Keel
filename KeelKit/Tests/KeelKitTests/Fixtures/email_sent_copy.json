@@ -1,0 +1,92 @@
+{
+  "methodResponses": [
+    [
+      "Email/get",
+      {
+        "accountId": "b",
+        "list": [
+          {
+            "attachments": [],
+            "bcc": null,
+            "blobId": "cc3regoj2ws2x1awqjbea2fnypy1r3uzetrujyxy0jf12tftls3haaiaam",
+            "bodyValues": {
+              "0": {
+                "isEncodingProblem": false,
+                "isTruncated": false,
+                "value": "第一行\n第二行\n"
+              }
+            },
+            "cc": [
+              {
+                "email": "alice@example.org",
+                "name": "Alice Chen"
+              }
+            ],
+            "from": [
+              {
+                "email": "lin@keel.test",
+                "name": null
+              }
+            ],
+            "hasAttachment": false,
+            "htmlBody": [
+              {
+                "blobId": "co3regoj2ws2x1awqjbea2fnypy1r3uzetrujyxy0jf12tftls3haaiaaooaehq",
+                "charset": "utf-8",
+                "cid": null,
+                "disposition": null,
+                "name": null,
+                "partId": "0",
+                "size": 20,
+                "type": "text/plain"
+              }
+            ],
+            "id": "maaaaad",
+            "inReplyTo": null,
+            "keywords": {
+              "$hasnoattachment": true,
+              "$seen": true
+            },
+            "mailboxIds": {
+              "e": true
+            },
+            "messageId": [
+              "retry-1@keel.test"
+            ],
+            "preview": "第一行\n第二行\n",
+            "receivedAt": "2026-12-12T06:46:18Z",
+            "references": null,
+            "replyTo": null,
+            "sender": null,
+            "sentAt": "2026-12-12T06:46:18Z",
+            "size": 314,
+            "subject": "重试",
+            "textBody": [
+              {
+                "blobId": "co3regoj2ws2x1awqjbea2fnypy1r3uzetrujyxy0jf12tftls3haaiaaooaehq",
+                "charset": "utf-8",
+                "cid": null,
+                "disposition": null,
+                "name": null,
+                "partId": "0",
+                "size": 20,
+                "type": "text/plain"
+              }
+            ],
+            "threadId": "d",
+            "to": [
+              {
+                "email": "lin@keel.test",
+                "name": null
+              }
+            ]
+          }
+        ],
+        "notFound": [],
+        "state": "saq"
+      },
+      "c0"
+    ]
+  ],
+  "sessionState": "2116971e"
+}

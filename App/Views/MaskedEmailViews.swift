@@ -174,7 +174,7 @@ private struct MaskedAddressList: View {
             Button("删除 \(address.email)", role: .destructive) { delete(address) }
         }
         .sheet(isPresented: $creating, onDismiss: { Task { await load() } }) {
-            NewMaskedEmailView(service: service)
+            NewMaskedEmailView(service: service, account: account)
         }
         .task { await load() }
         .refreshable { await load() }
@@ -302,6 +302,7 @@ private struct MaskedAddressList: View {
 /// What a new lasting address is for, then the address, already copied.
 private struct NewMaskedEmailView: View {
     let service: MailService
+    let account: AccountModel
     @State private var purpose = ""
     @State private var made: MaskedEmail?
     @State private var isWorking = false
@@ -389,6 +390,7 @@ private struct NewMaskedEmailView: View {
                 address = try await service.createMaskedEmail(description: purpose, expiresAt: nil)
             }
             made = address
+            account.noteHiddenAddresses([address])
             error = nil
             copy(address)
         } catch {

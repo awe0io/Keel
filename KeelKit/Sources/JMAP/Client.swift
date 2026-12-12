@@ -172,11 +172,47 @@ public actor JMAPClient {
         await onRejected?()
     }
 
-    /// Credentials go only to the server the account signed in to. The
-    /// session's URLs are the server's to choose, but one on another site
-    /// gets nothing.
+    /// The authenticator's header. A credential it can no longer renew (an
+    /// OAuth grant revoked or expired) ends the session like a 401 does.
+    private func authorizationHeader() async throws -> String {
+        do {
+            return try await authenticator.authorizationHeader()
+        } catch JMAPError.unauthorized {
+            await reject()
+            throw JMAPError.unauthorized
+        }
+    }
+
+    private func recover(rejected header: String) async throws -> Bool {
+        do {
+            return try await authenticator.recoverFromUnauthorized(rejected: header)
+        } catch JMAPError.unauthorized {
+            await reject()
+            throw JMAPError.unauthorized
+        }
+    }
+
+    /// Where credentials may go: the server the account signed in to, and
+    /// the endpoints its authenticated session names (the server's to
+    /// choose, RFC 8620 §2), never plain HTTP when the session is HTTPS.
+    private var trustedOrigins: [URL] = []
+
+    private func trust(_ endpoints: SessionEndpoints) {
+        let named = [
+            endpoints.apiURL,
+            endpoints.uploadURL(accountId: "a"),
+            endpoints.downloadURL(accountId: "a", blobId: "b", name: "n", type: "t"),
+            endpoints.eventSourceURL(),
+        ].compactMap { $0 }
+        trustedOrigins = named.filter { url in
+            url.scheme?.lowercased() == "https" || url.scheme?.lowercased() == sessionURL.scheme?.lowercased()
+        }
+    }
+
+    /// Credentials go only to the server the account signed in to and the
+    /// endpoints its session names. Anywhere else gets nothing.
     private func checkOrigin(_ url: URL) throws {
-        guard Origin.same(url, sessionURL) else {
+        guard Origin.same(url, sessionURL) || trustedOrigins.contains(where: { Origin.same(url, $0) }) else {
             throw JMAPError.transport(
                 "服务器给的地址在 \(url.host ?? "别的网站") 上，不是 \(sessionURL.host ?? "这台服务器")，没有把登录信息发过去")
         }
@@ -199,7 +235,9 @@ public actor JMAPClient {
             await reject()
             throw JMAPError.unauthorized
         }
-        endpoints = SessionEndpoints(session: session, sessionURL: sessionURL)
+        let fetched = SessionEndpoints(session: session, sessionURL: sessionURL)
+        trust(fetched)
+        endpoints = fetched
         return session
     }
 
@@ -270,11 +308,11 @@ public actor JMAPClient {
         var request = URLRequest(url: url)
         request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
         request.timeoutInterval = TimeInterval(max(ping, 30) * 2 + 15)
-        var header = try await authenticator.authorizationHeader()
+        var header = try await authorizationHeader()
         request.setValue(header, forHTTPHeaderField: "Authorization")
         var (lines, response) = try await transport.lines(for: request)
-        if response.statusCode == 401, try await authenticator.recoverFromUnauthorized(rejected: header) {
-            header = try await authenticator.authorizationHeader()
+        if response.statusCode == 401, try await recover(rejected: header) {
+            header = try await authorizationHeader()
             request.setValue(header, forHTTPHeaderField: "Authorization")
             (lines, response) = try await transport.lines(for: request)
         }
@@ -345,11 +383,14 @@ public actor JMAPClient {
         if let url = original.url { try checkOrigin(url) }
         let repeatable = safeToRepeat ?? ((original.httpMethod ?? "GET") == "GET")
         var request = original
-        var header = try await authenticator.authorizationHeader()
+        var header = try await authorizationHeader()
         request.setValue(header, forHTTPHeaderField: "Authorization")
         var (data, response) = try await send(request, followRedirects: followRedirects, repeatable: repeatable)
-        if response.statusCode == 401, try await authenticator.recoverFromUnauthorized(rejected: header) {
-            header = try await authenticator.authorizationHeader()
+        // Only for requests whose 401 means the credentials: the management
+        // API's may mean no permission, and refreshing a token for each
+        // such page would rotate it for nothing.
+        if response.statusCode == 401, endsSession, try await recover(rejected: header) {
+            header = try await authorizationHeader()
             request.setValue(header, forHTTPHeaderField: "Authorization")
             (data, response) = try await send(request, followRedirects: followRedirects, repeatable: repeatable)
         }

@@ -280,6 +280,8 @@ public actor OAuthAuthenticator: Authenticator {
     private let client: OAuthClient
     private let store: @Sendable (OAuthTokens) throws -> Void
     private var refreshing: Task<(tokens: OAuthTokens, saved: Bool), Error>?
+    /// The tokens the refresh under way started from.
+    private var refreshingFrom: OAuthTokens?
     /// The current tokens are not in the keychain yet (the write failed).
     /// Stalwart revokes the grant when an old refresh token comes back, so
     /// keep trying until they are.
@@ -326,10 +328,12 @@ public actor OAuthAuthenticator: Authenticator {
 
     private func refreshOnce() async throws {
         if let refreshing {
-            tokens = try await refreshing.value.tokens
+            let from = refreshingFrom
+            adopt(try await refreshing.value, replacing: from)
             return
         }
         let current = tokens
+        refreshingFrom = current
         // Stored before anyone uses them. A failed write cannot undo the
         // refresh (the old refresh token is spent), so use them anyway and
         // retry the write on the next request.
@@ -339,7 +343,15 @@ public actor OAuthAuthenticator: Authenticator {
         }
         refreshing = task
         defer { refreshing = nil }
-        let result = try await task.value
+        adopt(try await task.value, replacing: current)
+    }
+
+    /// Takes a refresh's tokens, unless a later refresh already replaced
+    /// the ones it started from: those are newer, and their rotated refresh
+    /// token must not be lost. Whoever resumes first (the request that
+    /// started it, or one waiting on it) takes them.
+    private func adopt(_ result: (tokens: OAuthTokens, saved: Bool), replacing previous: OAuthTokens?) {
+        guard tokens == previous else { return }
         tokens = result.tokens
         unsaved = !result.saved
     }

@@ -146,6 +146,19 @@ struct ComposingTests {
         #expect(reply.identityId == "id1")
         #expect(reply.to.map(\.email) == ["news@shop.example"])
         #expect(reply.cc.map(\.email) == ["friend@example.net"])
+        // Following up on my own reply sent from it: still from it.
+        let mine = Email(
+            id: "e2", threadId: "t", mailboxIds: ["s": true], receivedAt: Date(),
+            from: [EmailAddress(email: "shop.k2x9@example.org")],
+            to: [EmailAddress(name: "Shop", email: "news@shop.example")], subject: "Re: Your order")
+        let followUp = ReplyComposer.draft(.reply, to: mine, from: me, myAddresses: ["tester@example.org"], hidden: hidden)
+        #expect(followUp.from.email == "shop.k2x9@example.org")
+        #expect(followUp.to.map(\.email) == ["news@shop.example"])
+        // No identity yet: my own address, not a hidden one.
+        let early = ReplyComposer.draft(
+            .reply, to: mine, from: nil, myAddresses: ["tester@example.org", "a.zzz@example.org"],
+            hidden: ["a.zzz@example.org"])
+        #expect(early.from.email == "tester@example.org")
         // A forward is mine to send as myself.
         let forward = ReplyComposer.draft(.forward, to: original, from: me, myAddresses: [], hidden: hidden)
         #expect(forward.from.email == "tester@example.org")
@@ -418,6 +431,27 @@ extension OAuthTests {
             try await authenticator.authorizationHeader()
         }
     }
+
+    /// The client stops for a dead OAuth grant as for a 401: nothing more
+    /// goes to the server, the token endpoint included.
+    @Test func aDeadGrantStopsTheClient() async throws {
+        let metadata = try JSONDecoder().decode(OAuthMetadata.self, from: Fixture.data("oauth_metadata.json"))
+        let tokenServer = MockTransport { _ in
+            (400, Data(#"{"error":"invalid_grant","error_description":"Refresh token expired"}"#.utf8))
+        }
+        let authenticator = OAuthAuthenticator(
+            tokens: OAuthTokens(accessToken: "a1", refreshToken: "r1", expiresAt: Date().addingTimeInterval(10)),
+            clientId: "swc1.x", metadata: metadata, client: OAuthClient(transport: tokenServer)
+        ) { _ in }
+        let mail = fixtureServer { _ in Data() }
+        let client = JMAPClient(sessionURL: fixtureSessionURL, authenticator: authenticator, transport: mail)
+        for _ in 0..<3 {
+            await #expect(throws: JMAPError.unauthorized) { try await client.fetchSession() }
+        }
+        #expect(await client.isRejected)
+        #expect(tokenServer.requests.count == 1)
+        #expect(mail.requests.isEmpty)
+    }
 }
 
 final class FlakyKeychain: @unchecked Sendable {
@@ -546,28 +580,62 @@ struct MailServiceTests {
         #expect(followUp.calls.first?.arguments["destroy"] == ["old"])
     }
 
-    @Test func aRetryFindsTheMessageAlreadySent() async throws {
-        let transport = fixtureServer { sent in
-            if sent.methodNames == ["Mailbox/get"] { return try renumbered("mailbox_get.json") }
-            // Captured: sent with this Message-ID, a copy of it left in
-            // Drafts, and an unrelated draft (`capture-fixtures.py sent_lookup`).
-            if sent.methodNames == ["Email/query", "Email/get"] { return try renumbered("email_sent_lookup.json") }
-            let json: JSONValue = [
-                "methodResponses": [["Email/set", ["accountId": "d333333"], "c0"]], "sessionState": "12a06551",
-            ]
-            return try JMAPCoding.encoder.encode(json)
+    /// Captured (`capture-fixtures.py sent_lookup`): sent with this
+    /// Message-ID, a copy of it left in Drafts, an unrelated draft, and the
+    /// sent copy as read back.
+    func retryServer() -> MockTransport {
+        fixtureServer { sent in
+            switch sent.methodNames {
+            case ["Mailbox/get"]: return try renumbered("mailbox_get.json")
+            case ["Email/query", "Email/get"]: return try renumbered("email_sent_lookup.json")
+            case ["Email/get"]: return try renumbered("email_sent_copy.json")
+            default:
+                let json: JSONValue = [
+                    "methodResponses": [["Email/set", ["accountId": "d333333"], "c0"]], "sessionState": "12a06551",
+                ]
+                return try JMAPCoding.encoder.encode(json)
+            }
         }
+    }
+
+    /// The message as the capture sent it.
+    func retried() -> OutgoingMessage {
         var message = OutgoingMessage(
-            identityId: "i1", from: EmailAddress(email: "me@example.org"),
-            to: [EmailAddress(email: "you@example.org")], subject: "Hi", body: "Hello", replyingTo: "e1")
+            identityId: "i1", from: EmailAddress(email: "lin@keel.test"), to: [EmailAddress(email: "lin@keel.test")],
+            cc: [EmailAddress(name: "Alice Chen", email: "alice@example.org")], subject: "重试", body: "第一行\n第二行",
+            replyingTo: "e1")
         message.messageId = "retry-1@keel.test"
-        let outcome = try await service(transport).send(message, replacingDraft: "old", mayHaveSent: true)
-        #expect(outcome == .alreadySent)
+        return message
+    }
+
+    @Test func aRetryFindsTheMessageAlreadySent() async throws {
+        let transport = retryServer()
+        let outcome = try await service(transport).send(retried(), replacingDraft: "old", mayHaveSent: true)
+        #expect(outcome == .alreadySent(asWritten: true))
         let requests = transport.requests.compactMap(SentRequest.init)
         #expect(!requests.contains { $0.call("EmailSubmission/set") != nil })
-        let followUp = try #require(requests.last)
+        let followUp = try #require(requests.first { $0.call("Email/set") != nil })
         #expect(followUp.calls.first?.arguments["update"]?["e1"]?["keywords/$answered"] == .bool(true))
         #expect(followUp.calls.first?.arguments["destroy"] == ["old", "eaaaaab"])
+    }
+
+    @Test func aRetryTellsWhenTheChangesDidNotGoOut() async throws {
+        var changed = retried()
+        changed.body += "\n补一句"
+        let outcome = try await service(retryServer()).send(changed, replacingDraft: nil, mayHaveSent: true)
+        #expect(outcome == .alreadySent(asWritten: false))
+        var moreRecipients = retried()
+        moreRecipients.to.append(EmailAddress(email: "bob@example.net"))
+        let again = try await service(retryServer()).send(moreRecipients, replacingDraft: nil, mayHaveSent: true)
+        #expect(again == .alreadySent(asWritten: false))
+    }
+
+    @Test func aResumedDraftKeepsItsMessageId() {
+        var draft = Email(
+            id: "d1", threadId: "t", mailboxIds: ["d": true], receivedAt: Date(),
+            from: [EmailAddress(email: "lin@keel.test")], subject: "x")
+        draft.messageId = ["retry-1@keel.test"]
+        #expect(ReplyComposer.resume(draft, identities: []).messageId == "retry-1@keel.test")
     }
 
     @Test func theMessageIdTravelsWithTheMessage() {

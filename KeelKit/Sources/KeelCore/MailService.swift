@@ -539,7 +539,9 @@ public actor MailService {
     public enum SendOutcome: Sendable, Equatable {
         case sent
         /// An earlier try whose answer got lost had sent it already.
-        case alreadySent
+        /// `asWritten`: what went out is this message as it stands; false
+        /// when it was changed since, and the changes have not gone out.
+        case alreadySent(asWritten: Bool)
     }
 
     /// Whether a send that failed this way may still have gone out: the
@@ -562,8 +564,10 @@ public actor MailService {
     /// original of a reply or forward gets `$answered` or `$forwarded`.
     ///
     /// `mayHaveSent`: an earlier try of this message (same `messageId`)
-    /// ended without an answer. It is looked for in Sent first and not sent
-    /// again if it is there; copies of it left in Drafts are replaced.
+    /// may have gone out: one ended without an answer, or the message is a
+    /// draft that already has a Message-ID. It is looked for in Sent first
+    /// and not sent again if it is there; copies of it left in Drafts are
+    /// replaced.
     @discardableResult
     public func send(
         _ message: OutgoingMessage, replacingDraft draftId: String?, mayHaveSent: Bool = false
@@ -573,10 +577,11 @@ public actor MailService {
         var leftovers: [String] = []
         if mayHaveSent, let messageId = message.messageId {
             let copies = try await copies(of: messageId, sent: sent.id, drafts: drafts.id)
-            if copies.sent {
+            if let sentId = copies.sent {
                 let replaced = [draftId].compactMap { $0 } + copies.drafts.filter { $0 != draftId }
                 try? await tidyUp(after: message, destroying: replaced)
-                return .alreadySent
+                let asWritten = try await email(sentId).map { Self.isSame(message, as: $0) } ?? true
+                return .alreadySent(asWritten: asWritten)
             }
             leftovers = copies.drafts.filter { $0 != draftId }
         }
@@ -636,6 +641,25 @@ public actor MailService {
         return .sent
     }
 
+    /// Whether a sent email is this message as written: the same subject,
+    /// recipients, text and number of files.
+    static func isSame(_ message: OutgoingMessage, as email: Email) -> Bool {
+        func addresses(_ list: [EmailAddress]?) -> Set<String> {
+            Set((list ?? []).map { $0.email.lowercased() }.filter { !$0.isEmpty })
+        }
+        func text(_ value: String) -> String {
+            value.replacingOccurrences(of: "\r\n", with: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        // A stored copy may leave Bcc out; compared only when it kept it.
+        let bccMatches = email.bcc == nil || addresses(email.bcc) == addresses(message.bcc)
+        return (email.subject ?? "") == message.subject
+            && addresses(email.to) == addresses(message.to)
+            && addresses(email.cc) == addresses(message.cc)
+            && bccMatches
+            && text(ReplyComposer.plainText(of: email)) == text(message.body)
+            && (email.attachments ?? []).count == message.attachments.count
+    }
+
     /// Drops drafts a send replaced and marks the original of a sent reply
     /// or forward (`sent`; nil when the message did not go out).
     private func tidyUp(after sent: OutgoingMessage?, destroying replaced: [String]) async throws {
@@ -656,7 +680,7 @@ public actor MailService {
     /// Where an earlier try of a message ended up: in Sent, or left in
     /// Drafts. Matched by Message-ID among the newest of both, read as
     /// they are (the server's search index can lag behind).
-    func copies(of messageId: String, sent: String, drafts: String) async throws -> (sent: Bool, drafts: [String]) {
+    func copies(of messageId: String, sent: String, drafts: String) async throws -> (sent: String?, drafts: [String]) {
         var builder = RequestBuilder()
         let query = builder.call(
             "Email/query",
@@ -677,7 +701,7 @@ public actor MailService {
         let found = try await client.send(builder).get(get).list.filter {
             $0.messageId?.contains(messageId) == true
         }
-        return (found.contains { $0.isIn(sent) }, found.filter { !$0.isIn(sent) && $0.isIn(drafts) }.map(\.id))
+        return (found.first { $0.isIn(sent) }?.id, found.filter { !$0.isIn(sent) && $0.isIn(drafts) }.map(\.id))
     }
 
     private func identityId(for message: OutgoingMessage) async throws -> String? {

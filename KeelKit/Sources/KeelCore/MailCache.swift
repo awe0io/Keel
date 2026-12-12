@@ -7,11 +7,28 @@ public struct MailSnapshot: Codable, Sendable, Equatable {
     public var mailboxes: [Mailbox]
     public var pages: [String: EmailPage]
     public var savedAt: Date
+    /// The account's hidden addresses ever seen, lowercased, so a reply to
+    /// mail sent to one goes out from it before (or without) the server
+    /// listing them again: offline, right after launch, once deleted.
+    public var hiddenAddresses: [String]
 
-    public init(mailboxes: [Mailbox] = [], pages: [String: EmailPage] = [:], savedAt: Date = Date()) {
+    public init(
+        mailboxes: [Mailbox] = [], pages: [String: EmailPage] = [:], savedAt: Date = Date(),
+        hiddenAddresses: [String] = []
+    ) {
         self.mailboxes = mailboxes
         self.pages = pages
         self.savedAt = savedAt
+        self.hiddenAddresses = hiddenAddresses
+    }
+
+    /// Lenient, so a cache written by an older version still loads.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        mailboxes = try c.decodeIfPresent([Mailbox].self, forKey: .mailboxes) ?? []
+        pages = try c.decodeIfPresent([String: EmailPage].self, forKey: .pages) ?? [:]
+        savedAt = try c.decodeIfPresent(Date.self, forKey: .savedAt) ?? Date(timeIntervalSince1970: 0)
+        hiddenAddresses = try c.decodeIfPresent([String].self, forKey: .hiddenAddresses) ?? []
     }
 }
 
