@@ -654,9 +654,14 @@ public actor MailService {
         func text(_ value: String) -> String {
             value.replacingOccurrences(of: "\r\n", with: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
         }
+        // The server hands back a parsed subject: outer spaces dropped,
+        // runs of them folded.
+        func subject(_ value: String?) -> String {
+            (value ?? "").split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        }
         // Stalwart keeps Bcc on the sent copy (checked on 1.2.4).
         return addresses(email.from) == addresses([message.from])
-            && (email.subject ?? "") == message.subject
+            && subject(email.subject) == subject(message.subject)
             && addresses(email.to) == addresses(message.to)
             && addresses(email.cc) == addresses(message.cc)
             && addresses(email.bcc) == addresses(message.bcc)

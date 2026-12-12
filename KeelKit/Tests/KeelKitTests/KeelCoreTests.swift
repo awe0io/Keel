@@ -649,6 +649,23 @@ struct MailServiceTests {
         let requests = transport.requests.compactMap(SentRequest.init)
         let followUp = try #require(requests.first { $0.call("Email/set") != nil })
         #expect(followUp.calls.first?.arguments["destroy"] == ["eaaaaab"])
+
+        // Resumed from that very copy (same Message-ID): it holds the
+        // changes, so nothing is dropped; the original is still marked.
+        let again = retryServer()
+        let resumed = try await service(again).send(changed, replacingDraft: "eaaaaab", mayHaveSent: true)
+        #expect(resumed == .alreadySent(asWritten: false))
+        let tidy = try #require(again.requests.compactMap(SentRequest.init).first { $0.call("Email/set") != nil })
+        #expect(tidy.calls.first?.arguments["destroy"] == nil)
+        #expect(tidy.calls.first?.arguments["update"]?["e1"]?["keywords/$answered"] == .bool(true))
+    }
+
+    /// The server folds the subject's spaces; a retry is still the same message.
+    @Test func aRetryIgnoresSpacesTheServerFolded() async throws {
+        var spaced = retried()
+        spaced.subject = " 重试  "
+        let outcome = try await service(retryServer()).send(spaced, replacingDraft: nil, mayHaveSent: true)
+        #expect(outcome == .alreadySent(asWritten: true))
     }
 
     @Test func aCacheFromBeforeHiddenAddressesStillLoads() throws {
