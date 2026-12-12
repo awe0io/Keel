@@ -59,3 +59,10 @@ iPad 可以开多个窗口，共用一个 `AccountModel`。每个窗口报告自
 第一次连接失败（离线启动、服务器暂时不可达），在前台时按 2 秒起翻倍、最长 60 秒的间隔重试；下拉刷新会立刻重连。`NetworkMonitor`（`NWPathMonitor`）发现网络恢复时也会立刻重连或刷新，不等退避计时器；无可用网络路径时列表底部显示离线提示条，可一键跳系统设置。登录失效（401、刷新令牌被拒）不重试，等用户重新登录，免得错误凭据反复尝试被服务器封 IP。回到前台时也不自动连接、不连推送、不刷新，直到重新登录。
 
 新账号登录进入收件箱后请求系统通知权限；若用户开启了角标权限，收件箱未读数变化与退出账号时自动同步桌面图标角标。
+
+## 小组件和快捷操作
+
+- 小组件（`KeelWidget/`，WidgetKit 扩展）自己不连服务器，只读 App 写下的快照：屏幕上那个账号的收件箱未读数和第一页最新 6 封（`WidgetSnapshot`，`KeelCore`）。`AccountRootView` 在快照变化时写进 App Group 里的 `widget.json`（`WidgetBridge`），再让小组件重画。所以账号在前台时一直同步收件箱第一页（不管列表开没开），推送来了小组件跟着变；App 不在前台时停在最后一次看到的样子（还没有后台刷新）。退出最后一个账号写一份“已退出”。
+- App Group 是 `group.one.darker.keel`。免签 IPA 在 CI 里用 ad-hoc 签名把这个权限带进 App 和扩展；AltStore / SideStore 用自己的 Apple ID 重签时会把组名后面加上团队 ID，新名字记在 Info.plist 的 `ALTAppGroups`。`AppGroup` 依次试配置的名字、`ALTAppGroups`、描述文件里授权的同名组，用第一个 iOS 给得出容器的。都没有时小组件显示“打开 Keel 一次”，App 照常用。
+- 进 App 的链接统一是 `keel://`（`AppLink`）：`inbox`、`email?account=&id=`、`compose`、`search`、`temp-mail`。小组件点整块进收件箱、点一封信直接打开它；主屏图标长按的快捷操作（写邮件、搜索邮件、生成临时邮箱）的 type 就是同一个链接。快捷操作只有 scene delegate 收得到，所以 `AppDelegate` 给 SwiftUI 的场景挂了 `SceneDelegate`；链接两边都可能收到，`AppActions` 一秒内同一个只认一次。
+- 链接先放进 `AppActions.pending`，界面准备好了再取（冷启动时也不丢）：`RootView` 先切到链接里的账号，`AccountRootView` 处理临时邮箱（打开 Sheet，连上后生成并拷贝），其余交给 `MailRootView`（关掉设置 Sheet，选中收件箱、打开那封信或搜索栏）。写信页开着时不打断它。

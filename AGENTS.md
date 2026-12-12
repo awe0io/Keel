@@ -20,6 +20,7 @@
 ## 目录
 
 - `App/`：iOS 应用（SwiftUI）。工程由 `project.yml` 用 XcodeGen 生成，`.xcodeproj` 不进仓库。
+- `KeelWidget/`：主屏和锁屏小组件（WidgetKit 扩展），只读 App 写进 App Group 的收件箱快照，不连服务器。做法和免签包里 App Group 的坑见 `docs/ARCHITECTURE.md`“小组件和快捷操作”。
 - `KeelKit/`：Swift Package，逻辑尽量放这里，方便测试。
   - `JMAP`：协议层。会话、请求和回引、标准方法、RFC 8621 模型、EventSource 解析。不依赖 UIKit。
   - `KeelCore`：找服务器、登录（应用密码 / OAuth）、钥匙串、本地缓存、同步、邮件操作、HTML 正文处理。
@@ -49,5 +50,5 @@
 - squash 合并。CI 绿、Codex 审查意见处理完就合，不用问用户；合并后删分支。
 - 合到 main 且改到 `App/`、`KeelKit/`、`project.yml`、`VERSION` 时自动打免签 IPA，发 GitHub Release。版本号是 `x.y.z`，每一位只有一位数（用户定的）：在最新一个 Release 上加一，9 往前一位进位（`1.0.9` 之后是 `1.1.0`）。`VERSION` 是起点（`1.0.0`），要跳版本就把它改大。`CFBundleVersion` 仍是 CI 运行编号。
 - 发版漏了（比如打包那轮没分到机器，后面合进来的又只改了 CI、文档，不触发打包）：`gh workflow run ios.yml --ref main`，从 main 最新提交打包发版。别去重跑旧提交那轮：main 之后改过工作流的话，GitHub 不让 CI 给落后的提交打标签，发版那步会 403。
-- 免签 IPA 需要自签安装（AltStore / SideStore，或用自己的证书重签）。
+- 免签 IPA 需要自签安装（AltStore / SideStore，或用自己的证书重签）。打包时用 ad-hoc 签名带上 App Group 权限（小组件靠它），AltStore / SideStore 从二进制里读到才会注册这个组；免费 Apple ID 每 7 天最多 10 个 App ID，App 加小组件占 2 个。
 - Release 一出来就把版本号和下载链接发给用户。
