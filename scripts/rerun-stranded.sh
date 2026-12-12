@@ -42,10 +42,19 @@ while :; do
     # A newer run of the same workflow on the branch has its own result.
     # Not "the newest commit": a later commit on main that runs no build
     # (docs, CI) would leave the last app change without its release.
-    newest=$(gh api -X GET "repos/$repo/actions/workflows/$workflow/runs" -f branch="$branch" -F per_page=1 \
-        --jq '.workflow_runs[0].id')
-    if [ "$newest" != "$run" ]; then
-        echo "run $newest supersedes run $run on $branch: leaving it"
+    # Not a run that does nothing either: another label on a pull request,
+    # or an evening with nothing to release, skips every job but the plan.
+    superseded=
+    for newer in $(gh api -X GET "repos/$repo/actions/workflows/$workflow/runs" -f branch="$branch" -F per_page=20 \
+        --jq ".workflow_runs[] | select(.id > $run) | .id"); do
+        if [ "$(gh api "repos/$repo/actions/runs/$newer/jobs" \
+            --jq '[.jobs[] | select(.name != "Plan" and .conclusion != "skipped")] | length')" -gt 0 ]; then
+            superseded=$newer
+            break
+        fi
+    done
+    if [ -n "$superseded" ]; then
+        echo "run $superseded supersedes run $run on $branch: leaving it"
         exit 0
     fi
 

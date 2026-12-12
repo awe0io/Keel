@@ -42,6 +42,8 @@ jobs:
       build: ${{ steps.plan.outputs.build }}
       # Package the IPA for devices.
       ipa: ${{ steps.plan.outputs.ipa }}
+      # Compile the app and its UI tests for the simulator.
+      simulator: ${{ steps.plan.outputs.simulator }}
       release: ${{ steps.plan.outputs.release }}
       preview: ${{ steps.plan.outputs.preview }}
     steps:
@@ -58,18 +60,18 @@ jobs:
           PREVIEW: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.labels.*.name, '🚀 预览包') }}
         run: |
           set -euo pipefail
-          build=false ipa=false release=false preview=false
+          build=false ipa=false simulator=false release=false preview=false
           if [ "$EVENT" = pull_request ]; then
-            build=true
+            build=true simulator=true
             if [ "$PREVIEW" = true ]; then ipa=true preview=true; fi
           elif [ "$REF" != refs/heads/main ]; then
             # By hand on a branch: compiles and tests it.
-            build=true
+            build=true simulator=true
           else
             release=true
             if [ "$EVENT" = schedule ]; then
               # The evening release: only when the app changed since the last one.
-              latest=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 100 --json tagName -q '.[].tagName' \
+              latest=$(gh release list --repo "$GITHUB_REPOSITORY" --exclude-pre-releases --exclude-drafts --limit 100 --json tagName -q '.[].tagName' \
                 | sed -n 's/^v\([0-9][0-9]*\.[0-9]\.[0-9]\)$/\1/p' | sort -V | tail -n 1)
               if [ -n "$latest" ] && git diff --quiet "v$latest" HEAD -- App KeelWidget KeelKit project.yml VERSION; then
                 echo "nothing in the app changed since v$latest"
@@ -78,10 +80,11 @@ jobs:
             fi
             if [ "$release" = true ]; then build=true ipa=true; fi
           fi
-          echo "build=$build ipa=$ipa release=$release preview=$preview"
+          echo "build=$build ipa=$ipa simulator=$simulator release=$release preview=$preview"
           {
             echo "build=$build"
             echo "ipa=$ipa"
+            echo "simulator=$simulator"
             echo "release=$release"
             echo "preview=$preview"
           } >> "$GITHUB_OUTPUT"
@@ -114,7 +117,7 @@ jobs:
         run: |
           set -euo pipefail
           start=$(tr -d '[:space:]' < VERSION)
-          latest=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 100 --json tagName -q '.[].tagName' \
+          latest=$(gh release list --repo "$GITHUB_REPOSITORY" --exclude-pre-releases --exclude-drafts --limit 100 --json tagName -q '.[].tagName' \
             | sed -n 's/^v\([0-9][0-9]*\.[0-9]\.[0-9]\)$/\1/p' | sort -V | tail -n 1)
           version=$start
           if [ -n "$latest" ]; then
@@ -145,11 +148,11 @@ jobs:
       - name: Generate the project
         if: ${{ !cancelled() }}
         run: xcodegen generate
-      # Pull requests only compile (the app and its UI tests): minutes, not
-      # the 40 the screenshots take. Those run after a merge, or by hand
-      # (screenshots.yml).
+      # Pull requests (and runs by hand on a branch) only compile the app
+      # and its UI tests: minutes, not the 40 the screenshots take. Those
+      # run by hand (screenshots.yml).
       - name: Build for the simulator
-        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        if: ${{ !cancelled() && needs.plan.outputs.simulator == 'true' }}
         run: |
           set -o pipefail
           xcodebuild \
@@ -254,6 +257,12 @@ jobs:
     if: needs.plan.outputs.preview == 'true'
     needs: [plan, build]
     runs-on: ubuntu-latest
+    # Shared with preview-cleanup.yml: publishing and deleting a pull
+    # request's preview take turns, and the one that comes second sees
+    # what the first did.
+    concurrency:
+      group: preview-${{ github.event.pull_request.number }}
+      cancel-in-progress: false
     permissions:
       contents: write
       pull-requests: write
@@ -272,6 +281,13 @@ jobs:
       - name: Publish the prerelease
         run: |
           set -euo pipefail
+          # Closed while this built: the cleanup has run or waits for this
+          # job, and a preview made now would outlive it.
+          if [ "$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq .state)" != open ]; then
+            echo "pull request #$PR is closed: no preview"
+            echo "closed=true" >> "$GITHUB_ENV"
+            exit 0
+          fi
           tag="pr-$PR"
           if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release delete "$tag" --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes
@@ -286,6 +302,7 @@ jobs:
           url=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[0].url')
           echo "url=$url" >> "$GITHUB_ENV"
       - name: Link it in the pull request
+        if: env.closed != 'true'
         run: |
           set -euo pipefail
           marker='<!-- keel-preview -->'

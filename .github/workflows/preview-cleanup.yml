@@ -9,6 +9,11 @@ on:
 permissions:
   contents: write
 
+# Shared with ios.yml's preview job, so they take turns (see there).
+concurrency:
+  group: preview-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
 jobs:
   cleanup:
     name: Delete the preview build
