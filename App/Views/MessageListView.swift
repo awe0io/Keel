@@ -7,6 +7,13 @@ struct MessageListView: View {
     let mailboxId: String
     @Binding var selection: String?
     @Binding var opened: OpenedEmail?
+    /// Set from outside (the quick action) to open the search field.
+    @Binding var searchRequested: Bool
+    /// Set from outside (the widget opening a message of this list's
+    /// first page): a search or filter that would hide it goes. The
+    /// message itself is opened from outside, so it opens with this list
+    /// off screen too (iPhone).
+    @Binding var revealRequest: String?
     let compose: (ComposeRequest) -> Void
 
     @Environment(NetworkMonitor.self) private var network
@@ -103,6 +110,16 @@ struct MessageListView: View {
     private func withSearch(_ content: some View) -> some View {
         content
             .modifier(SearchOnDemand(isOn: showsSearch, text: $query, isPresented: $searchFocused))
+            .onChange(of: searchRequested, initial: true) {
+                guard searchRequested else { return }
+                searchRequested = false
+                startSearch()
+            }
+            .onChange(of: revealRequest, initial: true) {
+                guard revealRequest != nil else { return }
+                revealRequest = nil
+                clearSearchAndFilter()
+            }
             .onChange(of: searchFocused) {
                 // Cancelled: the field goes away again.
                 if !searchFocused { showsSearch = false }
@@ -151,7 +168,9 @@ struct MessageListView: View {
             .onChange(of: selection) {
                 if selection != pinnedRow?.id { pinnedRow = nil }
                 guard let email = rows.first(where: { $0.id == selection }) else {
-                    opened = nil
+                    // Not one opened from outside that a search or filter
+                    // here still leaves out (the widget's).
+                    if opened?.email.id != selection { opened = nil }
                     return
                 }
                 opened = OpenedEmail(email: email, mailboxId: context(email))
@@ -224,12 +243,7 @@ struct MessageListView: View {
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
                     Feedback.selection()
-                    showsSearch = true
-                    // Once the field is there, focus it.
-                    Task { @MainActor in
-                        await Task.yield()
-                        searchFocused = true
-                    }
+                    startSearch()
                 } label: {
                     Label("搜索", systemImage: "magnifyingglass")
                 }
@@ -253,6 +267,35 @@ struct MessageListView: View {
             } label: {
                 Label("写邮件", systemImage: "square.and.pencil")
             }
+        }
+    }
+
+    /// Back to the whole mailbox, leaving the selection alone.
+    private func clearSearchAndFilter() {
+        if showsSearch || results != nil {
+            searchGeneration += 1
+            query = ""
+            results = nil
+            isSearching = false
+            searchFocused = false
+            showsSearch = false
+        }
+        if filter != .all {
+            filterGeneration += 1
+            pinnedRow = nil
+            filter = .all
+            filtered = nil
+            isFiltering = false
+            isFilteringMore = false
+        }
+    }
+
+    private func startSearch() {
+        showsSearch = true
+        // Once the field is there, focus it.
+        Task { @MainActor in
+            await Task.yield()
+            searchFocused = true
         }
     }
 

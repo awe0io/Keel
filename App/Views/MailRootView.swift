@@ -25,6 +25,10 @@ struct MailRootView: View {
     let account: AccountModel
     let tempMail: TempMailStore
     let openTempMail: () -> Void
+    /// Opens the temporary addresses and makes one (the quick action).
+    let makeTempAddress: () -> Void
+    /// From the widget or a quick action; taken and cleared here.
+    @Binding var link: AppLink?
     @State private var selectedMailbox: String?
     @State private var selectedEmail: String?
     @State private var opened: OpenedEmail?
@@ -33,6 +37,14 @@ struct MailRootView: View {
     @State private var compactColumn: NavigationSplitViewColumn = .sidebar
     @State private var composing: ComposeRequest?
     @State private var showsSettings = false
+    @State private var showsAdmin = false
+    @Environment(\.sceneSession) private var sceneSession
+    @State private var searchRequested = false
+    /// A message from the widget the list must not hide (search, filter).
+    @State private var revealRequest: String?
+    /// The mailbox is being picked to show a message opened with it: its
+    /// change leaves that message open.
+    @State private var keepsOpened = false
 
     private var currentMailbox: String? { selectedMailbox ?? account.inbox?.id }
 
@@ -40,12 +52,12 @@ struct MailRootView: View {
         NavigationSplitView(preferredCompactColumn: $compactColumn) {
             MailboxListView(
                 account: account, tempMail: tempMail, openTempMail: openTempMail,
-                selection: $selectedMailbox, showsSettings: $showsSettings)
+                selection: $selectedMailbox, showsSettings: $showsSettings, showsAdmin: $showsAdmin)
         } content: {
             if let mailboxId = currentMailbox {
                 MessageListView(
                     account: account, mailboxId: mailboxId, selection: $selectedEmail, opened: $opened,
-                    compose: { composing = $0 }
+                    searchRequested: $searchRequested, revealRequest: $revealRequest, compose: { composing = $0 }
                 )
                 .id(mailboxId)
             } else if let error = account.connectionError {
@@ -75,15 +87,92 @@ struct MailRootView: View {
             SettingsView(account: account)
         }
         .onChange(of: selectedMailbox) {
+            // Not a message opened with it (from the widget).
+            if keepsOpened {
+                keepsOpened = false
+                return
+            }
             selectedEmail = nil
             opened = nil
+            revealRequest = nil
         }
+        .onChange(of: link, initial: true) { openLink() }
         .task(id: account.inbox?.id) {
             // iPad lists the inbox beside the mailboxes. On iPhone a selected
             // mailbox would push its list over them.
             guard sizeClass == .regular else { return }
             if selectedMailbox == nil, let inbox = account.inbox?.id { selectedMailbox = inbox }
         }
+    }
+
+    // MARK: Links
+
+    private func openLink() {
+        guard let link else { return }
+        self.link = nil
+        Task {
+            // A sheet over the mail would hide what opens (or block another
+            // sheet). Not the composer, nor signing in: what is being
+            // written stays.
+            if showsSettings || showsAdmin {
+                showsSettings = false
+                showsAdmin = false
+                // Let the dismissal start, then see it through.
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+            await Presentation.waitForDismissals(in: sceneSession)
+            // Not over a sheet left open (composer, signing in): it would not
+            // show, and the composer's message stays.
+            if link == .compose || link == .newTempAddress, composing != nil || Presentation.showsSheet(in: sceneSession) {
+                return
+            }
+            switch link {
+            case .compose:
+                composing = ComposeRequest(title: "新邮件", message: account.newMessage())
+            case .search:
+                showInbox()
+                searchRequested = true
+            case .inbox:
+                showInbox()
+            case .email(_, let id):
+                open(id)
+            case .newTempAddress:
+                makeTempAddress()
+            }
+        }
+    }
+
+    /// The inbox's list, with nothing open over it.
+    private func showInbox() {
+        guard let inbox = account.inbox?.id else { return }
+        // One left from a message opened while the list was off screen
+        // would close the search field this may open.
+        revealRequest = nil
+        if selectedMailbox != inbox {
+            selectedMailbox = inbox
+        } else {
+            selectedEmail = nil
+            opened = nil
+        }
+        compactColumn = .content
+    }
+
+    /// A message from the widget: it lists the inbox's first page, so it is
+    /// there unless it went since. Then the inbox opens instead. Opened
+    /// here, not by the list, which iPhone may not show on the way; the
+    /// list only drops a search or filter that would hide it.
+    private func open(_ id: String) {
+        guard let inbox = account.inbox?.id,
+            let email = account.page(inbox)?.emails.first(where: { $0.id == id })
+        else { return showInbox() }
+        revealRequest = id
+        opened = OpenedEmail(email: email, mailboxId: inbox)
+        selectedEmail = id
+        if selectedMailbox != inbox {
+            keepsOpened = true
+            selectedMailbox = inbox
+        }
+        compactColumn = .detail
     }
 }
 
@@ -100,6 +189,9 @@ struct AccountRootView: View {
     /// another account, so another account's never show.
     @State private var tempMail: TempMailStore
     @State private var showsTempMail = false
+    /// A link (widget, quick action) for the mail views to open.
+    @State private var mailLink: AppLink?
+    @Environment(\.sceneSession) private var sceneSession
 
     init(account: AccountModel) {
         self.account = account
@@ -107,7 +199,10 @@ struct AccountRootView: View {
     }
 
     var body: some View {
-        MailRootView(account: account, tempMail: tempMail, openTempMail: { showsTempMail = true })
+        MailRootView(
+            account: account, tempMail: tempMail, openTempMail: { showsTempMail = true },
+            makeTempAddress: makeTempAddress, link: $mailLink
+        )
             .overlay(alignment: .top) {
                 VStack(spacing: 8) {
                     if let toast = account.toast {
@@ -165,6 +260,73 @@ struct AccountRootView: View {
             .onChange(of: account.inbox?.unreadEmails, initial: true) {
                 Task { await app.syncBadge() }
             }
+            // The inbox's first page is kept current whichever list is on
+            // screen (iPhone opens on the mailboxes): the widget shows it.
+            .task(id: account.inbox?.id) {
+                guard let inbox = account.inbox?.id else { return }
+                account.beginShowing(inbox)
+                await account.refreshList(inbox)
+                while !Task.isCancelled { try? await Task.sleep(for: .seconds(3600)) }
+                account.endShowing(inbox)
+            }
+            .onChange(of: widgetSnapshot, initial: true) { _, snapshot in
+                WidgetBridge.publish(snapshot)
+            }
+            .onChange(of: account.features.management || account.needsManagementGrant, initial: true) {
+                _, hasTempMail in
+                QuickActions.update(signedIn: true, tempMail: hasTempMail)
+            }
+            .onChange(of: AppActions.shared.pending, initial: true) { takeLink() }
+            .onChange(of: sceneSession) { takeLink() }
+    }
+
+    private var widgetSnapshot: WidgetSnapshot {
+        WidgetSnapshot(
+            accountId: account.config.id, accountEmail: account.config.email, inbox: account.inbox,
+            page: account.inbox.flatMap { account.page($0.id) })
+    }
+
+    /// Takes a link meant for this account (`RootView` switches accounts
+    /// first) and hands it to the mail views, which close their own sheets
+    /// first; this one is closed here.
+    private func takeLink() {
+        let actions = AppActions.shared
+        guard let pending = actions.pending, pending.isFor(scene: sceneSession) else { return }
+        let link = pending.link
+        guard link.account == nil || link.account == account.config.id else { return }
+        actions.pending = nil
+        // Already showing the addresses: make one there, unless something
+        // is over them (a composer opened from their mail).
+        if link == .newTempAddress, showsTempMail {
+            if Presentation.presented(in: sceneSession).count <= 1 { makeTempAddress() }
+            return
+        }
+        Task {
+            if showsTempMail {
+                showsTempMail = false
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+            mailLink = link
+        }
+    }
+
+    /// Opens the temporary addresses and makes one, copied.
+    private func makeTempAddress() {
+        showsTempMail = true
+        Task {
+            // Without the grant, the sheet says how to get it.
+            guard account.features.management || !account.needsManagementGrant else { return }
+            // Launched by the quick action: wait for the connection.
+            var tries = 0
+            while account.service == nil, tries < 50 {
+                if account.needsSignIn || account.connectionError != nil { return }
+                try? await Task.sleep(for: .milliseconds(200))
+                tries += 1
+            }
+            guard account.features.management else { return }
+            // Makes it and copies it; the sheet shows it, or what went wrong.
+            await tempMail.make(lasting: .current)
+        }
     }
 }
 
@@ -174,10 +336,10 @@ struct MailboxListView: View {
     let openTempMail: () -> Void
     @Binding var selection: String?
     @Binding var showsSettings: Bool
+    @Binding var showsAdmin: Bool
     @Environment(AppModel.self) private var app
     @State private var reauthenticating = false
     @State private var addingAccount = false
-    @State private var showsAdmin = false
     @State private var grantingManagement = false
 
     var body: some View {

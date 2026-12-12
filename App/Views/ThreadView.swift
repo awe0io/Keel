@@ -59,7 +59,13 @@ struct ThreadView: View {
             .padding(.bottom, 24)
         }
         .navigationBarTitleDisplayMode(.inline)
-        .task { await load() }
+        // Opened before the account connected (a cold launch from the
+        // widget, the cached list): it waits, then loads once connected.
+        .task(id: connection) {
+            guard emails.isEmpty else { return }
+            error = nil
+            await load()
+        }
         .toolbar { toolbar }
     }
 
@@ -80,8 +86,17 @@ struct ThreadView: View {
             if let last = emails.last { expanded.insert(last.id) }
             account.markRead(emails)
         } catch {
+            // Still connecting: keep waiting rather than fail.
+            guard connection != .connecting else { return }
             self.error = error.localizedDescription
         }
+    }
+
+    private enum Connection { case connecting, failed, connected }
+
+    private var connection: Connection {
+        if account.service != nil { return .connected }
+        return account.needsSignIn || account.connectionError != nil ? .failed : .connecting
     }
 
     /// Flagged when any of its emails is (an older one, say, that a

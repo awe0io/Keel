@@ -10,6 +10,11 @@ enum TempLifetime: Int, CaseIterable, Identifiable {
     static let storageKey = "tempMailMinutes"
     static let standard = TempLifetime.fifteen
 
+    /// The one picked last, as `@AppStorage(storageKey)` has it.
+    static var current: TempLifetime {
+        TempLifetime(rawValue: UserDefaults.standard.integer(forKey: storageKey)) ?? .standard
+    }
+
     var id: Int { rawValue }
 
     var title: String {
