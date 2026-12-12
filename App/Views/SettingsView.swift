@@ -9,6 +9,16 @@ struct SettingsView: View {
     @Environment(AppModel.self) private var app
     @AppStorage(Feedback.key) private var haptics = true
     @State private var addingAccount = false
+    /// The on-screen account's server admin, when it may have one.
+    @State private var server: AdminModel?
+    @State private var grantingManagement = false
+
+    /// Shown as soon as the settings open when it was known to administer
+    /// the server, not a moment later.
+    private var showsServer: Bool {
+        guard let server else { return false }
+        return server.access == nil ? account.administersServer == true : server.administers
+    }
 
     private var version: String {
         Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
@@ -24,6 +34,29 @@ struct SettingsView: View {
                         } label: {
                             AccountRow(account: item, isOnScreen: item === account)
                         }
+                    }
+                }
+
+                if let server, showsServer {
+                    Section("服务器") {
+                        NavigationLink {
+                            ServerHomeView(model: server)
+                        } label: {
+                            ServerEntryRow(
+                                title: "服务器管理", detail: "用户、域名、收发记录和垃圾邮件",
+                                symbol: "server.rack", color: .blue, count: nil)
+                        }
+                    }
+                } else if account.needsManagementGrant {
+                    Section("服务器") {
+                        Button {
+                            grantingManagement = true
+                        } label: {
+                            ServerEntryRow(
+                                title: "服务器管理", detail: "要再授权一次：登录时 Keel 只请求了收发邮件的权限",
+                                symbol: "server.rack", color: .blue, count: nil)
+                        }
+                        .foregroundStyle(Color.primary)
                     }
                 }
 
@@ -49,6 +82,19 @@ struct SettingsView: View {
             .sheet(isPresented: $addingAccount) {
                 SignInView(adding: true)
             }
+            .sheet(isPresented: $grantingManagement) {
+                SignInView(existing: account.config, grantingManagement: true)
+            }
+        }
+        .task(id: account.service != nil && account.features.management) {
+            guard let service = account.service, account.features.management else {
+                server = nil
+                return
+            }
+            let model = AdminModel(account: account, mail: service)
+            server = model
+            await model.load()
+            if model.access != nil { account.administersServer = model.administers }
         }
     }
 }
