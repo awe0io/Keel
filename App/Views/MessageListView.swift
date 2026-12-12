@@ -91,7 +91,7 @@ struct MessageListView: View {
     private var chrome: some View {
         list
             .listStyle(.plain)
-            .overlay { emptyState }
+            .overlay { filterLoading }
             .navigationTitle(mailbox.map(MailboxTree.title(for:)) ?? "")
             .toolbar { toolbarItems }
             .safeAreaInset(edge: .bottom) {
@@ -235,6 +235,18 @@ struct MessageListView: View {
                 }
                 .listRowSeparator(.hidden)
             }
+            // A row, not an overlay: an overlay sits in the safe area, which
+            // grows and shrinks with the large title while pulling to
+            // refresh, and the empty state jumped up and down with it (the
+            // user). As a row it moves with the pull, like Mail.
+            if showsEmptyState {
+                emptyState
+                    .frame(height: 420)
+                    .listRowInsets(EdgeInsets())
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(Color.clear)
+                    .selectionDisabled()
+            }
         }
     }
 
@@ -321,31 +333,39 @@ struct MessageListView: View {
         return ""
     }
 
+    /// A filter's first page loading, over the list.
     @ViewBuilder
-    private var emptyState: some View {
+    private var filterLoading: some View {
         if isFiltering, filtered == nil, results == nil {
             ProgressView()
                 .allowsHitTesting(false)
-        } else if rows.isEmpty, pending.isEmpty, !account.isLoading(mailboxId) || account.page(mailboxId) != nil,
-            !isSearching || results != nil, !isFiltering || filtered != nil
-        {
-            // Not while refreshing what is already shown (pull to refresh):
-            // the empty state went away for the moment it loaded and came
-            // back, a flash. Only while nothing has loaded yet.
-            if results != nil {
-                EmptyState(title: "没有找到", systemImage: "magnifyingglass", detail: "换个关键词试试。")
-            } else if filter != .all, filtered != nil {
-                switch filter {
-                case .all:
-                    EmptyView()
-                case .unread:
-                    EmptyState(title: "没有未读邮件", systemImage: "envelope.open")
-                case .flagged:
-                    EmptyState(title: "没有加旗标的邮件", systemImage: "flag")
-                case .attachments:
-                    EmptyState(title: "没有带附件的邮件", systemImage: "paperclip")
-                }
-            } else if page != nil {
+        }
+    }
+
+    /// Nothing to list, once something has loaded. Not while refreshing what
+    /// is already shown (pull to refresh): it went away for the moment that
+    /// loaded and came back, a flash.
+    private var showsEmptyState: Bool {
+        guard rows.isEmpty, pending.isEmpty, page != nil else { return false }
+        if isFiltering, filtered == nil, results == nil { return false }
+        return (!account.isLoading(mailboxId) || account.page(mailboxId) != nil)
+            && (!isSearching || results != nil)
+            && (!isFiltering || filtered != nil)
+    }
+
+    @ViewBuilder
+    private var emptyState: some View {
+        if results != nil {
+            EmptyState(title: "没有找到", systemImage: "magnifyingglass", detail: "换个关键词试试。")
+        } else {
+            switch filter {
+            case .unread:
+                EmptyState(title: "没有未读邮件", systemImage: "envelope.open")
+            case .flagged:
+                EmptyState(title: "没有加旗标的邮件", systemImage: "flag")
+            case .attachments:
+                EmptyState(title: "没有带附件的邮件", systemImage: "paperclip")
+            case .all:
                 switch mailbox?.role {
                 case "inbox": EmptyState(title: "收件箱是空的", systemImage: "tray", detail: "新邮件会出现在这里。")
                 case "junk": EmptyState(title: "没有垃圾邮件", systemImage: "xmark.bin", detail: "Stalwart 拦下的邮件会放在这里。")
