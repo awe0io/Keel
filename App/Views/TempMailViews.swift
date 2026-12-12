@@ -37,6 +37,9 @@ final class TempMailStore {
     /// When the newest mail announced (or seen in the open addresses) came:
     /// an older one found later, say in its whole text, doesn't replace it.
     private var announcedUpTo = Date.distantPast
+    /// Mail new since an earlier look whose whole text is still to be read
+    /// for a code: still news when a failed read is tried again.
+    private var unread: Set<String> = []
 
     /// Codes found in the whole text of mails whose preview had none.
     private var bodyCodes: [String: String] = [:]
@@ -164,7 +167,8 @@ final class TempMailStore {
         if let news = merged.first(where: { fresh.contains($0.id) && code(in: $0) != nil }) {
             announce(news)
         }
-        await findCodesInBodies(fresh: fresh)
+        unread = unread.union(fresh).intersection(merged.map(\.id))
+        await findCodesInBodies()
     }
 
     /// Says a code came: a tap, the banner, and VoiceOver.
@@ -193,8 +197,7 @@ final class TempMailStore {
     /// A code past the 256 characters of the preview: read the whole text
     /// of the newest few mails to each address that had none, once each.
     /// Per address, so a busy one doesn't keep another's code hidden.
-    /// `fresh`: mail new since the last look, whose code is news.
-    private func findCodesInBodies(fresh: Set<String>) async {
+    private func findCodesInBodies() async {
         var seen: Set<String> = []
         let unread = (addresses ?? []).flatMap { address in
             mails(for: address).prefix(3).filter {
@@ -213,9 +216,10 @@ final class TempMailStore {
                 continue
             }
             bodyChecked.insert(mail.id)
+            let isNews = unread.remove(mail.id) != nil
             if let code {
                 withAnimation(Motion.standard) { bodyCodes[mail.id] = code }
-                if fresh.contains(mail.id) { announce(mail) }
+                if isNews { announce(mail) }
             }
         }
     }
