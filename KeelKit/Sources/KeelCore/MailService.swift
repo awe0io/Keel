@@ -578,9 +578,13 @@ public actor MailService {
         if mayHaveSent, let messageId = message.messageId {
             let copies = try await copies(of: messageId, sent: sent.id, drafts: drafts.id)
             if let sentId = copies.sent {
-                let replaced = [draftId].compactMap { $0 } + copies.drafts.filter { $0 != draftId }
+                // Compared before anything is dropped: if the changes did not
+                // go out, the draft that holds them stays.
+                let asWritten =
+                    try await email(sentId, completeBodies: true).map { Self.isSame(message, as: $0) } ?? true
+                let older = copies.drafts.filter { $0 != draftId }
+                let replaced = asWritten ? [draftId].compactMap { $0 } + older : older
                 try? await tidyUp(after: message, destroying: replaced)
-                let asWritten = try await email(sentId).map { Self.isSame(message, as: $0) } ?? true
                 return .alreadySent(asWritten: asWritten)
             }
             leftovers = copies.drafts.filter { $0 != draftId }
@@ -641,8 +645,8 @@ public actor MailService {
         return .sent
     }
 
-    /// Whether a sent email is this message as written: the same subject,
-    /// recipients, text and number of files.
+    /// Whether a sent email is this message as written: the same sender,
+    /// subject, recipients, text and number of files.
     static func isSame(_ message: OutgoingMessage, as email: Email) -> Bool {
         func addresses(_ list: [EmailAddress]?) -> Set<String> {
             Set((list ?? []).map { $0.email.lowercased() }.filter { !$0.isEmpty })
@@ -650,12 +654,12 @@ public actor MailService {
         func text(_ value: String) -> String {
             value.replacingOccurrences(of: "\r\n", with: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
         }
-        // A stored copy may leave Bcc out; compared only when it kept it.
-        let bccMatches = email.bcc == nil || addresses(email.bcc) == addresses(message.bcc)
-        return (email.subject ?? "") == message.subject
+        // Stalwart keeps Bcc on the sent copy (checked on 1.2.4).
+        return addresses(email.from) == addresses([message.from])
+            && (email.subject ?? "") == message.subject
             && addresses(email.to) == addresses(message.to)
             && addresses(email.cc) == addresses(message.cc)
-            && bccMatches
+            && addresses(email.bcc) == addresses(message.bcc)
             && text(ReplyComposer.plainText(of: email)) == text(message.body)
             && (email.attachments ?? []).count == message.attachments.count
     }

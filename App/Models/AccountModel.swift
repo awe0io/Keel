@@ -818,6 +818,9 @@ final class AccountModel {
     /// A saved draft as a message to keep writing.
     func resume(_ draft: Email) -> OutgoingMessage {
         var message = ReplyComposer.resume(draft, identities: identities)
+        // Opened as a new draft beside the full one (the server cut its
+        // text): a send must not take the full one for an earlier try.
+        if draft.hasTruncatedBody { message.messageId = nil }
         if message.from.email.isEmpty {
             message.from = defaultIdentity?.address ?? EmailAddress(name: config.displayName, email: config.email)
             message.identityId = defaultIdentity?.id
@@ -845,9 +848,12 @@ final class AccountModel {
             settleDeviceCopy(pendingId, replaced: replaced, now: saved)
             throw MailError.notSubmitted(reason: reason, draftId: saved)
         }
-        settleDeviceCopy(pendingId, replaced: replaced, now: nil)
-        // An earlier version went out, not this one: the composer says so.
-        if outcome != .alreadySent(asWritten: false) { Feedback.success() }
+        // An earlier version went out, not this one: the composer says so,
+        // and the copies holding the changes stay until it is sent or saved.
+        if outcome != .alreadySent(asWritten: false) {
+            settleDeviceCopy(pendingId, replaced: replaced, now: nil)
+            Feedback.success()
+        }
         threadCache.removeAll()
         Task { await refreshAll() }
         return outcome

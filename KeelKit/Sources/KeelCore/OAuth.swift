@@ -329,6 +329,9 @@ public actor OAuthAuthenticator: Authenticator {
     private func refreshOnce() async throws {
         if let refreshing {
             let from = refreshingFrom
+            // Whoever resumes first clears it, so a later refresh starts anew
+            // instead of reusing this finished one.
+            defer { if self.refreshing == refreshing { self.refreshing = nil } }
             adopt(try await refreshing.value, replacing: from)
             return
         }
@@ -342,7 +345,7 @@ public actor OAuthAuthenticator: Authenticator {
             return (tokens: fresh, saved: (try? store(fresh)) != nil)
         }
         refreshing = task
-        defer { refreshing = nil }
+        defer { if refreshing == task { refreshing = nil } }
         adopt(try await task.value, replacing: current)
     }
 

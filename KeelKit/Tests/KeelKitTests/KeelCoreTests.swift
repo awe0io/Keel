@@ -628,6 +628,33 @@ struct MailServiceTests {
         moreRecipients.to.append(EmailAddress(email: "bob@example.net"))
         let again = try await service(retryServer()).send(moreRecipients, replacingDraft: nil, mayHaveSent: true)
         #expect(again == .alreadySent(asWritten: false))
+        var blindCopy = retried()
+        blindCopy.bcc = [EmailAddress(email: "bob@example.net")]
+        let hidden = try await service(retryServer()).send(blindCopy, replacingDraft: nil, mayHaveSent: true)
+        #expect(hidden == .alreadySent(asWritten: false))
+        var otherSender = retried()
+        otherSender.from = EmailAddress(email: "hidden.k3x9@keel.test")
+        let other = try await service(retryServer()).send(otherSender, replacingDraft: nil, mayHaveSent: true)
+        #expect(other == .alreadySent(asWritten: false))
+    }
+
+    /// The draft holding changes that did not go out stays on the server;
+    /// the older copy of what did go out is dropped.
+    @Test func changesThatDidNotGoOutKeepTheirDraft() async throws {
+        var changed = retried()
+        changed.body += "\n补一句"
+        let transport = retryServer()
+        let outcome = try await service(transport).send(changed, replacingDraft: "old", mayHaveSent: true)
+        #expect(outcome == .alreadySent(asWritten: false))
+        let requests = transport.requests.compactMap(SentRequest.init)
+        let followUp = try #require(requests.first { $0.call("Email/set") != nil })
+        #expect(followUp.calls.first?.arguments["destroy"] == ["eaaaaab"])
+    }
+
+    @Test func aCacheFromBeforeHiddenAddressesStillLoads() throws {
+        let old = Data(#"{"mailboxes":[],"pages":{},"savedAt":"2026-12-01T00:00:00Z"}"#.utf8)
+        let snapshot = try JMAPCoding.decoder.decode(MailSnapshot.self, from: old)
+        #expect(snapshot.hiddenAddresses.isEmpty)
     }
 
     @Test func aResumedDraftKeepsItsMessageId() {

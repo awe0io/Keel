@@ -276,9 +276,9 @@ struct ComposeView: View {
             if case .alreadySent(let asWritten) = outcome {
                 guard asWritten else {
                     // An earlier version went out; the changes since did
-                    // not. They stay here, as a new message, to send.
+                    // not. They stay here (and in the draft this replaces),
+                    // as a new message, to send.
                     unanswered = false
-                    draftId = nil
                     message.messageId = OutgoingMessage.newMessageId(from: message.from)
                     Feedback.warning()
                     self.error = "改动之前的那一版其实已经发出去了。要把改过的这一版也发出去，再点一次发送。"
