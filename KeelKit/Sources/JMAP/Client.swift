@@ -166,6 +166,13 @@ public actor JMAPClient {
 
     public var isRejected: Bool { rejected }
 
+    /// The account is going away (signed out): nothing more is sent, and
+    /// requests under way fail when they come back for anything else.
+    public func close() {
+        rejected = true
+        onRejected = nil
+    }
+
     private func reject() async {
         guard !rejected else { return }
         rejected = true

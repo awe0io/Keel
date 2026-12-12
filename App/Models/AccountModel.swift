@@ -307,7 +307,14 @@ final class AccountModel {
         connect()
     }
 
+    /// Signed out: nothing more is written to the device or sent.
+    private(set) var isClosed = false
+
     func stop() {
+        isClosed = true
+        if let client = service?.client { Task { await client.close() } }
+        service = nil
+        flushAgain = false
         pushTask?.cancel()
         connectTask?.cancel()
         reconnectTask?.cancel()
@@ -616,12 +623,25 @@ final class AccountModel {
     func file(for part: EmailBodyPart) async throws -> URL {
         guard let service else { throw NotConnected() }
         let data = try await service.blob(part)
-        let directory = FileManager.default.temporaryDirectory.appending(path: part.blobId ?? UUID().uuidString)
+        guard !isClosed else { throw NotConnected() }
+        let directory = filesDirectory.appending(path: part.blobId ?? UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let name = (part.name?.isEmpty == false ? part.name! : "附件").replacingOccurrences(of: "/", with: "-")
-        let url = directory.appending(path: name)
-        try data.write(to: url, options: .atomic)
+        let url = directory.appending(path: Self.safeFileName(part.name))
+        try data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         return url
+    }
+
+    /// Where this account's attachments are written for Quick Look; removed
+    /// when it signs out.
+    var filesDirectory: URL {
+        FileManager.default.temporaryDirectory.appending(path: "Keel-\(config.id.uuidString)", directoryHint: .isDirectory)
+    }
+
+    /// One path component: no slashes, never "." or "..".
+    static func safeFileName(_ name: String?) -> String {
+        let cleaned = (name ?? "").replacingOccurrences(of: "/", with: "-")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return cleaned.isEmpty || cleaned.allSatisfy({ $0 == "." }) ? "附件" : cleaned
     }
 
     // MARK: Actions
@@ -919,6 +939,7 @@ final class AccountModel {
     /// Leaving the composer: the draft goes to the device first, then to
     /// the server, so nothing typed is lost when the server is out of reach.
     func keepDraft(_ message: OutgoingMessage, replacing draftId: String?, pending pendingId: UUID?) {
+        guard !isClosed else { return }
         let draft = PendingDraft(
             id: pendingId ?? UUID(), message: message, replacing: serverDraftId(draftId, pending: pendingId))
         pendingDrafts.removeAll { $0.id == draft.id }
@@ -954,6 +975,7 @@ final class AccountModel {
 
     /// Saves the drafts kept on the device to the server, oldest first.
     func flushDrafts(announce: Bool) async {
+        guard !isClosed else { return }
         guard !pendingDrafts.isEmpty else { return }
         guard !isFlushingDrafts else {
             // The pass under way goes round once more when it is done.
@@ -1019,6 +1041,7 @@ final class AccountModel {
     private static let keptOnDevice = "没连上服务器，草稿先存在这台设备上，连上后会自动存进草稿箱"
 
     private func persistDrafts() {
+        guard !isClosed else { return }
         do {
             try outbox.save(pendingDrafts)
         } catch {
@@ -1109,6 +1132,7 @@ final class AccountModel {
     }
 
     private func persist() {
+        guard !isClosed else { return }
         cache.save(
             MailSnapshot(
                 mailboxes: mailboxes, pages: pages, savedAt: lastSync ?? Date(),

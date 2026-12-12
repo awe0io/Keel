@@ -266,7 +266,10 @@ public struct OAuthClient: Sendable {
         request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.httpBody = Data(Self.formEncode(form).utf8)
-        let (data, response) = try await transport.data(for: request)
+        // Not followed: a 307 or 308 would carry the code verifier or the
+        // refresh token in the body to wherever it points.
+        let (data, response) = try await transport.data(for: request, followRedirects: false)
+        if (300..<400).contains(response.statusCode) { throw OAuthError.invalidResponse }
         guard let reply = try? JMAPCoding.decoder.decode(JSONValue.self, from: data) else {
             throw OAuthError.invalidResponse
         }

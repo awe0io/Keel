@@ -180,6 +180,9 @@ public enum ReplyComposer {
         return result
     }
 
+    /// An HTML body's text, for showing it where only text is edited.
+    public static func htmlText(_ html: String) -> String { stripTags(html) }
+
     static func stripTags(_ html: String) -> String {
         var text = html.replacingOccurrences(
             of: "<(style|script|head)\\b[^>]*>[\\s\\S]*?</\\1\\s*>", with: "",

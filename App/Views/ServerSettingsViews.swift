@@ -45,12 +45,12 @@ struct VacationView: View {
                         DatePicker("结束", selection: endDay, in: (vacation?.fromDate ?? .distantPast)..., displayedComponents: .date)
                     }
                 }
-                Section("回复") {
+                Section {
                     TextField("主题", text: text(\.subject), prompt: Text("我在休假"))
-                    TextEditor(text: text(\.textBody))
+                    TextEditor(text: replyText)
                         .frame(minHeight: 160)
                         .overlay(alignment: .topLeading) {
-                            if (vacation?.textBody ?? "").isEmpty {
+                            if replyText.wrappedValue.isEmpty {
                                 Text("写点什么，比如什么时候回来、急事找谁。")
                                     .foregroundStyle(.tertiary)
                                     .padding(.top, 8)
@@ -58,6 +58,12 @@ struct VacationView: View {
                                     .allowsHitTesting(false)
                             }
                         }
+                } header: {
+                    Text("回复")
+                } footer: {
+                    if onlyHTML {
+                        Text("这条回复是在网页后台用带格式的 HTML 写的，这里显示的是它的文字。改了以后会存成纯文本，格式不再保留。")
+                    }
                 }
             }
         }
@@ -99,6 +105,21 @@ struct VacationView: View {
             vacation?[keyPath: path] = value
             scheduleSave(after: 0)
         }
+    }
+
+    /// The reply's text. One set only as HTML (in the web admin) shows as
+    /// its text instead of an empty box: typing into what looks empty
+    /// would replace it without anyone seeing it was there.
+    private var replyText: Binding<String> {
+        Binding {
+            vacation?.textBody ?? vacation?.htmlBody.map(ReplyComposer.htmlText) ?? ""
+        } set: { value in
+            text(\.textBody).wrappedValue = value
+        }
+    }
+
+    private var onlyHTML: Bool {
+        (vacation?.textBody ?? "").isEmpty && !(vacation?.htmlBody ?? "").isEmpty
     }
 
     private func text(_ path: WritableKeyPath<VacationResponse, String?>) -> Binding<String> {

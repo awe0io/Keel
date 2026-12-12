@@ -524,8 +524,11 @@ struct SignInView: View {
     private func signInWithOAuth() async {
         let session = webAuthenticationSession
         let result = await model.signInWithOAuth { url in
+            // Adding an account: a fresh browser session, or the sign-in
+            // page would go straight through as the account already here.
             try await session.authenticate(
-                using: url, callbackURLScheme: OAuthClient.callbackScheme, preferredBrowserSession: .shared)
+                using: url, callbackURLScheme: OAuthClient.callbackScheme,
+                preferredBrowserSession: isAdding ? .ephemeral : .shared)
         }
         guard let result else {
             if model.error != nil { stumble() }

@@ -314,6 +314,24 @@ struct DiscoveryTests {
         #expect(server.oauth?.supportsKeelSignIn == true)
         #expect(server.implementation?.hasPrefix("Stalwart") == true)
     }
+    /// An HTTPS server redirected to plain HTTP: the password is not sent there.
+    @Test func refusesARedirectToPlainHTTP() async throws {
+        struct Downgrading: HTTPTransport {
+            func data(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+                var components = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)!
+                components.scheme = "http"
+                let response = HTTPURLResponse(
+                    url: components.url!, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: nil)!
+                return (try Fixture.data("session_anonymous.json"), response)
+            }
+            func lines(for request: URLRequest) async throws -> (AsyncThrowingStream<String, Error>, HTTPURLResponse) {
+                throw URLError(.unsupportedURL)
+            }
+        }
+        await #expect(throws: JMAPError.self) {
+            _ = try await ServerDiscovery(transport: Downgrading()).probe(URL(string: "https://mail.example.org")!)
+        }
+    }
 }
 
 @Suite("OAuth")
@@ -457,6 +475,18 @@ extension OAuthTests {
         // A local server on plain HTTP, as the captured metadata comes.
         let local = URL(string: "http://127.0.0.1:18890")!
         #expect(OAuthClient.trusts(try metadata(issuer: "http://127.0.0.1:18890"), from: local, answeredBy: nil))
+    }
+
+    /// A token endpoint answering with a redirect: the form (code verifier,
+    /// refresh token) is not sent on to wherever it points.
+    @Test func tokenRequestsDoNotFollowRedirects() async throws {
+        let metadata = try JSONDecoder().decode(OAuthMetadata.self, from: Fixture.data("oauth_metadata.json"))
+        let transport = MockTransport(headers: { _ in (307, Data(), ["Location": "https://elsewhere.example/token"]) })
+        await #expect(throws: OAuthError.invalidResponse) {
+            _ = try await OAuthClient(transport: transport).refresh(
+                OAuthTokens(accessToken: "a1", refreshToken: "r1", expiresAt: Date()), clientId: "c", metadata: metadata)
+        }
+        #expect(transport.requests.count == 1)
     }
 
     @Test func aRejectedRefreshMeansSigningInAgain() async throws {

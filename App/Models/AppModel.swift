@@ -52,8 +52,14 @@ final class AppModel {
     /// here only gives it the new credentials.
     func didSignIn(_ config: AccountConfig, credential: Credential) throws {
         if let same = accounts.first(where: { $0.config.isSameAccount(as: config) }) {
+            // Signed in as an account already here (the browser remembered
+            // it, say): it gets the new credentials, but keeps its address,
+            // whatever was typed this time.
+            var config = config
+            config.email = same.config.email
             try didReauthenticate(config, credential: credential, id: same.config.id)
             select(same.config.id)
+            same.toast = Toast(message: "\(same.config.email) 已经在 Keel 里了，更新了它的登录信息")
             return
         }
         try store.save(config, credential: credential)
@@ -80,10 +86,15 @@ final class AppModel {
 
     /// Removes the account and everything kept for it on this device.
     func signOut(_ account: AccountModel) {
+        // Closed first: nothing it still has under way writes the cache,
+        // the drafts or the tokens back after they are cleared.
         account.stop()
         account.cache.clear()
         try? account.outbox.save([])
         try? store.remove(account.config.id)
+        try? FileManager.default.removeItem(at: account.filesDirectory)
+        // Attachments and inline images fetched with its credentials.
+        URLCache.shared.removeAllCachedResponses()
         accounts.removeAll { $0 === account }
         if currentId == account.config.id {
             currentId = accounts.first?.config.id

@@ -180,13 +180,15 @@ public final class AccountStore: @unchecked Sendable {
         }
     }
 
+    /// Off the list first: a token refresh finishing meanwhile then finds
+    /// the account gone and writes nothing back to the keychain.
     public func remove(_ id: UUID) throws {
-        try secrets.delete(id.uuidString)
         try lock.withLock {
             var all = (try? JMAPCoding.decoder.decode([AccountConfig].self, from: Data(contentsOf: fileURL))) ?? []
             all.removeAll { $0.id == id }
             try write(all)
         }
+        try secrets.delete(id.uuidString)
     }
 
     public func credential(for id: UUID) throws -> Credential? {
@@ -215,7 +217,9 @@ public final class AccountStore: @unchecked Sendable {
             let id = account.id
             return OAuthAuthenticator(tokens: tokens, clientId: clientId, metadata: snapshot.metadata) {
                 [weak self] fresh in
-                try self?.storeCredential(.oauth(fresh), for: id)
+                // Signed out meanwhile: the tokens stay off the device.
+                guard let self, self.accounts().contains(where: { $0.id == id }) else { return }
+                try self.storeCredential(.oauth(fresh), for: id)
             }
         default:
             throw JMAPError.unauthorized
