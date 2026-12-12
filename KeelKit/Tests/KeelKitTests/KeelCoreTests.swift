@@ -1367,6 +1367,36 @@ struct MovingRowTests {
             $0.hasPrefix("mailboxIds")
         })
     }
+
+    /// A move starts from the list while the thread has mail there; from
+    /// out-of-date data (a reader left open, temporary mail, a search) it
+    /// starts where the email is now, instead of quietly moving nothing.
+    @Test func aMoveStartsWhereTheMailReallyIs() {
+        func mail(_ id: String, in boxes: [String]) -> Email {
+            Email(
+                id: id, threadId: "t1", mailboxIds: Dictionary(uniqueKeysWithValues: boxes.map { ($0, true) }),
+                keywords: [:], receivedAt: Date())
+        }
+        let thread = [mail("e1", in: ["temp"]), mail("e2", in: ["sent"])]
+        // Listed right: that list.
+        #expect(MailService.moveSource(listed: "temp", row: "e1", thread: thread, destination: "archive") == "temp")
+        // Listed as the inbox, but filed away meanwhile.
+        #expect(MailService.moveSource(listed: "in", row: "e1", thread: thread, destination: "archive") == "temp")
+        // Already archived: nothing to do.
+        let archived = [mail("e1", in: ["archive"])]
+        #expect(MailService.moveSource(listed: "in", row: "e1", thread: archived, destination: "archive") == nil)
+        // Gone from the server: nothing, and never another email of the thread.
+        #expect(MailService.moveSource(listed: "in", row: "e9", thread: thread, destination: "trash") == nil)
+        // In Sent and elsewhere: not Sent.
+        let both = [mail("e1", in: ["sent", "work"])]
+        #expect(
+            MailService.moveSource(listed: "in", row: "e1", thread: both, destination: "trash", avoiding: ["sent"])
+                == "work")
+        // Only in Sent: Sent it is.
+        #expect(
+            MailService.moveSource(listed: "in", row: "e2", thread: thread, destination: "trash", avoiding: ["sent"])
+                == "sent")
+    }
 }
 
 extension AccountTests {

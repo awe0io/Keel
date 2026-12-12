@@ -492,10 +492,11 @@ struct MessageListView: View {
     }
 
     /// Where an action on this row applies: the list's mailbox, or for a
-    /// search result a mailbox the email is in.
+    /// search result a mailbox the email is in, Sent and Drafts last: an
+    /// archive there would take the user's own copies out of Sent.
     private func context(_ email: Email) -> String {
         if results == nil || email.isIn(mailboxId) { return mailboxId }
-        return email.mailboxIds.keys.sorted().first ?? mailboxId
+        return account.home(of: email) ?? mailboxId
     }
 
     /// Drafts open in the composer, everything else in the reader.

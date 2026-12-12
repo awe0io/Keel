@@ -753,8 +753,8 @@ final class AccountModel {
 
     @discardableResult
     func archive(_ email: Email, from mailboxId: String) -> Task<Void, Never>? {
-        moveRow(email, from: mailboxId, title: "已归档") { service, ids in
-            try await service.archive(ids, from: mailboxId)
+        moveRow(email, from: mailboxId, to: mailbox(role: .archive)?.id, title: "已归档") { service, ids, source in
+            try await service.archive(ids, from: source)
         }
     }
 
@@ -765,77 +765,123 @@ final class AccountModel {
             deleteForever(email, from: mailboxId)
             return nil
         }
-        return moveRow(email, from: mailboxId, title: "已移到废纸篓") { service, ids in
-            try await service.trash(ids, from: mailboxId) ?? mailboxId
+        // Only ever moved here: deleting for good is the Trash list's
+        // own, behind the undo bar.
+        return moveRow(email, from: mailboxId, to: mailbox(role: .trash)?.id, title: "已移到废纸篓") {
+            service, ids, source in
+            try await service.moveToTrash(ids, from: source)
         }
     }
 
     @discardableResult
     func markJunk(_ email: Email, from mailboxId: String) -> Task<Void, Never>? {
-        moveRow(email, from: mailboxId, title: "已标记为垃圾邮件", restoring: [Keyword.junk, Keyword.notJunk]) {
-            service, ids in
-            try await service.markJunk(ids, from: mailboxId)
+        moveRow(
+            email, from: mailboxId, to: mailbox(role: .junk)?.id, title: "已标记为垃圾邮件",
+            restoring: [Keyword.junk, Keyword.notJunk]
+        ) { service, ids, source in
+            try await service.markJunk(ids, from: source)
         }
     }
 
     @discardableResult
     func markNotJunk(_ email: Email, from mailboxId: String) -> Task<Void, Never>? {
-        moveRow(email, from: mailboxId, title: "已移回收件箱", restoring: [Keyword.junk, Keyword.notJunk]) {
-            service, ids in
-            try await service.markNotJunk(ids, from: mailboxId)
+        moveRow(
+            email, from: mailboxId, to: inbox?.id, title: "已移回收件箱", restoring: [Keyword.junk, Keyword.notJunk]
+        ) { service, ids, source in
+            try await service.markNotJunk(ids, from: source)
         }
     }
 
     @discardableResult
     func move(_ email: Email, from mailboxId: String, to target: Mailbox) -> Task<Void, Never>? {
-        moveRow(email, from: mailboxId, title: "已移到“\(MailboxTree.title(for: target))”") { service, ids in
-            try await service.move(ids, from: mailboxId, to: target.id)
+        moveRow(email, from: mailboxId, to: target.id, title: "已移到“\(MailboxTree.title(for: target))”") {
+            service, ids, source in
+            try await service.move(ids, from: source, to: target.id)
             return target.id
         }
     }
 
+    /// The mailbox an email is best shown under: not Sent or Drafts when
+    /// it is anywhere else too.
+    func home(of email: Email) -> String? {
+        let places = email.mailboxIds.filter(\.value).map(\.key).sorted()
+        return places.first { !sideMailboxes.contains($0) } ?? places.first
+    }
+
+    /// Sent and Drafts: where a conversation's own copies live.
+    private var sideMailboxes: Set<String> {
+        Set([MailboxRole.sent, .drafts].compactMap { mailbox(role: $0)?.id })
+    }
+
     /// Removes the row now, moves the thread's emails on the server, and
     /// offers to move them back. The task ends once the server has it.
-    /// `restoring`: keywords the move changes, put back as they were by an undo.
+    /// `destination`: where they go, when known up front. `restoring`:
+    /// keywords the move changes, put back as they were by an undo.
+    /// The action gets the emails and the mailbox they really leave, which
+    /// is the list's unless the row was out of date.
     private func moveRow(
-        _ email: Email, from mailboxId: String, title: String, restoring keywords: [String] = [],
-        action: @escaping (MailService, [String]) async throws -> String
+        _ email: Email, from mailboxId: String, to destination: String?, title: String,
+        restoring keywords: [String] = [],
+        action: @escaping (MailService, [String], String) async throws -> String
     ) -> Task<Void, Never>? {
         guard canChange(), let service else { return nil }
         let threadId = email.threadId
+        let avoiding = sideMailboxes
         holds.hold(threadId, in: mailboxId)
         let restore = removeRow(email, from: mailboxId)
         return Task {
             do {
-                let moved = try await service.emailsToMove(inThread: threadId, mailbox: mailboxId)
-                guard !moved.isEmpty else {
-                    // Not there any more (moved elsewhere meanwhile, or a list
-                    // out of date): nothing to move. The list catches up.
+                let thread = try await service.emailsToMove(inThread: threadId, mailbox: nil)
+                guard
+                    let source = MailService.moveSource(
+                        listed: mailboxId, row: email.id, thread: thread, destination: destination, avoiding: avoiding)
+                else {
+                    // Gone, or already where it was going: nothing to move.
+                    // The lists catch up; a mail that is gone says so.
                     holds.release(threadId, in: mailboxId)
-                    await refreshList(mailboxId)
+                    if !thread.contains(where: { $0.id == email.id }) { show(MessageGone()) }
+                    await refreshAfterMove(threadId, lists: [mailboxId])
                     return
                 }
-                let target = try await action(service, moved.map(\.id))
+                let moved = thread.filter { $0.isIn(source) }
+                let target = try await action(service, moved.map(\.id), source)
                 holds.settle(threadId, in: mailboxId)
                 Feedback.success()
                 offerUndo(title) { [weak self] in
                     // Back once the server has it, so a read under way
                     // meanwhile does not take the row out again.
                     do {
-                        try await service.moveBack(moved, from: target, to: mailboxId, keywords: keywords)
+                        try await service.moveBack(moved, from: target, to: source, keywords: keywords)
                         self?.holds.release(threadId, in: mailboxId)
-                        restore()
+                        // Back in this list only if it came from it; an
+                        // out-of-date row goes back where it really was.
+                        if source == mailboxId { restore() }
                     } catch {
                         self?.show(error)
                     }
-                    await self?.refreshList(mailboxId)
+                    await self?.refreshAfterMove(threadId, lists: [mailboxId, source, target])
                 }
-                await refreshMailboxes()
+                await refreshAfterMove(threadId, lists: [mailboxId, source, target])
             } catch {
                 holds.release(threadId, in: mailboxId)
                 restore()
                 show(error)
             }
+        }
+    }
+
+    /// After mail moved here: the lists on screen it left or reached show
+    /// it now, without waiting for a push (which a proxy may hold back,
+    /// or which never comes while it reconnects). A list opened while the
+    /// move was under way read too early. Pages with lists of their own
+    /// (the temporary mail) look again too.
+    private func refreshAfterMove(_ threadId: String, lists: [String]) async {
+        threadCache[threadId] = nil
+        mailChanges += 1
+        await refreshMailboxes()
+        var seen: Set<String> = []
+        for id in lists where seen.insert(id).inserted && visible.contains(id) {
+            await refreshList(id)
         }
     }
 
@@ -862,7 +908,7 @@ final class AccountModel {
                         return
                     }
                     try await service.destroy(ids)
-                    await self?.refreshMailboxes()
+                    await self?.refreshAfterMove(threadId, lists: [mailboxId])
                 } catch {
                     restore()
                     self?.show(error)
