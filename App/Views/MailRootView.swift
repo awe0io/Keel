@@ -37,7 +37,6 @@ struct MailRootView: View {
     @State private var compactColumn: NavigationSplitViewColumn = .sidebar
     @State private var composing: ComposeRequest?
     @State private var showsSettings = false
-    @State private var showsAdmin = false
     @Environment(\.sceneSession) private var sceneSession
     @State private var searchRequested = false
     /// A message from the widget the list must not hide (search, filter).
@@ -52,7 +51,7 @@ struct MailRootView: View {
         NavigationSplitView(preferredCompactColumn: $compactColumn) {
             MailboxListView(
                 account: account, tempMail: tempMail, openTempMail: openTempMail,
-                selection: $selectedMailbox, showsSettings: $showsSettings, showsAdmin: $showsAdmin)
+                selection: $selectedMailbox, showsSettings: $showsSettings)
         } content: {
             if let mailboxId = currentMailbox {
                 MessageListView(
@@ -85,6 +84,7 @@ struct MailRootView: View {
         }
         .sheet(isPresented: $showsSettings) {
             SettingsView(account: account)
+                .presentationSizing(.page)
         }
         .onChange(of: selectedMailbox) {
             // Not a message opened with it (from the widget).
@@ -114,9 +114,8 @@ struct MailRootView: View {
             // A sheet over the mail would hide what opens (or block another
             // sheet). Not the composer, nor signing in: what is being
             // written stays.
-            if showsSettings || showsAdmin {
+            if showsSettings {
                 showsSettings = false
-                showsAdmin = false
                 // Let the dismissal start, then see it through.
                 try? await Task.sleep(for: .milliseconds(100))
             }
@@ -336,11 +335,9 @@ struct MailboxListView: View {
     let openTempMail: () -> Void
     @Binding var selection: String?
     @Binding var showsSettings: Bool
-    @Binding var showsAdmin: Bool
     @Environment(AppModel.self) private var app
     @State private var reauthenticating = false
     @State private var addingAccount = false
-    @State private var grantingManagement = false
 
     var body: some View {
         let system = account.nodes.filter(\.isSystem)
@@ -388,32 +385,6 @@ struct MailboxListView: View {
                     }
                 }
             }
-            // With the mailboxes, not before them (first sign-in) or after
-            // them (launch, from the cache). Signed out, the card above says
-            // what to do.
-            let showsServer = !account.nodes.isEmpty && !account.needsSignIn
-            if showsServer && account.features.management {
-                Section {
-                    Button {
-                        showsAdmin = true
-                    } label: {
-                        Label("服务器管理", systemImage: "server.rack")
-                            .foregroundStyle(Color.primary)
-                    }
-                }
-            } else if showsServer && account.needsManagementGrant {
-                Section {
-                    Button {
-                        grantingManagement = true
-                    } label: {
-                        Label("服务器管理", systemImage: "server.rack")
-                            .foregroundStyle(Color.primary)
-                    }
-                    .accessibilityHint("要再授权一次")
-                } footer: {
-                    Text("要再授权一次：登录时 Keel 只请求了收发邮件的权限。")
-                }
-            }
         }
         .navigationTitle("邮箱")
         .refreshable { await account.pullToRefresh() }
@@ -422,35 +393,6 @@ struct MailboxListView: View {
         }
         .sheet(isPresented: $addingAccount) {
             SignInView(adding: true)
-        }
-        .sheet(isPresented: $grantingManagement) {
-            SignInView(existing: account.config, grantingManagement: true)
-        }
-        .sheet(isPresented: $showsAdmin) {
-            Group {
-                if let service = account.service {
-                    AdminRootView(account: account, mail: service)
-                } else {
-                    // Shown from the cache before connecting: opens once
-                    // the connection is up.
-                    NavigationStack {
-                        Group {
-                            if account.needsSignIn {
-                                EmptyState(
-                                    title: "登录已失效", systemImage: "person.crop.circle.badge.exclamationmark",
-                                    detail: "在“邮件”里重新登录后再用。")
-                            } else if let error = account.connectionError {
-                                EmptyState(title: "连不上服务器", systemImage: "wifi.exclamationmark", detail: error)
-                            } else {
-                                ProgressView()
-                            }
-                        }
-                        .navigationTitle("服务器")
-                        .navigationBarTitleDisplayMode(.inline)
-                    }
-                }
-            }
-            .presentationSizing(.page)
         }
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {

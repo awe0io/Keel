@@ -3,36 +3,15 @@ import KeelAdmin
 import KeelCore
 import SwiftUI
 
-// The Stalwart admin, drawn from the schema the server serves at
-// /api/schema (docs/ADMIN.md). Management and Settings are for
-// administrators; Account is every user's own.
-
-struct AdminRootView: View {
-    let account: AccountModel
-    let mail: MailService
-    @State private var model: AdminModel?
-
-    var body: some View {
-        NavigationStack {
-            Group {
-                if let model {
-                    AdminHomeView(model: model)
-                } else {
-                    ProgressView()
-                }
-            }
-            .navigationTitle("服务器")
-            .navigationBarTitleDisplayMode(.inline)
-        }
-        .task {
-            if model == nil { model = AdminModel(account: account, mail: mail) }
-        }
-    }
-}
+// The Stalwart admin as the server lays it out, drawn from the schema it
+// serves at /api/schema (docs/ADMIN.md): 全部设置, under 服务器管理
+// (`ServerHomeView`). Management and Settings are for administrators;
+// Account is every user's own.
 
 /// The three trees, each a group of rows.
-private struct AdminHomeView: View {
+struct AdminAllSettingsView: View {
     let model: AdminModel
+    var title = "全部设置"
 
     var body: some View {
         List {
@@ -65,6 +44,8 @@ private struct AdminHomeView: View {
                 }
             }
         }
+        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.inline)
         .overlay {
             if model.access == nil && model.error == nil { ProgressView() }
         }

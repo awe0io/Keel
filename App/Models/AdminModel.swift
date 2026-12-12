@@ -70,6 +70,20 @@ final class AdminModel {
         }
     }
 
+    /// How many items a list has (as its page counts them); nil when the
+    /// server didn't say.
+    func count(_ viewName: String) async -> Int? {
+        guard let view = schema?.resolve(viewName) else { return nil }
+        let filter = schema?.list(for: viewName)?.filtersStatic ?? [:]
+        return try? await service.page(view.objectName, filter: filter, limit: 1, properties: ["id"]).total
+    }
+
+    /// Whether the account administers the server: any of 服务器管理's
+    /// rows opens for it.
+    var administers: Bool {
+        access.map { !ServerHomeView.visible($0).isEmpty } ?? false
+    }
+
     /// Why this item can't be deleted here; nil when it can.
     func protection(_ objectName: String, id: String) -> String? {
         (me ?? AdminSelf(accountId: service.accountId)).protection(objectName, id: id)

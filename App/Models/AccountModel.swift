@@ -82,6 +82,9 @@ final class AccountModel {
     /// Messages on their way out. Switching accounts waits for them, since
     /// it closes every composer of this account (other iPad windows too).
     private(set) var sending = 0
+    /// Whether the account administers its server, as last seen: the
+    /// settings show 服务器管理 at once.
+    var administersServer: Bool?
     /// An automatic reply the server did not take after its page was
     /// closed. Kept here so it is sent again, not lost.
     var unsavedVacation: VacationResponse?

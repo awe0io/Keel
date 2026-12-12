@@ -6,6 +6,7 @@
 
 - 只服务 Stalwart（1.x）。不做 IMAP、不做通用邮箱客户端。Stalwart 有的能力尽量用上：JMAP 推送、OAuth 动态注册、垃圾邮件训练、配额、休假回复、Sieve 规则、应用密码。
 - **Stalwart 管理后台的所有功能都要有**：网页管理界面里能做的（域名、账号、群组、DKIM、队列、报告、日志、存储、反垃圾、服务器设置……），管理员在 Keel 里都能做。页面按服务器 `/api/schema` 的界面描述动态生成，不逐页手写，做法见 `docs/ADMIN.md`。按账号权限显示：普通用户只看到自己的账号设置。
+  - 但不把 Stalwart 的导航树原样摆给用户（用户嫌“一堆新鲜名词不知道干啥用”）：服务器管理在设置里，首页按管理员要做的事分几组，每行一句人话说明（`ServerHomeView`）；原样的整棵树收在最下面“全部设置”里。见 `docs/DESIGN.md`“服务器管理”。
   - 例外：改错就会连不上服务器的设置（监听端口、网络、HTTP、JMAP 限制、TLS 证书、登录和目录、数据存储、集群、自动封禁）不放进 Keel，留给网页后台。手机连不上了就改不回来。清单在 `AdminAccess.webOnly`。
 - 临时邮箱也开放给 App 以外用：`tempmail/` 是一个 Node 小服务，同一套规则提供 REST API 和 MCP（stdio / HTTP），给脚本和 AI 智能体收验证码。
 - 中文优先。界面先读 `docs/DESIGN.md`，它优先于全局的 `~/.claude/skills/ui-design/SKILL.md`，两者冲突先指出来。
