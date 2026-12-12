@@ -375,14 +375,72 @@ struct AdminSelfTests {
         #expect(me.protection("x:MailingList", id: "c") == nil)
     }
 
+    /// The captured answers, in the order `load` reads them; past the last
+    /// one the server is unreachable.
+    private func loading(_ answers: [String]) -> AdminService {
+        let queue = Queue(answers)
+        let transport = MockTransport { request in
+            guard request.httpMethod == "POST" else { return (200, try Fixture.data("session.json")) }
+            guard let key = queue.next() else { throw URLError(.notConnectedToInternet) }
+            let response =
+                key == "forbidden"
+                ? try JMAPCoding.decoder.decode(JSONValue.self, from: Fixture.data("admin_forbidden.json"))
+                : try JMAPCoding.decoder.decode(JSONValue.self, from: Fixture.data("admin_self.json"))[key]!
+            // Keel numbers its calls c0, c1…; each of these requests has one.
+            let call = response["methodResponses"]!.arrayValue![0].arrayValue!
+            let json: JSONValue = [
+                "methodResponses": [[call[0], call[1], "c0"]], "sessionState": response["sessionState"]!,
+            ]
+            return (200, try JMAPCoding.encoder.encode(json))
+        }
+        let client = JMAPClient(
+            sessionURL: fixtureSessionURL, authenticator: BasicAuthenticator(username: "a", password: "b"),
+            transport: transport)
+        return AdminService(client: client, accountId: "d")
+    }
+
+    private final class Queue: @unchecked Sendable {
+        private var items: [String]
+        private let lock = NSLock()
+        init(_ items: [String]) { self.items = items }
+        func next() -> String? { lock.withLock { items.isEmpty ? nil : items.removeFirst() } }
+    }
+
+    @Test func loadsWhatTheAccountStandsOn() async throws {
+        let me = try await AdminSelf.load(
+            accountId: "d", using: loading(["account", "groups", "roles", "extended"]))
+        #expect(me == AdminSelf(accountId: "d", domainId: "b", roleIds: ["b", "c", "d"], groupIds: ["c"]))
+    }
+
+    /// Not allowed to read accounts: nothing to protect beyond the account.
+    @Test func anAccountThatCannotReadAccountsKeepsOnlyItself() async throws {
+        let me = try await AdminSelf.load(accountId: "d", using: loading(["forbidden"]))
+        #expect(me == AdminSelf(accountId: "d"))
+    }
+
+    /// The network failing half way does not open the admin with less
+    /// protected than there is.
+    @Test func aFailedReadIsNotTakenForNothingToProtect() async throws {
+        await #expect(throws: (any Error).self) {
+            _ = try await AdminSelf.load(accountId: "d", using: loading(["account"]))
+        }
+    }
+
     @Test func locksItsOwnRights() {
-        #expect(me.lockedFields("x:Account", id: "c") == ["roles", "permissions", "memberGroupIds", "domainId"])
+        #expect(
+            me.lockedFields("x:Account", id: "c")
+                == ["roles", "permissions", "memberGroupIds", "domainId", "name", "credentials", "memberTenantId"])
+        #expect(me.lockedFields("x:Domain", id: "b") == ["enable", "name"])
+        #expect(me.lockedFields("x:Domain", id: "c").isEmpty)
         #expect(me.lockedFields("x:Account", id: "d") == ["roles", "permissions"])
         #expect(me.lockedFields("x:Role", id: "b").contains("enabledPermissions"))
         #expect(me.lockedFields("x:Account", id: "b").isEmpty)
         // Each locked name is a real field.
         for name in me.lockedFields("x:Account", id: "c") {
             #expect(schema.fields["x:UserAccount"]?.properties[name] != nil, "\(name)")
+        }
+        for name in me.lockedFields("x:Domain", id: "b") {
+            #expect(schema.fields["x:Domain"]?.properties[name] != nil, "\(name)")
         }
         for name in me.lockedFields("x:Role", id: "b") {
             #expect(schema.fields["x:Role"]?.properties[name] != nil, "\(name)")

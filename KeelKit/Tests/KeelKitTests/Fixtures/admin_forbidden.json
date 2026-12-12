@@ -1,0 +1,13 @@
+{
+  "methodResponses": [
+    [
+      "error",
+      {
+        "description": "You are not authorized to perform this action",
+        "type": "forbidden"
+      },
+      "a"
+    ]
+  ],
+  "sessionState": "2116971e"
+}

@@ -93,6 +93,8 @@ public enum OAuthError: Error, Sendable, Equatable, LocalizedError {
     case issuerMismatch
     case missingCode
     case invalidResponse
+    /// The server's sign-in metadata names another server, or plain HTTP.
+    case untrustedServer
 
     public var errorDescription: String? {
         switch self {
@@ -105,6 +107,7 @@ public enum OAuthError: Error, Sendable, Equatable, LocalizedError {
         case .stateMismatch, .issuerMismatch: return "登录回调对不上，请重试"
         case .missingCode: return "服务器没有返回授权码"
         case .invalidResponse: return "看不懂服务器的登录回应"
+        case .untrustedServer: return "服务器的登录设置和它的地址对不上，为了安全没有用 OAuth 登录"
         }
     }
 }
@@ -137,11 +140,34 @@ public struct OAuthClient: Sendable {
         request.timeoutInterval = 10
         let (data, response) = try await transport.data(for: request)
         guard response.statusCode == 200 else { throw OAuthError.notSupported }
-        do {
-            return try JSONDecoder().decode(OAuthMetadata.self, from: data)
-        } catch {
+        guard let metadata = try? JSONDecoder().decode(OAuthMetadata.self, from: data) else {
             throw OAuthError.notSupported
         }
+        guard Self.trusts(metadata, from: baseURL, answeredBy: response.url) else {
+            throw OAuthError.untrustedServer
+        }
+        return metadata
+    }
+
+    /// Metadata that holds together (RFC 8414 §3.3): its `issuer` is the
+    /// server asked (or the one it redirected to), or else the server all
+    /// its endpoints are on: Stalwart names its public URL, which may be
+    /// another name for the server than the one typed. Nothing in it drops
+    /// to plain HTTP. Otherwise the sign-in page, the code and the tokens
+    /// could go somewhere the callback's `iss` would not tell apart.
+    static func trusts(_ metadata: OAuthMetadata, from base: URL, answeredBy answered: URL?) -> Bool {
+        guard let issuer = URL(string: metadata.issuer),
+            let scheme = issuer.scheme?.lowercased(), issuer.host != nil,
+            issuer.path.isEmpty || issuer.path == "/", issuer.query == nil, issuer.fragment == nil
+        else { return false }
+        let endpoints = [metadata.authorizationEndpoint, metadata.tokenEndpoint] + [metadata.registrationEndpoint]
+            .compactMap { $0 }
+        let asked = Origin.same(issuer, base) || answered.map { Origin.same(issuer, $0) } == true
+        guard asked || endpoints.allSatisfy({ Origin.same($0, issuer) }) else { return false }
+        if base.scheme?.lowercased() == "https" || scheme == "https" {
+            guard scheme == "https", endpoints.allSatisfy({ $0.scheme?.lowercased() == "https" }) else { return false }
+        }
+        return true
     }
 
     /// Registers Keel as a public client. Stalwart stores nothing: the

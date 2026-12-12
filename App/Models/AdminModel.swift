@@ -57,22 +57,17 @@ final class AdminModel {
             // In Chinese off the main actor: the server only has English.
             async let schema = AdminSchemaStore.shared.schema(using: service.client).inChinese()
             async let account = service.accountInfo()
-            async let me = ownAccount()
+            async let me = AdminSelf.load(accountId: service.accountId, using: service)
             let loaded = AdminAccess(schema: try await schema, account: try await account)
             // Before anything shows: nothing is deletable until it is known
-            // what the account stands on.
-            self.me = await me
+            // what the account stands on. Not known (the network): the admin
+            // does not open, and says why.
+            self.me = try await me
             access = loaded
             error = nil
         } catch {
             self.error = error.localizedDescription
         }
-    }
-
-    /// Not readable (an account that can't list accounts, the recovery
-    /// admin): the account itself is still protected.
-    private func ownAccount() async -> AdminSelf {
-        await AdminSelf.load(accountId: service.accountId, using: service)
     }
 
     /// Why this item can't be deleted here; nil when it can.
