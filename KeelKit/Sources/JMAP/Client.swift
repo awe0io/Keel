@@ -325,14 +325,19 @@ public actor JMAPClient {
         request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
         request.timeoutInterval = TimeInterval(max(ping, 30) * 2 + 15)
         var header = try await authorizationHeader()
+        if closed { throw JMAPError.cancelled }
         request.setValue(header, forHTTPHeaderField: "Authorization")
         var (lines, response) = try await transport.lines(for: request)
+        if closed { throw JMAPError.cancelled }
         if response.statusCode == 401, try await recover(rejected: header) {
             header = try await authorizationHeader()
+            if closed { throw JMAPError.cancelled }
             request.setValue(header, forHTTPHeaderField: "Authorization")
             (lines, response) = try await transport.lines(for: request)
+            if closed { throw JMAPError.cancelled }
         }
         if response.statusCode == 401 {
+            if closed { throw JMAPError.cancelled }
             await reject()
             throw JMAPError.unauthorized
         }
