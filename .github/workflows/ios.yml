@@ -120,6 +120,19 @@ jobs:
           set -euo pipefail
           app="build/DerivedData/Build/Products/Release-iphoneos/Keel.app"
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Info.plist")" = "$APP_VERSION"
+          # Still unsigned for a store, but ad hoc signed with the app
+          # group: AltStore and SideStore read it from the binaries to
+          # register the group the widget shares with the app. Inner
+          # bundles first, then the app around them.
+          widget="$app/PlugIns/KeelWidget.appex"
+          test -d "$widget" || { echo "::error::widget extension not embedded"; exit 1; }
+          for framework in "$app"/Frameworks/*; do
+            if [ -e "$framework" ]; then codesign --force --sign - "$framework"; fi
+          done
+          codesign --force --sign - --entitlements Generated/KeelWidget.entitlements "$widget"
+          codesign --force --sign - --entitlements Generated/Keel.entitlements "$app"
+          codesign -d --entitlements - "$widget" 2>&1 | grep -q group.one.darker.keel
+          codesign -d --entitlements - "$app" 2>&1 | grep -q group.one.darker.keel
           mkdir -p build/ipa/Payload
           cp -R "$app" build/ipa/Payload/
           (cd build/ipa && zip -qry "../../Keel-$APP_VERSION-unsigned.ipa" Payload)
