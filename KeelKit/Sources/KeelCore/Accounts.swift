@@ -146,7 +146,6 @@ public final class InMemorySecretStore: SecretStore, @unchecked Sendable {
     public func delete(_ key: String) throws { lock.withLock { items[key] = nil } }
 }
 
-/// The signed-in accounts (a JSON file) and their credentials (the secret store).
 /// The tokens an authenticator last wrote, to tell its own from a newer
 /// sign-in's.
 private final class Written: @unchecked Sendable {
@@ -163,6 +162,7 @@ private final class Written: @unchecked Sendable {
     }
 }
 
+/// The signed-in accounts (a JSON file) and their credentials (the secret store).
 public final class AccountStore: @unchecked Sendable {
     private let fileURL: URL
     private let secrets: SecretStore
@@ -196,8 +196,6 @@ public final class AccountStore: @unchecked Sendable {
         }
     }
 
-    /// Off the list first: a token refresh finishing meanwhile then finds
-    /// the account gone and writes nothing back to the keychain.
     /// Off the list first, so a token refresh in flight no longer writes back;
     /// the credential goes even if the list cannot be written (a full disk),
     /// so a failed sign-out never leaves a working password behind.
@@ -233,7 +231,7 @@ public final class AccountStore: @unchecked Sendable {
 
     /// The authenticator for an account's credential. OAuth refreshes are
     /// written back to the store before the new token is used.
-    public func authenticator(for account: AccountConfig) throws -> Authenticator {
+    public func authenticator(for account: AccountConfig, oauth: OAuthClient = OAuthClient()) throws -> Authenticator {
         guard let credential = try credential(for: account.id) else { throw JMAPError.unauthorized }
         switch (account.auth, credential) {
         case (.password, .password(let password)):
@@ -241,14 +239,19 @@ public final class AccountStore: @unchecked Sendable {
         case (.oauth(let clientId, let snapshot), .oauth(let tokens)):
             let id = account.id
             let written = Written(tokens)
-            return OAuthAuthenticator(tokens: tokens, clientId: clientId, metadata: snapshot.metadata) {
+            return OAuthAuthenticator(tokens: tokens, clientId: clientId, metadata: snapshot.metadata, client: oauth) {
                 [weak self] fresh in
                 // Signed out meanwhile: the tokens stay off the device.
                 guard let self, self.accounts().contains(where: { $0.id == id }) else { return }
                 try written.replace(with: fresh) { last in
-                    // Signed in again meanwhile: the keychain holds a newer
-                    // grant than this authenticator's, and keeps it.
-                    if case .oauth(let stored)? = try self.credential(for: id), stored != last { return false }
+                    // Only over the grant this authenticator wrote last. Signed
+                    // in again meanwhile (a newer grant, or a password), or
+                    // signed out (nothing there): the keychain keeps it.
+                    // Compared by token: dates lose their fraction of a
+                    // second on the way into the keychain.
+                    guard case .oauth(let stored)? = try self.credential(for: id),
+                        stored.refreshToken == last.refreshToken, stored.accessToken == last.accessToken
+                    else { return false }
                     try self.storeCredential(.oauth(fresh), for: id)
                     return true
                 }

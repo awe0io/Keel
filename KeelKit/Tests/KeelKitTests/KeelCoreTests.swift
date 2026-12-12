@@ -1234,3 +1234,52 @@ struct MovingRowTests {
         })
     }
 }
+
+extension AccountTests {
+    /// Refreshes keep reaching the keychain, however many there are; a grant
+    /// from signing in again, or signing out, is not overwritten by an old
+    /// authenticator's refresh.
+    @Test func refreshedTokensReachTheKeychainUntilAnotherGrantReplacesThem() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = AccountStore(directory: directory, secrets: InMemorySecretStore())
+        let metadata = try JSONDecoder().decode(OAuthMetadata.self, from: Fixture.data("oauth_metadata.json"))
+        let account = config(
+            "https://mail.example.org", "lin", auth: .oauth(clientId: "swc1.x", metadata: OAuthMetadataSnapshot(metadata)))
+        // A fraction of a second, as a fresh token's expiry has.
+        let first = OAuthTokens(accessToken: "a0", refreshToken: "r0", expiresAt: Date().addingTimeInterval(3000.5))
+        try store.save(account, credential: .oauth(first))
+        let counter = TokenCounter()
+        let transport = MockTransport { _ in
+            let n = counter.next()
+            return (200, Data(#"{"access_token":"a\#(n)","refresh_token":"r\#(n)","expires_in":3600}"#.utf8))
+        }
+        let authenticator = try store.authenticator(for: account, oauth: OAuthClient(transport: transport))
+        func refreshToken() throws -> String? {
+            guard case .oauth(let tokens)? = try store.credential(for: account.id) else { return nil }
+            return tokens.refreshToken
+        }
+
+        #expect(try await authenticator.recoverFromUnauthorized(rejected: "Bearer a0"))
+        #expect(try refreshToken() == "r1")
+        #expect(try await authenticator.recoverFromUnauthorized(rejected: "Bearer a1"))
+        #expect(try refreshToken() == "r2")
+
+        // Signed in again: the new grant stays.
+        let again = OAuthTokens(accessToken: "b0", refreshToken: "s0", expiresAt: Date().addingTimeInterval(3000))
+        try store.save(account, credential: .oauth(again))
+        #expect(try await authenticator.recoverFromUnauthorized(rejected: "Bearer a2"))
+        #expect(try refreshToken() == "s0")
+
+        // Signed out: nothing comes back.
+        try store.remove(account.id)
+        _ = try? await authenticator.recoverFromUnauthorized(rejected: "Bearer a3")
+        #expect(try store.credential(for: account.id) == nil)
+    }
+}
+
+private final class TokenCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = 0
+    func next() -> Int { lock.withLock { value += 1; return value } }
+}

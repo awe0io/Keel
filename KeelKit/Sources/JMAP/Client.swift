@@ -147,6 +147,7 @@ public actor JMAPClient {
     /// The server turned the credentials down for good. Nothing more is
     /// sent with them: Stalwart bans addresses that keep failing.
     private var rejected = false
+    private var closed = false
     private var onRejected: (@Sendable () async -> Void)?
 
     public init(sessionURL: URL, authenticator: Authenticator, transport: HTTPTransport = URLSessionTransport()) {
@@ -166,10 +167,11 @@ public actor JMAPClient {
 
     public var isRejected: Bool { rejected }
 
-    /// The account is going away (signed out): nothing more is sent, and
-    /// requests under way fail when they come back for anything else.
+    /// The account is going away (signed out) or has new credentials:
+    /// nothing more is sent, and every request after this fails as
+    /// cancelled.
     public func close() {
-        rejected = true
+        closed = true
         onRejected = nil
     }
 
@@ -310,6 +312,9 @@ public actor JMAPClient {
         guard let url = endpoints.eventSourceURL(types: "*", closeAfter: "no", ping: max(ping, 30)) else {
             throw JMAPError.invalidSession("会话里没有 eventSourceUrl")
         }
+        // Closed on purpose: dropped, not a failure (it is not the
+        // credentials, so nobody is asked to sign in again).
+        if closed { throw JMAPError.cancelled }
         if rejected { throw JMAPError.unauthorized }
         try checkOrigin(url)
         var request = URLRequest(url: url)
@@ -386,6 +391,9 @@ public actor JMAPClient {
     private func perform(
         _ original: URLRequest, followRedirects: Bool, safeToRepeat: Bool? = nil, endsSession: Bool = true
     ) async throws -> (Data, HTTPURLResponse) {
+        // Closed on purpose: dropped, not a failure (it is not the
+        // credentials, so nobody is asked to sign in again).
+        if closed { throw JMAPError.cancelled }
         if rejected { throw JMAPError.unauthorized }
         if let url = original.url { try checkOrigin(url) }
         let repeatable = safeToRepeat ?? ((original.httpMethod ?? "GET") == "GET")
