@@ -556,7 +556,10 @@ struct MessageListView: View {
 
     private func setSeen(_ seen: Bool, _ email: Email) {
         guard account.setSeen(seen, threadOf: email, in: context(email)) else { return }
-        updateSnapshots(threadId: email.threadId) { $0.keywords[Keyword.seen] = seen ? true : nil }
+        // Unread marks this one email only, as the account does.
+        updateSnapshots(threadId: email.threadId) {
+            if seen || $0.id == email.id { $0.keywords[Keyword.seen] = seen ? true : nil }
+        }
     }
 
     private func setFlagged(_ flagged: Bool, _ email: Email) {

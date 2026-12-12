@@ -73,6 +73,9 @@ final class AccountModel {
     private(set) var pendingDrafts: [PendingDraft] = []
     /// Threads waiting for the Trash undo bar to expire before final deletion.
     private(set) var pendingDestroyThreads: Set<String> = []
+    /// Rows moved out of a list that a read from the server under way must
+    /// not bring back.
+    private var holds = RowHolds()
 
     var toast: Toast?
     var undo: UndoAction?
@@ -435,9 +438,11 @@ final class AccountModel {
         repeat {
             reloadAfterLoading.remove(mailboxId)
             let loaded = pages[mailboxId]?.emails.count ?? 0
+            let read = holds.beginRead()
+            defer { holds.endRead(read) }
             do {
-                let page = try await service.emails(in: mailboxId, limit: max(50, min(loaded, 200)))
-                pages[mailboxId] = page
+                let fetched = try await service.emails(in: mailboxId, limit: max(50, min(loaded, 200)))
+                pages[mailboxId] = withoutPending(holds.finish(fetched, in: mailboxId, read: read), in: mailboxId)
                 lastSync = Date()
                 // The server answered: an earlier failure is over.
                 connectionError = nil
@@ -453,11 +458,16 @@ final class AccountModel {
         guard let service, let current = pages[mailboxId], current.hasMore, !loading.contains(mailboxId) else { return }
         loading.insert(mailboxId)
         defer { loading.remove(mailboxId) }
+        let read = holds.beginRead()
+        defer { holds.endRead(read) }
         do {
-            let next = try await service.emails(in: mailboxId, position: current.emails.count)
-            var merged = current
-            let known = Set(current.emails.map(\.id))
-            merged.emails += next.emails.filter { !known.contains($0.id) }
+            let fetched = try await service.emails(in: mailboxId, position: current.emails.count)
+            let next = withoutPending(holds.finish(fetched, in: mailboxId, read: read), in: mailboxId)
+            // Onto the list as it is now: rows changed or taken out while
+            // this page loaded stay that way. A row stands for a thread.
+            var merged = pages[mailboxId] ?? current
+            let known = Set(merged.emails.map(\.threadId))
+            merged.emails += next.emails.filter { !known.contains($0.threadId) }
             merged.threadCounts.merge(next.threadCounts) { _, new in new }
             merged.total = next.total
             pages[mailboxId] = merged
@@ -486,7 +496,7 @@ final class AccountModel {
                 let page = try await service.emails(
                     receivedSince: date.addingTimeInterval(-60), position: position, limit: pageSize)
                 found += page.filter { email in
-                    addresses.contains { TempMail.isAddressed(email, to: $0) } && !pendingDestroyThreads.contains(email.threadId)
+                    addresses.contains { TempMail.isAddressed(email, to: $0) }
                         && !(trash.map { email.isIn($0) } ?? false)
                 }
                 if page.count < pageSize { break }
@@ -528,7 +538,22 @@ final class AccountModel {
 
     func search(_ text: String, position: Int = 0) async throws -> EmailPage {
         guard let service else { throw NotConnected() }
-        return try await service.search(text, in: nil, position: position)
+        let found = try await service.search(text, in: nil, position: position)
+        return withoutPending(found, in: nil)
+    }
+
+    /// Without threads being deleted for good from Trash (waiting for the
+    /// undo bar to go): in Trash, or in results from every mailbox
+    /// (`mailboxId` nil) where the row is in Trash. Their mail elsewhere stays.
+    private func withoutPending(_ page: EmailPage, in mailboxId: String?) -> EmailPage {
+        guard !pendingDestroyThreads.isEmpty, let trash = mailbox(role: .trash)?.id else { return page }
+        if let mailboxId, mailboxId != trash { return page }
+        var page = page
+        let before = page.emails.count
+        page.emails.removeAll { pendingDestroyThreads.contains($0.threadId) && (mailboxId != nil || $0.isIn(trash)) }
+        let removed = before - page.emails.count
+        if removed > 0 { page.total = page.total.map { max(0, $0 - removed) } }
+        return page
     }
 
     /// A filtered page of one mailbox from the server, falling back to what
@@ -537,15 +562,11 @@ final class AccountModel {
         in mailboxId: String, filter: MailFilter, position: Int = 0, limit: Int = 50
     ) async throws -> EmailPage {
         if let service {
+            let read = holds.beginRead()
+            defer { holds.endRead(read) }
             do {
-                var page = try await service.emails(in: mailboxId, filter: filter, position: position, limit: limit)
-                if !pendingDestroyThreads.isEmpty {
-                    let before = page.emails.count
-                    page.emails.removeAll { pendingDestroyThreads.contains($0.threadId) }
-                    let removed = before - page.emails.count
-                    if removed > 0 { page.total = page.total.map { max(0, $0 - removed) } }
-                }
-                return page
+                let found = try await service.emails(in: mailboxId, filter: filter, position: position, limit: limit)
+                return withoutPending(holds.filter(found, in: mailboxId, read: read), in: mailboxId)
             } catch let error where error.isCancellation {
                 throw error
             } catch JMAPError.unauthorized {
@@ -556,7 +577,8 @@ final class AccountModel {
             }
         }
         let cached = (pages[mailboxId]?.emails ?? []).filter {
-            !pendingDestroyThreads.contains($0.threadId) && filter.matches($0)
+            !(pendingDestroyThreads.contains($0.threadId) && mailboxId == mailbox(role: .trash)?.id)
+                && filter.matches($0)
         }
         let slice = position < cached.count ? Array(cached.dropFirst(position).prefix(limit)) : []
         let counts = pages[mailboxId]?.threadCounts ?? [:]
@@ -609,10 +631,17 @@ final class AccountModel {
     @discardableResult
     func setSeen(_ seen: Bool, threadOf email: Email, in mailboxId: String?) -> Bool {
         guard canChange() else { return false }
-        updateRows(threadId: email.threadId) { $0.keywords[Keyword.seen] = seen ? true : nil }
+        // Read: the whole thread. Unread: only the newest here, as a reminder
+        // to come back, not every copy in every folder.
+        if seen {
+            updateRows(threadId: email.threadId) { $0.keywords[Keyword.seen] = true }
+        } else {
+            updateRows(threadId: email.threadId) { if $0.id == email.id { $0.keywords[Keyword.seen] = nil } }
+        }
+        threadCache[email.threadId] = nil
         adjustUnread(mailboxId, by: seen ? -1 : 1)
         perform(failure: "没能标记") { service in
-            let ids = try await service.emailIds(inThread: email.threadId, mailbox: nil)
+            let ids = seen ? try await service.emailIds(inThread: email.threadId, mailbox: nil) : [email.id]
             try await service.setKeyword(Keyword.seen, to: seen, on: ids)
         }
         return true
@@ -637,8 +666,11 @@ final class AccountModel {
         guard canChange() else { return false }
         updateRows(threadId: email.threadId) { $0.keywords[Keyword.flagged] = flagged ? true : nil }
         threadCache[email.threadId] = nil
-        perform(failure: "没能加旗标") { service in
-            try await service.setKeyword(Keyword.flagged, to: flagged, on: [email.id])
+        perform(failure: flagged ? "没能加旗标" : "没能取消旗标") { service in
+            // Taken off every email of the thread: the flag may be on an
+            // older one (the row a "flagged" filter showed).
+            let ids = flagged ? [email.id] : try await service.emailIds(inThread: email.threadId, mailbox: nil)
+            try await service.setKeyword(Keyword.flagged, to: flagged, on: ids)
         }
         return true
     }
@@ -664,14 +696,16 @@ final class AccountModel {
 
     @discardableResult
     func markJunk(_ email: Email, from mailboxId: String) -> Task<Void, Never>? {
-        moveRow(email, from: mailboxId, title: "已标记为垃圾邮件") { service, ids in
+        moveRow(email, from: mailboxId, title: "已标记为垃圾邮件", restoring: [Keyword.junk, Keyword.notJunk]) {
+            service, ids in
             try await service.markJunk(ids, from: mailboxId)
         }
     }
 
     @discardableResult
     func markNotJunk(_ email: Email, from mailboxId: String) -> Task<Void, Never>? {
-        moveRow(email, from: mailboxId, title: "已移回收件箱") { service, ids in
+        moveRow(email, from: mailboxId, title: "已移回收件箱", restoring: [Keyword.junk, Keyword.notJunk]) {
+            service, ids in
             try await service.markNotJunk(ids, from: mailboxId)
         }
     }
@@ -686,21 +720,35 @@ final class AccountModel {
 
     /// Removes the row now, moves the thread's emails on the server, and
     /// offers to move them back. The task ends once the server has it.
+    /// `restoring`: keywords the move changes, put back as they were by an undo.
     private func moveRow(
-        _ email: Email, from mailboxId: String, title: String,
+        _ email: Email, from mailboxId: String, title: String, restoring keywords: [String] = [],
         action: @escaping (MailService, [String]) async throws -> String
     ) -> Task<Void, Never>? {
         guard canChange(), let service else { return nil }
+        let threadId = email.threadId
+        holds.hold(threadId, in: mailboxId)
         let restore = removeRow(email, from: mailboxId)
         return Task {
             do {
-                let ids = try await service.emailIds(inThread: email.threadId, mailbox: mailboxId)
-                let target = try await action(service, ids.isEmpty ? [email.id] : ids)
+                let moved = try await service.emailsToMove(inThread: threadId, mailbox: mailboxId)
+                guard !moved.isEmpty else {
+                    // Not there any more (moved elsewhere meanwhile, or a list
+                    // out of date): nothing to move. The list catches up.
+                    holds.release(threadId, in: mailboxId)
+                    await refreshList(mailboxId)
+                    return
+                }
+                let target = try await action(service, moved.map(\.id))
+                holds.settle(threadId, in: mailboxId)
                 Feedback.success()
                 offerUndo(title) { [weak self] in
-                    restore()
+                    // Back once the server has it, so a read under way
+                    // meanwhile does not take the row out again.
                     do {
-                        try await service.move(ids, from: target, to: mailboxId)
+                        try await service.moveBack(moved, from: target, to: mailboxId, keywords: keywords)
+                        self?.holds.release(threadId, in: mailboxId)
+                        restore()
                     } catch {
                         self?.show(error)
                     }
@@ -708,6 +756,7 @@ final class AccountModel {
                 }
                 await refreshMailboxes()
             } catch {
+                holds.release(threadId, in: mailboxId)
                 restore()
                 show(error)
             }
@@ -730,6 +779,12 @@ final class AccountModel {
                 defer { self?.pendingDestroyThreads.remove(threadId) }
                 do {
                     let ids = try await service.emailIds(inThread: threadId, mailbox: mailboxId)
+                    // None left in Trash (put back elsewhere meanwhile): nothing
+                    // is deleted; the row was out of date.
+                    if ids.isEmpty {
+                        await self?.refreshList(mailboxId)
+                        return
+                    }
                     try await service.destroy(ids)
                     await self?.refreshMailboxes()
                 } catch {

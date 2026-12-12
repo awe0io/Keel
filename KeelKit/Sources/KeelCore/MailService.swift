@@ -332,13 +332,25 @@ public actor MailService {
     /// The emails of a thread, limited to one mailbox when given. List rows
     /// stand for whole threads, so moving a row moves all of these.
     public func emailIds(inThread threadId: String, mailbox mailboxId: String?) async throws -> [String] {
+        try await emails(inThread: threadId, mailbox: mailboxId, properties: ["id", "mailboxIds"]).map(\.id)
+    }
+
+    /// The thread's emails in a mailbox (all of them without one), with
+    /// their mailboxes and keywords: what a move changes, to undo it.
+    public func emailsToMove(inThread threadId: String, mailbox mailboxId: String) async throws -> [Email] {
+        try await emails(inThread: threadId, mailbox: mailboxId, properties: ["id", "mailboxIds", "keywords"])
+    }
+
+    private func emails(inThread threadId: String, mailbox mailboxId: String?, properties: [String]) async throws
+        -> [Email]
+    {
         var builder = RequestBuilder()
         let thread = builder.call(
             "Thread/get", ["accountId": .string(accountId), "ids": .array([.string(threadId)])],
             as: GetResponse<EmailThread>.self)
         let get = builder.call(
             "Email/get",
-            Args.get(accountId: accountId, idsFrom: thread.reference("/list/*/emailIds"), properties: ["id", "mailboxIds"]),
+            Args.get(accountId: accountId, idsFrom: thread.reference("/list/*/emailIds"), properties: properties),
             as: GetResponse<Email>.self)
         let response = try await client.send(builder)
         let emails: [Email]
@@ -346,10 +358,10 @@ public actor MailService {
             emails = try response.get(get).list
         } catch JMAPError.method(let error) where error.type == "requestTooLarge" {
             let ids = try response.get(thread).list.first?.emailIds ?? []
-            emails = try await getEmails(ids, properties: ["id", "mailboxIds"])
+            emails = try await getEmails(ids, properties: properties)
         }
-        guard let mailboxId else { return emails.map(\.id) }
-        return emails.filter { $0.isIn(mailboxId) }.map(\.id)
+        guard let mailboxId else { return emails }
+        return emails.filter { $0.isIn(mailboxId) }
     }
 
     /// One email with its body. `completeBodies` lifts the 1 MB cut: a
@@ -459,6 +471,27 @@ public actor MailService {
             return patch
         }
         return inbox.id
+    }
+
+    /// Undoes a move: back from `current` to `original`, with `keywords`
+    /// (`$junk`, `$notjunk`) as they were on `before`.
+    public func moveBack(_ before: [Email], from current: String, to original: String, keywords: [String])
+        async throws
+    {
+        let byId = Dictionary(before.map { ($0.id, $0) }) { first, _ in first }
+        try await update(before.map(\.id)) { id in
+            Self.undoPatch(byId[id], from: current, to: original, keywords: keywords)
+        }
+    }
+
+    static func undoPatch(_ before: Email?, from current: String, to original: String, keywords: [String])
+        -> [String: JSONValue]
+    {
+        var patch = movePatch(from: current, to: original)
+        for name in keywords {
+            patch["keywords/\(pointerEscape(name))"] = before?.keywords[name] == true ? .bool(true) : .null
+        }
+        return patch
     }
 
     public func destroy(_ emailIds: [String]) async throws {

@@ -1118,3 +1118,89 @@ struct TempMailTests {
         #expect(VerificationCode.find(subject: "Your 2026 verification code", text: nil) == nil)
     }
 }
+
+@Suite("Moving rows")
+struct MovingRowTests {
+    private func row(_ id: String, thread: String) -> Email {
+        Email(id: id, threadId: thread, mailboxIds: ["in": true], keywords: [:], receivedAt: Date())
+    }
+
+    private func page(_ rows: [Email]) -> EmailPage {
+        EmailPage(emails: rows, threadCounts: [:], position: 0, total: rows.count, queryState: nil)
+    }
+
+    /// A read under way when a row is archived does not bring it back; the
+    /// first read started after the server has the move shows what it has.
+    @Test func aReadUnderWayDoesNotBringAMovedRowBack() {
+        var holds = RowHolds()
+        let early = holds.beginRead()
+        holds.hold("t1", in: "in")
+        let during = holds.beginRead()
+        holds.settle("t1", in: "in")
+        let rows = page([row("e1", thread: "t1"), row("e2", thread: "t2")])
+        #expect(holds.finish(rows, in: "in", read: early).emails.map(\.id) == ["e2"])
+        #expect(holds.finish(rows, in: "in", read: during).emails.map(\.id) == ["e2"])
+        #expect(holds.finish(rows, in: "in", read: during).total == 1)
+        let after = holds.beginRead()
+        #expect(holds.finish(rows, in: "in", read: after).emails.map(\.id) == ["e1", "e2"])
+        // Other mailboxes are not affected.
+        #expect(holds.finish(rows, in: "archive", read: early).emails.count == 2)
+    }
+
+    /// A filter's read beside the list's own does not end the hold the
+    /// list's older read still needs.
+    @Test func aFilterReadLeavesTheHoldsAlone() {
+        var holds = RowHolds()
+        let listRead = holds.beginRead()
+        holds.hold("t1", in: "in")
+        holds.settle("t1", in: "in")
+        let filterRead = holds.beginRead()
+        let rows = page([row("e1", thread: "t1")])
+        #expect(holds.filter(rows, in: "in", read: filterRead).emails.count == 1)
+        #expect(holds.finish(rows, in: "in", read: listRead).emails.isEmpty)
+    }
+
+    /// And the other way round: the list's read does not end the hold an
+    /// older filter read still under way needs.
+    @Test func aListReadLeavesAHoldAnOlderReadNeeds() {
+        var holds = RowHolds()
+        let filterRead = holds.beginRead()
+        holds.hold("t1", in: "in")
+        holds.settle("t1", in: "in")
+        let listRead = holds.beginRead()
+        let rows = page([row("e1", thread: "t1")])
+        #expect(holds.finish(rows, in: "in", read: listRead).emails.count == 1)
+        holds.endRead(listRead)
+        #expect(holds.filter(rows, in: "in", read: filterRead).emails.isEmpty)
+        holds.endRead(filterRead)
+        // Once nothing older is under way, a newer read ends it.
+        let later = holds.beginRead()
+        _ = holds.finish(rows, in: "in", read: later)
+        #expect(!holds.isHeld("t1", in: "in", read: filterRead))
+    }
+
+    @Test func aMoveStillUnderWayHoldsEveryRead() {
+        var holds = RowHolds()
+        holds.hold("t1", in: "in")
+        let read = holds.beginRead()
+        #expect(holds.isHeld("t1", in: "in", read: read))
+        holds.release("t1", in: "in")
+        #expect(!holds.isHeld("t1", in: "in", read: read))
+    }
+
+    /// Undoing "mark as junk" puts `$junk` and `$notjunk` back as they were.
+    @Test func undoingJunkPutsItsKeywordsBack() {
+        var before = row("e1", thread: "t1")
+        before.keywords = ["$notjunk": true, "$seen": true]
+        let patch = MailService.undoPatch(before, from: "junk", to: "in", keywords: [Keyword.junk, Keyword.notJunk])
+        #expect(patch["mailboxIds/junk"] == .null)
+        #expect(patch["mailboxIds/in"] == .bool(true))
+        #expect(patch["keywords/$junk"] == .null)
+        #expect(patch["keywords/$notjunk"] == .bool(true))
+        #expect(patch["keywords/$seen"] == nil)
+        // A plain move changes no keywords.
+        #expect(MailService.undoPatch(before, from: "archive", to: "in", keywords: []).keys.allSatisfy {
+            $0.hasPrefix("mailboxIds")
+        })
+    }
+}
