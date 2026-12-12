@@ -828,7 +828,7 @@ private struct FilterBar: View {
         .onTapGesture(perform: choose)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
-        .accessibilityAction(choose)
+        .accessibilityAction { choose() }
         .accessibilityIdentifier("filter-\(item.rawValue)")
     }
 }
