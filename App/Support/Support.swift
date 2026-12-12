@@ -56,18 +56,56 @@ extension View {
     }
 
     /// A filter chip: Liquid Glass, tinted with the accent while selected.
+    /// The tinted glass carries one id across the row, so picking another
+    /// chip moves that glass over to it (stretching through the ones
+    /// between) instead of switching colours in place.
     @ViewBuilder
-    func chipGlass(selected: Bool) -> some View {
+    func chipGlass(selected: Bool, id: String, in namespace: Namespace.ID) -> some View {
         if #available(iOS 26.0, *) {
             self.glassEffect(
                 selected ? .regular.tint(Color.accentColor.opacity(0.22)).interactive() : .regular.interactive(),
-                in: Capsule())
-        } else if selected {
-            self.background(Color.keelAccentSoft, in: Capsule())
+                in: Capsule()
+            )
+            .glassEffectID(selected ? "selected-chip" : id, in: namespace)
         } else {
-            self.background(.ultraThinMaterial, in: Capsule())
+            self.background {
+                if selected {
+                    Capsule().fill(Color.keelAccentSoft)
+                        .matchedGeometryEffect(id: "selected-chip", in: namespace)
+                } else {
+                    Capsule().fill(.ultraThinMaterial)
+                }
+            }
         }
     }
+
+    /// Opens as a zoom out of the toolbar button `id` names (iOS 26): the
+    /// button's glass grows into the sheet and shrinks back into it.
+    @ViewBuilder
+    func zoomed(from id: String?, in namespace: Namespace.ID?) -> some View {
+        if #available(iOS 26.0, *), let id, let namespace {
+            self.navigationTransition(.zoom(sourceID: id, in: namespace))
+        } else {
+            self
+        }
+    }
+}
+
+extension CustomizableToolbarContent {
+    /// Where a sheet zooms out of (see `zoomed(from:in:)`).
+    @ToolbarContentBuilder
+    func zoomSource(_ id: String, in namespace: Namespace.ID?) -> some ToolbarContent {
+        if #available(iOS 26.0, *), let namespace {
+            self.matchedTransitionSource(id: id, in: namespace)
+        } else {
+            self
+        }
+    }
+}
+
+extension EnvironmentValues {
+    /// The namespace sheets zoom out of their toolbar buttons in.
+    @Entry var sheetZoom: Namespace.ID?
 }
 
 /// Glass shapes drawn together, so they render as one layer of glass.

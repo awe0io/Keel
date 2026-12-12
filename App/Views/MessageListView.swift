@@ -17,6 +17,7 @@ struct MessageListView: View {
     let compose: (ComposeRequest) -> Void
 
     @Environment(NetworkMonitor.self) private var network
+    @Environment(\.sheetZoom) private var sheetZoom
 
     @State private var query = ""
     @State private var results: EmailPage?
@@ -262,12 +263,16 @@ struct MessageListView: View {
                     .fixedSize()
                 Spacer()
             }
+        }
+        ToolbarItem(id: "compose", placement: .bottomBar) {
             Button {
-                compose(ComposeRequest(title: "新邮件", message: account.newMessage()))
+                compose(ComposeRequest(
+                    title: "新邮件", message: account.newMessage(), zoomSource: "compose"))
             } label: {
                 Label("写邮件", systemImage: "square.and.pencil")
             }
         }
+        .zoomSource("compose", in: sheetZoom)
     }
 
     /// Back to the whole mailbox, leaving the selection alone.
@@ -726,13 +731,19 @@ struct MessageListView: View {
 private struct FilterBar: View {
     let selected: MailFilter
     let pick: (MailFilter) -> Void
+    /// The chip shown as picked. Follows `selected` under its own
+    /// animation, so the glass slides over and the list doesn't animate
+    /// along.
+    @State private var shown: MailFilter?
+    @Namespace private var glass
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             GlassGroup {
                 HStack(spacing: 8) {
                     ForEach(MailFilter.allCases, id: \.self) { item in
-                        chip(item)
+                        chip(item, isSelected: (shown ?? selected) == item)
                     }
                 }
             }
@@ -741,11 +752,13 @@ private struct FilterBar: View {
         // Glass casts a soft shadow; clipped to the strip it showed as a
         // grey band behind the chips.
         .scrollClipDisabled()
+        .onChange(of: selected) { _, picked in
+            withAnimation(reduceMotion ? Motion.standard : Motion.gentle) { shown = picked }
+        }
     }
 
-    private func chip(_ item: MailFilter) -> some View {
-        let isSelected = selected == item
-        return Button {
+    private func chip(_ item: MailFilter, isSelected: Bool) -> some View {
+        Button {
             Feedback.selection()
             pick(isSelected && item != .all ? .all : item)
         } label: {
@@ -764,7 +777,7 @@ private struct FilterBar: View {
             .fixedSize()
             .padding(.horizontal, 14)
             .frame(minHeight: 34)
-            .chipGlass(selected: isSelected)
+            .chipGlass(selected: isSelected, id: item.rawValue, in: glass)
             .padding(.vertical, 5)
             .contentShape(Rectangle())
         }
