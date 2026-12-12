@@ -110,6 +110,9 @@ final class AccountModel {
     /// connection stays up while any of them is.
     private var activeScenes: Set<UUID> = []
     private var isFlushingDrafts = false
+    /// Replaced credentials' clients a draft upload is still using: closed
+    /// when it is done.
+    private var retiringClients: [JMAPClient] = []
     /// Drafts were kept while a flush ran; it goes round once more.
     private var flushAgain = false
     private var announceAgain = false
@@ -294,8 +297,15 @@ final class AccountModel {
         pushTask?.cancel()
         pushTask = nil
         // The old credentials' client stops: nothing still under way on it
-        // refreshes or retries with them.
-        if let client = service?.client { Task { await client.close() } }
+        // refreshes or retries with them. A draft upload under way finishes
+        // on it first, or the old version it replaces would stay in Drafts.
+        if let client = service?.client {
+            if isFlushingDrafts {
+                retiringClients.append(client)
+            } else {
+                Task { await client.close() }
+            }
+        }
         service = nil
         needsSignIn = false
         needsManagementGrant = false
@@ -316,6 +326,8 @@ final class AccountModel {
     func stop() {
         isClosed = true
         if let client = service?.client { Task { await client.close() } }
+        for client in retiringClients { Task { await client.close() } }
+        retiringClients = []
         service = nil
         flushAgain = false
         pushTask?.cancel()
@@ -991,7 +1003,12 @@ final class AccountModel {
             return
         }
         isFlushingDrafts = true
-        defer { isFlushingDrafts = false }
+        defer {
+            isFlushingDrafts = false
+            let retiring = retiringClients
+            retiringClients = []
+            for client in retiring { Task { await client.close() } }
+        }
         var announce = announce
         var saved = false
         var refused: Error?
@@ -1004,7 +1021,8 @@ final class AccountModel {
                 do {
                     serverId = try await service.saveDraft(draft.message, replacing: draft.replacing)
                 } catch JMAPError.unauthorized {
-                    needsSignIn = true
+                    // Not when it was the replaced credentials that failed.
+                    if self.service === service { needsSignIn = true }
                     return
                 } catch let error as MailError {
                     // Refused for good: it stays on the device, where it can be
