@@ -727,6 +727,20 @@ struct MessageListView: View {
     }
 }
 
+extension MailFilter {
+    /// Each filter its own colour (the user asked), the selected chip
+    /// filled with it: the flag orange as in Mail, unread blue like the
+    /// unread dot.
+    var color: Color {
+        switch self {
+        case .all: .teal
+        case .unread: .blue
+        case .flagged: .orange
+        case .attachments: .purple
+        }
+    }
+}
+
 /// Edge-to-edge horizontal filter capsules at the top of a mailbox list.
 private struct FilterBar: View {
     let selected: MailFilter
@@ -765,19 +779,19 @@ private struct FilterBar: View {
             HStack(spacing: 5) {
                 if let symbol = item.symbol {
                     Image(systemName: symbol)
-                        .font(.footnote.weight(isSelected ? .semibold : .regular))
-                        .foregroundStyle(isSelected ? Color.accentColor : .secondary)
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(isSelected ? Color.white : item.color)
                 }
                 Text(item.title)
                     .font(.subheadline.weight(isSelected ? .semibold : .regular))
-                    .foregroundStyle(isSelected ? Color.accentColor : .primary)
+                    .foregroundStyle(isSelected ? Color.white : .primary)
             }
             // The glass container proposes less than the label needs, which
             // cut “未读” down to “…”.
             .fixedSize()
             .padding(.horizontal, 14)
             .frame(minHeight: 34)
-            .chipGlass(selected: isSelected, id: item.rawValue, in: glass, morphs: !reduceMotion)
+            .chipGlass(selected: isSelected, color: item.color, id: item.rawValue, in: glass, morphs: !reduceMotion)
             .padding(.vertical, 5)
             .contentShape(Rectangle())
         }

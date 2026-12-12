@@ -55,27 +55,29 @@ extension View {
         }
     }
 
-    /// A filter chip: Liquid Glass, tinted with the accent while selected.
-    /// The tinted glass carries one id across the row, so picking another
-    /// chip moves that glass over to it (stretching through the ones
-    /// between) instead of switching colours in place. Without `morphs`
-    /// (Reduce Motion) each chip keeps its own glass and only the tint
-    /// fades.
+    /// A filter chip: Liquid Glass, filled with the filter's own colour
+    /// while selected. The coloured glass carries one id across the row,
+    /// so picking another chip moves that glass over to it (stretching
+    /// through the ones between, its colour turning on the way) instead of
+    /// switching colours in place. Without `morphs` (Reduce Motion) each
+    /// chip keeps its own glass and only the colour fades.
     @ViewBuilder
-    func chipGlass(selected: Bool, id: String, in namespace: Namespace.ID, morphs: Bool) -> some View {
+    func chipGlass(
+        selected: Bool, color: Color, id: String, in namespace: Namespace.ID, morphs: Bool
+    ) -> some View {
         if #available(iOS 26.0, *) {
             self.glassEffect(
-                selected ? .regular.tint(Color.accentColor.opacity(0.22)).interactive() : .regular.interactive(),
+                selected ? .regular.tint(color).interactive() : .regular.interactive(),
                 in: Capsule()
             )
             .glassEffectID(selected && morphs ? "selected-chip" : id, in: namespace)
         } else {
             self.background {
                 if selected && morphs {
-                    Capsule().fill(Color.keelAccentSoft)
+                    Capsule().fill(color)
                         .matchedGeometryEffect(id: "selected-chip", in: namespace)
                 } else if selected {
-                    Capsule().fill(Color.keelAccentSoft)
+                    Capsule().fill(color)
                         .transition(.opacity)
                 } else {
                     Capsule().fill(.ultraThinMaterial)
