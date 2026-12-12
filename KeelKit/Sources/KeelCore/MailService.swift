@@ -361,8 +361,24 @@ public actor MailService {
 
     /// The thread's emails in a mailbox (all of them without one), with
     /// their mailboxes and keywords: what a move changes, to undo it.
-    public func emailsToMove(inThread threadId: String, mailbox mailboxId: String) async throws -> [Email] {
+    public func emailsToMove(inThread threadId: String, mailbox mailboxId: String?) async throws -> [Email] {
         try await emails(inThread: threadId, mailbox: mailboxId, properties: ["id", "mailboxIds", "keywords"])
+    }
+
+    /// Where moving the row `emailId` out of the list `listed` really starts.
+    /// The list's mailbox while the thread has mail there. When it has none
+    /// (the row came from out-of-date data: a reader left open, a search
+    /// result, the temporary mail), the mailbox the row's email is in now,
+    /// not Sent or Drafts (`avoiding`) when it is anywhere else too. Nil
+    /// when the email is gone or already in `destination`: nothing to move.
+    public static func moveSource(
+        listed: String, row emailId: String, thread: [Email], destination: String?, avoiding: Set<String> = []
+    ) -> String? {
+        if listed != destination, thread.contains(where: { $0.isIn(listed) }) { return listed }
+        guard let row = thread.first(where: { $0.id == emailId }) else { return nil }
+        if let destination, row.isIn(destination) { return nil }
+        let places = row.mailboxIds.filter(\.value).map(\.key).sorted()
+        return places.first { !avoiding.contains($0) } ?? places.first
     }
 
     private func emails(inThread threadId: String, mailbox mailboxId: String?, properties: [String]) async throws
@@ -466,6 +482,15 @@ public actor MailService {
             try await destroy(emailIds)
             return nil
         }
+        try await move(emailIds, from: source, to: trash.id)
+        return trash.id
+    }
+
+    /// Moves to Trash and never deletes: for a source worked out from the
+    /// server rather than picked by the user, which may turn out to be
+    /// Trash itself. Returns the trash mailbox id.
+    public func moveToTrash(_ emailIds: [String], from source: String?) async throws -> String {
+        let trash = try await requireMailbox(.trash)
         try await move(emailIds, from: source, to: trash.id)
         return trash.id
     }

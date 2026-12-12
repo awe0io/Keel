@@ -116,6 +116,10 @@ struct StalwartTests {
 
         let trash = try await mail.trash([id], from: archive)
         #expect(trash != nil)
+        // A source worked out from the server can be Trash itself: that
+        // move leaves the email there, it never deletes.
+        #expect(try await mail.moveToTrash([id], from: trash) == trash)
+        #expect(try #require(try await mail.email(id)).mailboxIds == [try #require(trash): true])
         try await mail.trash([id], from: trash)
         #expect(try await mail.email(id) == nil)
     }

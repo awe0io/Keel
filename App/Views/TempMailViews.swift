@@ -602,7 +602,7 @@ private struct TempAddressPage: View {
             if let mail = opened {
                 ThreadView(
                     account: account, email: mail,
-                    mailboxId: mail.mailboxIds.first(where: \.value)?.key ?? account.inbox?.id ?? "",
+                    mailboxId: account.home(of: mail) ?? account.inbox?.id ?? "",
                     compose: { composing = $0 },
                     close: { reading = nil })
             }
