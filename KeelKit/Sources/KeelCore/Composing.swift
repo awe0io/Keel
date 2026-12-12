@@ -13,12 +13,15 @@ public enum ReplyComposer {
         _ kind: ReplyKind, to original: Email, from identity: Identity?, myAddresses: Set<String>,
         hidden: Set<String> = [], calendar: Calendar = .current, locale: Locale = Locale(identifier: "zh_Hans_CN")
     ) -> OutgoingMessage {
-        var me = identity?.address ?? EmailAddress(email: myAddresses.first ?? "")
         let hidden = Set(hidden.map { $0.lowercased() })
-        if kind != .forward,
-            let alias = ((original.to ?? []) + (original.cc ?? []) + (original.bcc ?? []))
-                .first(where: { hidden.contains($0.email.lowercased()) })
-        {
+        // Without an identity: one of my own addresses, never a hidden one
+        // picked at random from the set.
+        var me = identity?.address
+            ?? EmailAddress(email: myAddresses.map { $0.lowercased() }.filter { !hidden.contains($0) }.sorted().first ?? "")
+        // Mail to a hidden address, or my own mail sent from one (following
+        // up on my reply): the reply goes out from it.
+        let involved = (original.to ?? []) + (original.cc ?? []) + (original.bcc ?? []) + (original.from ?? [])
+        if kind != .forward, let alias = involved.first(where: { hidden.contains($0.email.lowercased()) }) {
             // No name either: the name could give the person away too.
             me = EmailAddress(email: alias.email)
         }
@@ -67,10 +70,14 @@ public enum ReplyComposer {
     public static func resume(_ draft: Email, identities: [Identity]) -> OutgoingMessage {
         let from = draft.from?.first ?? EmailAddress(email: "")
         let identity = identities.first { $0.email.caseInsensitiveCompare(from.email) == .orderedSame }
-        return OutgoingMessage(
+        var message = OutgoingMessage(
             identityId: identity?.id, from: from, to: draft.to ?? [], cc: draft.cc ?? [], bcc: draft.bcc ?? [],
             subject: draft.subject ?? "", body: plainText(of: draft), inReplyTo: draft.inReplyTo,
             references: draft.references, attachments: draft.attachments?.filter { $0.blobId != nil } ?? [])
+        // Kept, so sending it looks in Sent first: a try whose answer got
+        // lost may have left this copy behind.
+        message.messageId = draft.messageId?.first
+        return message
     }
 
     public static func replySubject(_ subject: String) -> String {

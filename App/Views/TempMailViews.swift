@@ -192,6 +192,7 @@ final class TempMailStore {
                 new = try await create()
             }
             made.append(new)
+            account.noteHiddenAddresses([new])
             withAnimation(Motion.standard) {
                 addresses = [new] + (addresses ?? []).filter { $0.id != new.id }
             }

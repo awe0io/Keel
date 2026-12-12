@@ -668,7 +668,11 @@ def capture_sent_lookup():
             "leftover": draft("重试前存下的副本", "retry-1@keel.test"),
             "other": draft("别的草稿"),
         }}, "d"],
-        ["Email/set", {"accountId": account, "create": {"sent": draft("重试", "retry-1@keel.test")}}, "e"],
+        ["Email/set", {"accountId": account, "create": {"sent": dict(
+            draft("重试", "retry-1@keel.test"),
+            cc=[{"name": "Alice Chen", "email": "alice@example.org"}],
+            bodyValues={"text": {"value": "第一行\n第二行\n"}},
+        )}}, "e"],
         ["EmailSubmission/set", {
             "accountId": account,
             "create": {"send": {"identityId": identity["id"], "emailId": "#sent"}},
@@ -694,6 +698,18 @@ def capture_sent_lookup():
     found["mailboxes"] = {"sent": role["sent"], "drafts": role["drafts"]}
     found["made"] = dict(zip(("leftover", "other", "sent"), ids))
     save("email_sent_lookup.json", found)
+    # The sent copy as Keel reads it back to tell whether it is the message
+    # as written (`MailService.isSame`): Email.fullProperties and bodies.
+    full = [
+        "id", "blobId", "threadId", "mailboxIds", "keywords", "size", "receivedAt", "messageId", "inReplyTo",
+        "references", "sender", "from", "to", "cc", "bcc", "replyTo", "subject", "sentAt", "hasAttachment",
+        "preview", "bodyValues", "textBody", "htmlBody", "attachments",
+    ]
+    save("email_sent_copy.json", call(["Email/get", {
+        "accountId": account, "ids": [ids[2]], "properties": full,
+        "bodyProperties": ["partId", "blobId", "size", "name", "type", "charset", "disposition", "cid"],
+        "fetchHTMLBodyValues": True, "fetchTextBodyValues": True, "maxBodyValueBytes": 1_000_000,
+    }, "c0"]))
     call(["Email/set", {"accountId": account, "destroy": ids}, "x"])
 
 

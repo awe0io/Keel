@@ -16,9 +16,8 @@ struct ComposeView: View {
     @State private var draftId: String?
     @State private var isSending = false
     @State private var didSend = false
-    /// The last try, when it ended without the server's answer: it may
-    /// have gone out.
-    @State private var unanswered: OutgoingMessage?
+    /// A try ended without the server's answer: it may have gone out.
+    @State private var unanswered = false
     @State private var error: String?
     @FocusState private var focus: Field?
     @Environment(\.dismiss) private var dismiss
@@ -88,6 +87,17 @@ struct ComposeView: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    Divider().padding(.leading, 16)
+                }
+                if sendsFromHiddenAddress {
+                    // Stalwart sends a hidden address's mail with the
+                    // account's own address as envelope sender: say so.
+                    Text("发件人是隐藏地址，但服务器的退信地址（Return-Path）仍是你的主地址，对方看原始信头能看到。")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 8)
                     Divider().padding(.leading, 16)
                 }
                 HStack(spacing: 8) {
@@ -196,7 +206,7 @@ struct ComposeView: View {
             Spacer()
             if senders.count > 1 {
                 Picker("发件人", selection: senderBinding) {
-                    ForEach(senders, id: \.email) { sender in
+                    ForEach(senders, id: \.self) { sender in
                         Text(sender.name.map { $0.isEmpty ? sender.email : "\($0) <\(sender.email)>" } ?? sender.email)
                             .tag(sender.email.lowercased())
                     }
@@ -212,11 +222,21 @@ struct ComposeView: View {
         Divider().padding(.leading, 16)
     }
 
+    /// Going out from one of the account's hidden addresses, not an identity.
+    private var sendsFromHiddenAddress: Bool {
+        account.hiddenAddresses.contains(message.from.email.lowercased())
+    }
+
     /// What a message can go out from: the account's identities, and the
     /// hidden address a reply was written from (the server sends it with
     /// the default identity).
     private var senders: [EmailAddress] {
-        var list = account.identities.map(\.address)
+        // One row per address: identities can share one under different names.
+        var list: [EmailAddress] = []
+        for identity in account.identities
+        where !list.contains(where: { $0.email.caseInsensitiveCompare(identity.email) == .orderedSame }) {
+            list.append(identity.address)
+        }
         // The one it started with stays on offer after switching away.
         for from in [original.from, message.from]
         where !from.email.isEmpty
@@ -246,26 +266,30 @@ struct ComposeView: View {
         // went out after all.
         if message.messageId == nil { message.messageId = OutgoingMessage.newMessageId(from: message.from) }
         let attempt = current
+        // Look in Sent first when a try may have gone out: one here that
+        // got no answer, or one before this composer opened (a draft that
+        // already has its Message-ID, kept after such a try).
+        let check = unanswered || (original.messageId != nil && attempt.messageId == original.messageId)
         do {
             let outcome = try await account.send(
-                attempt, replacingDraft: draftId, pending: pendingId, mayHaveSent: unanswered != nil)
-            if outcome == .alreadySent, let earlier = unanswered, earlier != attempt {
-                // The version before the edits went out; the edits did not.
-                // They stay here, as a new message, for the user to send.
-                unanswered = nil
-                draftId = nil
-                message.messageId = OutgoingMessage.newMessageId(from: message.from)
-                Feedback.warning()
-                self.error = "改动之前的那一版其实已经发出去了。要把改过的这一版也发出去，再点一次发送。"
-                return
+                attempt, replacingDraft: draftId, pending: pendingId, mayHaveSent: check)
+            if case .alreadySent(let asWritten) = outcome {
+                guard asWritten else {
+                    // An earlier version went out; the changes since did
+                    // not. They stay here (and in the draft this replaces),
+                    // as a new message, to send.
+                    unanswered = false
+                    message.messageId = OutgoingMessage.newMessageId(from: message.from)
+                    Feedback.warning()
+                    self.error = "改动之前的那一版其实已经发出去了。要把改过的这一版也发出去，再点一次发送。"
+                    return
+                }
+                account.toast = Toast(message: "刚才那次其实已经发出去了，没有再发一遍")
             }
-            if outcome == .alreadySent { account.toast = Toast(message: "刚才那次其实已经发出去了，没有再发一遍") }
             didSend = true
             dismiss()
         } catch {
-            // Kept from the first unanswered try: that is the one that may
-            // be out there.
-            if unanswered == nil, MailService.mayHaveSent(after: error) { unanswered = attempt }
+            if MailService.mayHaveSent(after: error) { unanswered = true }
             // Saved but not sent: the next try replaces that copy.
             if case MailError.notSubmitted(_, let saved?) = error { draftId = saved }
             Feedback.warning()
