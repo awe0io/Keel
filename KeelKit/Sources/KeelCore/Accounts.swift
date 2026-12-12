@@ -182,13 +182,22 @@ public final class AccountStore: @unchecked Sendable {
 
     /// Off the list first: a token refresh finishing meanwhile then finds
     /// the account gone and writes nothing back to the keychain.
+    /// Off the list first, so a token refresh in flight no longer writes back;
+    /// the credential goes even if the list cannot be written (a full disk),
+    /// so a failed sign-out never leaves a working password behind.
     public func remove(_ id: UUID) throws {
-        try lock.withLock {
-            var all = (try? JMAPCoding.decoder.decode([AccountConfig].self, from: Data(contentsOf: fileURL))) ?? []
-            all.removeAll { $0.id == id }
-            try write(all)
+        var listError: Error?
+        do {
+            try lock.withLock {
+                var all = (try? JMAPCoding.decoder.decode([AccountConfig].self, from: Data(contentsOf: fileURL))) ?? []
+                all.removeAll { $0.id == id }
+                try write(all)
+            }
+        } catch {
+            listError = error
         }
         try secrets.delete(id.uuidString)
+        if let listError { throw listError }
     }
 
     public func credential(for id: UUID) throws -> Credential? {
