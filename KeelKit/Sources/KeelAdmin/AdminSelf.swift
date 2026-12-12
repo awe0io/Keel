@@ -49,22 +49,30 @@ public struct AdminSelf: Sendable, Equatable {
     }
 
     /// Reads all of it: the account, its groups' roles, and the roles those
-    /// extend, as deep as they go. What can't be read is left out; the
-    /// account itself is always protected.
-    public static func load(accountId: String, using service: AdminService) async -> AdminSelf {
-        guard let account = try? await service.get("x:Account", ids: [accountId], properties: properties).first
+    /// extend, as deep as they go. What the server refuses to show (an
+    /// account without the right to read accounts or roles, which cannot
+    /// change them either) is left out; the account itself is always
+    /// protected. Anything else that goes wrong (the network) throws: the
+    /// admin does not open with less protected than there is.
+    public static func load(accountId: String, using service: AdminService) async throws -> AdminSelf {
+        func read(_ objectName: String, _ ids: Set<String>, _ properties: [String]) async throws -> [JSONValue] {
+            do {
+                return try await service.get(objectName, ids: ids.sorted(), properties: properties)
+            } catch JMAPError.method {
+                return []
+            }
+        }
+        guard let account = try await read("x:Account", [accountId], properties).first
         else { return AdminSelf(accountId: accountId) }
         var me = AdminSelf(accountId: accountId, account: account)
-        if !me.groupIds.isEmpty,
-            let groups = try? await service.get("x:Account", ids: me.groupIds.sorted(), properties: ["roles"])
-        {
-            for group in groups { me.include(group: group) }
+        if !me.groupIds.isEmpty {
+            for group in try await read("x:Account", me.groupIds, ["roles"]) { me.include(group: group) }
         }
         var next = me.roleIds
         // A cycle ends: only roles not seen yet are read again.
-        while !next.isEmpty,
-            let roles = try? await service.get("x:Role", ids: next.sorted(), properties: ["roleIds"])
-        {
+        while !next.isEmpty {
+            let roles = try await read("x:Role", next, ["roleIds"])
+            if roles.isEmpty { break }
             next = me.include(roles: roles)
         }
         return me
@@ -92,18 +100,22 @@ public struct AdminSelf: Sendable, Equatable {
     public func lockedFields(_ objectName: String, id: String) -> Set<String> {
         switch objectName {
         case "x:Account" where id == accountId:
-            return ["roles", "permissions", "memberGroupIds", "domainId"]
+            // Also how it signs in: its name and its passwords.
+            return ["roles", "permissions", "memberGroupIds", "domainId", "name", "credentials", "memberTenantId"]
         case "x:Account" where groupIds.contains(id):
             return ["roles", "permissions"]
         case "x:Role" where roleIds.contains(id):
             return ["enabledPermissions", "disabledPermissions", "roleIds"]
+        case "x:Domain" where id == domainId:
+            // Turned off or renamed, the account no longer signs in.
+            return ["enable", "name"]
         default:
             return []
         }
     }
 
     /// The footer under locked fields.
-    public static let lockedNote = "你自己的域名、角色和权限要用网页后台或别的管理员账号改，免得把自己锁在外面。"
+    public static let lockedNote = "你自己的登录名、密码、域名、角色和权限要用网页后台或别的管理员账号改，免得把自己锁在外面。"
 
     /// `{"b": true}`, or a plain list.
     private static func ids(_ value: JSONValue?) -> Set<String> {

@@ -138,7 +138,7 @@ struct AdminUserLiveTests {
                 "memberGroupIds": [group: true],
             ])["id"]?.stringValue)
 
-        let me = await AdminSelf.load(accountId: user, using: admin)
+        let me = try await AdminSelf.load(accountId: user, using: admin)
         #expect(me.domainId == domain)
         #expect(me.groupIds == [group])
         #expect(me.roleIds == [ops, base])

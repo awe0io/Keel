@@ -713,6 +713,25 @@ def capture_sent_lookup():
     call(["Email/set", {"accountId": account, "destroy": ids}, "x"])
 
 
+def capture_admin_forbidden():
+    """An account without admin rights reading the account list, as the
+    admin reads what an account stands on: Stalwart answers with a
+    `forbidden` method error. Needs scripts/demo-account.py --no-mail."""
+    user = os.environ.get("KEEL_STALWART_USER", "lin@keel.test:keel-demo-pass")
+    auth = "Basic " + base64.b64encode(user.encode()).decode()
+    req = urllib.request.Request(BASE + "/jmap/session")
+    req.add_header("Authorization", auth)
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        account = json.loads(resp.read())["primaryAccounts"]["urn:ietf:params:jmap:mail"]
+    body = {"using": ["urn:ietf:params:jmap:core", "urn:stalwart:jmap"], "methodCalls": [
+        ["x:Account/get", {"accountId": account, "ids": [account], "properties": ["domainId", "id"]}, "a"]]}
+    req = urllib.request.Request(BASE + "/jmap/", data=json.dumps(body).encode(), method="POST")
+    req.add_header("Authorization", auth)
+    req.add_header("Content-Type", "application/json")
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        save("admin_forbidden.json", json.loads(resp.read()))
+
+
 def capture_admin_self():
     """What an account's rights stand on, as the admin reads it: a user with
     a role of its own, in a group whose role extends another role. Read the

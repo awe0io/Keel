@@ -417,6 +417,42 @@ struct OAuthTests {
 }
 
 extension OAuthTests {
+    /// The captured metadata, as if the server at `issuer` had published it.
+    private func metadata(issuer: String, token: String? = nil) throws -> OAuthMetadata {
+        var metadata = try JSONDecoder().decode(OAuthMetadata.self, from: Fixture.data("oauth_metadata.json"))
+        let origin = URL(string: issuer)!
+        func moved(_ url: URL) -> URL {
+            var components = URLComponents(url: url, resolvingAgainstBaseURL: false)!
+            components.scheme = origin.scheme
+            components.host = origin.host
+            components.port = origin.port
+            return components.url!
+        }
+        metadata.issuer = issuer
+        metadata.authorizationEndpoint = moved(metadata.authorizationEndpoint)
+        metadata.tokenEndpoint = token.map { URL(string: $0)! } ?? moved(metadata.tokenEndpoint)
+        metadata.registrationEndpoint = metadata.registrationEndpoint.map(moved)
+        return metadata
+    }
+
+    @Test func trustsOnlyMetadataOfTheServerAsked() throws {
+        let base = URL(string: "https://mail.example.org")!
+        #expect(OAuthClient.trusts(try metadata(issuer: "https://mail.example.org"), from: base, answeredBy: nil))
+        #expect(OAuthClient.trusts(try metadata(issuer: "https://mail.example.org/"), from: base, answeredBy: nil))
+        #expect(!OAuthClient.trusts(try metadata(issuer: "https://evil.example"), from: base, answeredBy: nil))
+        #expect(!OAuthClient.trusts(try metadata(issuer: "http://mail.example.org"), from: base, answeredBy: nil))
+        #expect(
+            !OAuthClient.trusts(
+                try metadata(issuer: "https://mail.example.org", token: "http://mail.example.org/auth/token"),
+                from: base, answeredBy: nil))
+        // Redirected to another HTTPS server: that one answers for itself.
+        let moved = URL(string: "https://login.example.org/.well-known/oauth-authorization-server")!
+        #expect(OAuthClient.trusts(try metadata(issuer: "https://login.example.org"), from: base, answeredBy: moved))
+        // A local server on plain HTTP, as the captured metadata comes.
+        let local = URL(string: "http://127.0.0.1:18890")!
+        #expect(OAuthClient.trusts(try metadata(issuer: "http://127.0.0.1:18890"), from: local, answeredBy: nil))
+    }
+
     @Test func aRejectedRefreshMeansSigningInAgain() async throws {
         let metadata = try JSONDecoder().decode(OAuthMetadata.self, from: Fixture.data("oauth_metadata.json"))
         let transport = MockTransport { _ in
