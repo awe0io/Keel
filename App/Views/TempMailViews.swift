@@ -31,6 +31,12 @@ final class TempMailStore {
     /// The newest code to arrive since the app opened, until it is copied,
     /// dismissed or the addresses are opened.
     private(set) var arrived: ArrivedCode?
+    /// The addresses are on screen: a code that comes is seen there, and
+    /// is no news once they close.
+    var isShowingAddresses = false
+    /// When the newest mail announced (or seen in the open addresses) came:
+    /// an older one found later, say in its whole text, doesn't replace it.
+    private var announcedUpTo = Date.distantPast
 
     /// Codes found in the whole text of mails whose preview had none.
     private var bodyCodes: [String: String] = [:]
@@ -165,9 +171,17 @@ final class TempMailStore {
     private func announce(_ mail: Email) {
         // A code goes stale in minutes: an old one turning up (an address
         // first seen here, made on another device) is not news.
-        guard mail.receivedAt > Date().addingTimeInterval(-600), let code = code(in: mail) else { return }
-        let address = (addresses ?? []).first { TempMail.isAddressed(mail, to: $0.email) }?.email ?? ""
+        guard mail.receivedAt > Date().addingTimeInterval(-600), mail.receivedAt > announcedUpTo,
+            let code = code(in: mail)
+        else { return }
+        announcedUpTo = mail.receivedAt
         Feedback.success()
+        // Open, the list shows it already.
+        if isShowingAddresses {
+            arrived = nil
+            return
+        }
+        let address = (addresses ?? []).first { TempMail.isAddressed(mail, to: $0.email) }?.email ?? ""
         arrived = ArrivedCode(code: code, address: address)
         AccessibilityNotification.Announcement("收到验证码 \(code)").post()
     }

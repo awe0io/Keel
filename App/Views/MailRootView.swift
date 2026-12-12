@@ -129,6 +129,7 @@ struct AccountRootView: View {
                     .presentationDragIndicator(.visible)
             }
             .onChange(of: showsTempMail) {
+                tempMail.isShowingAddresses = showsTempMail
                 if showsTempMail { tempMail.dismissArrived() }
             }
             .task(id: account.service != nil && account.features.management) {
