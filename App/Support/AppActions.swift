@@ -177,23 +177,42 @@ enum WidgetBridge {
 
 @MainActor
 enum Presentation {
-    /// Something is presented over the window (its scene session; nil:
-    /// the key window): a sheet that a link can't close (the composer,
-    /// signing in) and that would block another.
-    static func showsSheet(in scene: String?) -> Bool {
-        UIApplication.shared.connectedScenes
+    /// What is presented over the window (its scene session; nil: the
+    /// foreground key window), bottom first: sheets and what they show.
+    static func presented(in scene: String?) -> [UIViewController] {
+        let windows = UIApplication.shared.connectedScenes
             .compactMap { $0 as? UIWindowScene }
             .filter { windowScene in
                 if let scene { return windowScene.session.persistentIdentifier == scene }
+                // A quick action arrives before the scene turns active.
                 return windowScene.activationState == .foregroundActive
+                    || windowScene.activationState == .foregroundInactive
             }
             .flatMap(\.windows)
-            .contains { window in
-                guard scene != nil || window.isKeyWindow,
-                    let presented = window.rootViewController?.presentedViewController
-                else { return false }
-                // One just closed to make way doesn't count.
-                return !presented.isBeingDismissed
+            .filter { scene != nil || $0.isKeyWindow }
+        var chain: [UIViewController] = []
+        for window in windows {
+            var next = window.rootViewController?.presentedViewController
+            while let presented = next {
+                chain.append(presented)
+                next = presented.presentedViewController
             }
+        }
+        return chain
+    }
+
+    /// A sheet is over the window that a link can't close (the composer,
+    /// signing in) and that would block another.
+    static func showsSheet(in scene: String?) -> Bool {
+        !presented(in: scene).isEmpty
+    }
+
+    /// Until the sheets being closed are gone (UIKit won't present another
+    /// meanwhile), for at most 1.5 seconds.
+    static func waitForDismissals(in scene: String?) async {
+        for _ in 0..<30 {
+            guard presented(in: scene).contains(where: \.isBeingDismissed) else { return }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
     }
 }

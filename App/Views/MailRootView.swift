@@ -42,6 +42,9 @@ struct MailRootView: View {
     @State private var searchRequested = false
     /// A message from the widget the list must not hide (search, filter).
     @State private var revealRequest: String?
+    /// The mailbox is being picked to show a message opened with it: its
+    /// change leaves that message open.
+    @State private var keepsOpened = false
 
     private var currentMailbox: String? { selectedMailbox ?? account.inbox?.id }
 
@@ -85,9 +88,13 @@ struct MailRootView: View {
         }
         .onChange(of: selectedMailbox) {
             // Not a message opened with it (from the widget).
-            guard opened?.mailboxId != selectedMailbox else { return }
+            if keepsOpened {
+                keepsOpened = false
+                return
+            }
             selectedEmail = nil
             opened = nil
+            revealRequest = nil
         }
         .onChange(of: link, initial: true) { openLink() }
         .task(id: account.inbox?.id) {
@@ -110,8 +117,10 @@ struct MailRootView: View {
             if showsSettings || showsAdmin {
                 showsSettings = false
                 showsAdmin = false
-                try? await Task.sleep(for: .milliseconds(400))
+                // Let the dismissal start, then see it through.
+                try? await Task.sleep(for: .milliseconds(100))
             }
+            await Presentation.waitForDismissals(in: sceneSession)
             // Not over a sheet left open (composer, signing in): it would not
             // show, and the composer's message stays.
             if link == .compose || link == .newTempAddress, composing != nil || Presentation.showsSheet(in: sceneSession) {
@@ -136,6 +145,9 @@ struct MailRootView: View {
     /// The inbox's list, with nothing open over it.
     private func showInbox() {
         guard let inbox = account.inbox?.id else { return }
+        // One left from a message opened while the list was off screen
+        // would close the search field this may open.
+        revealRequest = nil
         if selectedMailbox != inbox {
             selectedMailbox = inbox
         } else {
@@ -156,7 +168,10 @@ struct MailRootView: View {
         revealRequest = id
         opened = OpenedEmail(email: email, mailboxId: inbox)
         selectedEmail = id
-        selectedMailbox = inbox
+        if selectedMailbox != inbox {
+            keepsOpened = true
+            selectedMailbox = inbox
+        }
         compactColumn = .detail
     }
 }
@@ -280,12 +295,16 @@ struct AccountRootView: View {
         let link = pending.link
         guard link.account == nil || link.account == account.config.id else { return }
         actions.pending = nil
-        // Already showing the addresses: make one there.
-        if link == .newTempAddress, showsTempMail { return makeTempAddress() }
+        // Already showing the addresses: make one there, unless something
+        // is over them (a composer opened from their mail).
+        if link == .newTempAddress, showsTempMail {
+            if Presentation.presented(in: sceneSession).count <= 1 { makeTempAddress() }
+            return
+        }
         Task {
             if showsTempMail {
                 showsTempMail = false
-                try? await Task.sleep(for: .milliseconds(400))
+                try? await Task.sleep(for: .milliseconds(100))
             }
             mailLink = link
         }
