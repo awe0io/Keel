@@ -69,7 +69,7 @@ struct MailRootView: View {
         // back clears the pick. Not set on the list itself: it is built
         // before it is pushed, so that hid the tabs over the mailboxes too.
         // Nor by `compactColumn`: pushing doesn't update it.
-        .toolbar(sizeClass == .compact && selectedMailbox != nil ? .hidden : .automatic, for: .tabBar)
+        .hidesTabBarWhenCompact(pushed: selectedMailbox != nil)
         .sheet(item: $composing) { request in
             ComposeView(account: account, request: request)
         }

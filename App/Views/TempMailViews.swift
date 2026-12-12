@@ -243,6 +243,8 @@ final class TempMailStore {
 struct TempMailView: View {
     let account: AccountModel
     @State private var store: TempMailStore
+    /// The address's page (and a message over it) pushed on the list.
+    @State private var path = NavigationPath()
 
     init(account: AccountModel) {
         self.account = account
@@ -250,12 +252,13 @@ struct TempMailView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             ManagementGate(account: account, feature: "临时邮箱", systemImage: "timer") { _ in
                 TempMailList(store: store)
             }
             .navigationTitle("临时邮箱")
         }
+        .hidesTabBarWhenCompact(pushed: !path.isEmpty)
         // Here rather than on the list, so the polling goes on while an
         // address's page is open on top of it.
         .task(id: account.service != nil && account.features.management) {
@@ -604,7 +607,6 @@ private struct TempAddressPage: View {
                     mailboxId: mail.mailboxIds.first(where: \.value)?.key ?? account.inbox?.id ?? "",
                     compose: { composing = $0 },
                     close: { reading = nil })
-                .hidesTabBarWhenCompact()
             }
         }
         // Archive or delete in the reader closes it: undo from here, as
@@ -618,7 +620,6 @@ private struct TempAddressPage: View {
         .sheet(item: $composing) { request in
             ComposeView(account: account, request: request)
         }
-        .hidesTabBarWhenCompact()
     }
 
     private func countdown(_ address: MaskedEmail) -> some View {

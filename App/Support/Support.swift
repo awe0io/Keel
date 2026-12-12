@@ -71,18 +71,23 @@ extension View {
 }
 
 private struct HidesTabBarWhenCompact: ViewModifier {
+    let pushed: Bool
     @Environment(\.horizontalSizeClass) private var sizeClass
 
     func body(content: Content) -> some View {
-        content.toolbar(sizeClass == .compact ? .hidden : .automatic, for: .tabBar)
+        content.toolbar(sizeClass == .compact && pushed ? .hidden : .automatic, for: .tabBar)
     }
 }
 
 extension View {
     /// On iPhone the tabs stay on the first page of each; a list or a
     /// message pushed over it has the screen's bottom to itself.
-    func hidesTabBarWhenCompact() -> some View {
-        modifier(HidesTabBarWhenCompact())
+    ///
+    /// Set on the navigation stack, from whether anything is pushed: on a
+    /// pushed page itself the tabs only vanish once it is in and pop back
+    /// once it is gone, instead of going with the page.
+    func hidesTabBarWhenCompact(pushed: Bool) -> some View {
+        modifier(HidesTabBarWhenCompact(pushed: pushed))
     }
 }
 
