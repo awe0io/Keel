@@ -1,0 +1,47 @@
+name: PR size
+
+# A size label on each pull request, from the lines it adds and removes
+# outside docs and lock files: size/XS (under 10), S (under 50), M (under
+# 200), L (under 500), XL. Labels set with this token start no other
+# workflow, so the iOS build doesn't run again for it.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: pr-size-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  size:
+    name: Size label
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PR: ${{ github.event.pull_request.number }}
+    steps:
+      - run: |
+          set -euo pipefail
+          lines=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files" \
+            --jq '.[] | select(.filename | test("^docs/|\\.md$|\\.lock$|\\.resolved$") | not) | .additions + .deletions' \
+            | awk '{ n += $1 } END { print n + 0 }')
+          if   [ "$lines" -lt 10 ];  then size=XS
+          elif [ "$lines" -lt 50 ];  then size=S
+          elif [ "$lines" -lt 200 ]; then size=M
+          elif [ "$lines" -lt 500 ]; then size=L
+          else size=XL; fi
+          echo "$lines lines: size/$size"
+          # REST, not `gh pr edit`: its GraphQL query trips over the retired
+          # classic projects. Adding a label that doesn't exist yet makes it.
+          have=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/labels" --jq '.[].name')
+          for s in XS S M L XL; do
+            if [ "$s" != "$size" ] && grep -qx "size/$s" <<< "$have"; then
+              gh api -X DELETE "repos/$GITHUB_REPOSITORY/issues/$PR/labels/size%2F$s" >/dev/null
+            fi
+          done
+          gh api "repos/$GITHUB_REPOSITORY/issues/$PR/labels" -f "labels[]=size/$size" >/dev/null

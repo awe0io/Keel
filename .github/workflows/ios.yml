@@ -1,19 +1,27 @@
 name: iOS
 
+# Pull requests compile and test. A pull request labelled “🚀 预览包” also
+# gets an installable IPA as a prerelease (pr-<number>), its link in a PR
+# comment, so the change can be tried on a phone before it merges.
+# Releases are batched, not one per merge: every evening (21:00 Japan) when
+# main has app changes since the last release, or by hand at any time:
+#
+#   gh workflow run ios.yml --ref main
 on:
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
     paths-ignore: ["**.md", "docs/**", "tempmail/**", ".github/workflows/tempmail.yml"]
-  push:
-    branches: [main]
-    # Only changes to what goes into the app make a release.
-    paths: ["App/**", "KeelWidget/**", "KeelKit/**", "project.yml", "VERSION"]
+  schedule:
+    - cron: "0 12 * * *"
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ios-${{ github.ref }}
+  # Another label on a pull request runs nothing (see the jobs' `if`), and
+  # must not cancel the run going on its branch: it gets a group of its own.
+  group: ios-${{ github.ref }}${{ github.event.action == 'labeled' && github.event.label.name != '🚀 预览包' && format('-{0}', github.run_id) || '' }}
   # A new push to a branch supersedes the run still going on it, freeing the
   # macOS runner. Runs on main go one after another: each one releases.
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
@@ -23,10 +31,70 @@ env:
   HOMEBREW_NO_INSTALL_CLEANUP: "1"
 
 jobs:
+  # What this run is for, on a Linux runner, so a run with nothing to do
+  # never waits for a Mac.
+  plan:
+    name: Plan
+    if: github.event.action != 'labeled' || github.event.label.name == '🚀 预览包'
+    runs-on: ubuntu-latest
+    outputs:
+      # Build and test (every pull request; a release run with something to release).
+      build: ${{ steps.plan.outputs.build }}
+      # Package the IPA for devices.
+      ipa: ${{ steps.plan.outputs.ipa }}
+      # Compile the app and its UI tests for the simulator.
+      simulator: ${{ steps.plan.outputs.simulator }}
+      release: ${{ steps.plan.outputs.release }}
+      preview: ${{ steps.plan.outputs.preview }}
+    steps:
+      - uses: actions/checkout@v7
+        if: github.event_name == 'schedule'
+        with:
+          fetch-depth: 0
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          # Not from a fork: its token can't publish the prerelease.
+          PREVIEW: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.labels.*.name, '🚀 预览包') }}
+        run: |
+          set -euo pipefail
+          build=false ipa=false simulator=false release=false preview=false
+          if [ "$EVENT" = pull_request ]; then
+            build=true simulator=true
+            if [ "$PREVIEW" = true ]; then ipa=true preview=true; fi
+          elif [ "$REF" != refs/heads/main ]; then
+            # By hand on a branch: compiles and tests it.
+            build=true simulator=true
+          else
+            release=true
+            if [ "$EVENT" = schedule ]; then
+              # The evening release: only when the app changed since the last one.
+              latest=$(gh release list --repo "$GITHUB_REPOSITORY" --exclude-pre-releases --exclude-drafts --limit 100 --json tagName -q '.[].tagName' \
+                | sed -n 's/^v\([0-9][0-9]*\.[0-9]\.[0-9]\)$/\1/p' | sort -V | tail -n 1)
+              if [ -n "$latest" ] && git diff --quiet "v$latest" HEAD -- App KeelWidget KeelKit project.yml VERSION; then
+                echo "nothing in the app changed since v$latest"
+                release=false
+              fi
+            fi
+            if [ "$release" = true ]; then build=true ipa=true; fi
+          fi
+          echo "build=$build ipa=$ipa simulator=$simulator release=$release preview=$preview"
+          {
+            echo "build=$build"
+            echo "ipa=$ipa"
+            echo "simulator=$simulator"
+            echo "release=$release"
+            echo "preview=$preview"
+          } >> "$GITHUB_OUTPUT"
+
   # One job, so a push waits for one macOS runner instead of two: they are
   # the scarce part (the work itself takes a couple of minutes).
   build:
     name: Build and test
+    needs: plan
+    if: needs.plan.outputs.build == 'true'
     runs-on: macos-26
     timeout-minutes: 40
     outputs:
@@ -49,7 +117,7 @@ jobs:
         run: |
           set -euo pipefail
           start=$(tr -d '[:space:]' < VERSION)
-          latest=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 100 --json tagName -q '.[].tagName' \
+          latest=$(gh release list --repo "$GITHUB_REPOSITORY" --exclude-pre-releases --exclude-drafts --limit 100 --json tagName -q '.[].tagName' \
             | sed -n 's/^v\([0-9][0-9]*\.[0-9]\.[0-9]\)$/\1/p' | sort -V | tail -n 1)
           version=$start
           if [ -n "$latest" ]; then
@@ -80,11 +148,11 @@ jobs:
       - name: Generate the project
         if: ${{ !cancelled() }}
         run: xcodegen generate
-      # Pull requests only compile (the app and its UI tests): minutes, not
-      # the 40 the screenshots take. Those run after a merge, or by hand
-      # (screenshots.yml).
+      # Pull requests (and runs by hand on a branch) only compile the app
+      # and its UI tests: minutes, not the 40 the screenshots take. Those
+      # run by hand (screenshots.yml).
       - name: Build for the simulator
-        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        if: ${{ !cancelled() && needs.plan.outputs.simulator == 'true' }}
         run: |
           set -o pipefail
           xcodebuild \
@@ -96,7 +164,7 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             build-for-testing | { if command -v xcbeautify >/dev/null; then xcbeautify --renderer github-actions; else cat; fi; }
       - name: Build the unsigned app for devices
-        if: github.event_name != 'pull_request'
+        if: needs.plan.outputs.ipa == 'true'
         env:
           APP_VERSION: ${{ steps.version.outputs.version }}
         run: |
@@ -113,9 +181,12 @@ jobs:
             CURRENT_PROJECT_VERSION="${{ github.run_number }}" \
             build | { if command -v xcbeautify >/dev/null; then xcbeautify --renderer github-actions; else cat; fi; }
       - name: Package the IPA
-        if: github.event_name != 'pull_request'
+        if: needs.plan.outputs.ipa == 'true'
         env:
           APP_VERSION: ${{ steps.version.outputs.version }}
+          # A preview's file says which pull request and commit it is.
+          PR: ${{ github.event.pull_request.number }}
+          SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
           app="build/DerivedData/Build/Products/Release-iphoneos/Keel.app"
@@ -135,9 +206,11 @@ jobs:
           codesign -d --entitlements - "$app" 2>&1 | grep -q group.one.darker.keel
           mkdir -p build/ipa/Payload
           cp -R "$app" build/ipa/Payload/
-          (cd build/ipa && zip -qry "../../Keel-$APP_VERSION-unsigned.ipa" Payload)
+          name="Keel-$APP_VERSION"
+          if [ -n "$PR" ]; then name="Keel-pr$PR-${SHA:0:7}"; fi
+          (cd build/ipa && zip -qry "../../$name-unsigned.ipa" Payload)
       - uses: actions/upload-artifact@v7
-        if: github.event_name != 'pull_request'
+        if: needs.plan.outputs.ipa == 'true'
         with:
           name: keel-ipa
           path: Keel-*-unsigned.ipa
@@ -149,10 +222,10 @@ jobs:
 
   release:
     name: GitHub Release
-    # A push to main, or by hand from main's newest commit:
+    # The evening run, or by hand from main's newest commit:
     #   gh workflow run ios.yml --ref main
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-    needs: build
+    if: needs.plan.outputs.release == 'true'
+    needs: [plan, build]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -178,3 +251,69 @@ jobs:
               --latest
           fi
           gh release upload "$tag" release/* --clobber --repo "$GITHUB_REPOSITORY"
+
+  preview:
+    name: Preview build
+    if: needs.plan.outputs.preview == 'true'
+    needs: [plan, build]
+    runs-on: ubuntu-latest
+    # Shared with preview-cleanup.yml: publishing and deleting a pull
+    # request's preview take turns, and the one that comes second sees
+    # what the first did.
+    concurrency:
+      group: preview-${{ github.event.pull_request.number }}
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PR: ${{ github.event.pull_request.number }}
+      SHA: ${{ github.event.pull_request.head.sha }}
+      VERSION: ${{ needs.build.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: keel-ipa
+          path: preview
+      # One prerelease per pull request, its IPA replaced on each push;
+      # preview-cleanup.yml deletes it when the pull request closes.
+      - name: Publish the prerelease
+        run: |
+          set -euo pipefail
+          # Closed while this built: the cleanup has run or waits for this
+          # job, and a preview made now would outlive it.
+          if [ "$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq .state)" != open ]; then
+            echo "pull request #$PR is closed: no preview"
+            echo "closed=true" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          tag="pr-$PR"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release delete "$tag" --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes
+          fi
+          gh release create "$tag" preview/*.ipa \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$SHA" \
+            --title "PR #$PR 预览包" \
+            --notes "#$PR 在 ${SHA:0:7} 上的预览包，版本号按下一版 $VERSION 写。不是正式版：合并后等晚上的发版。PR 关掉时这个预览包会删掉。" \
+            --prerelease \
+            --latest=false
+          url=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[0].url')
+          echo "url=$url" >> "$GITHUB_ENV"
+      - name: Link it in the pull request
+        if: env.closed != 'true'
+        run: |
+          set -euo pipefail
+          marker='<!-- keel-preview -->'
+          body="$marker
+          📱 **预览包**（${SHA:0:7}）：$url
+
+          用 AltStore / SideStore 装上试；再推提交会换成新的。"
+          id=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$PR/comments" \
+            --jq ".[] | select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"$marker\"))) | .id" | head -n 1)
+          if [ -n "$id" ]; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id" -f body="$body" >/dev/null
+          else
+            gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" -f body="$body" >/dev/null
+          fi
