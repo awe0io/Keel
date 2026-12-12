@@ -9,6 +9,9 @@ struct MessageListView: View {
     @Binding var opened: OpenedEmail?
     /// Set from outside (the quick action) to open the search field.
     @Binding var searchRequested: Bool
+    /// Set from outside (the widget) to open a message of this list's
+    /// first page, whatever search or filter is on.
+    @Binding var openRequest: String?
     let compose: (ComposeRequest) -> Void
 
     @Environment(NetworkMonitor.self) private var network
@@ -109,6 +112,16 @@ struct MessageListView: View {
                 guard searchRequested else { return }
                 searchRequested = false
                 startSearch()
+            }
+            .onChange(of: openRequest, initial: true) {
+                guard let id = openRequest else { return }
+                // After the rest of this update: picking the mailbox to
+                // show it clears what was open.
+                Task { @MainActor in
+                    guard openRequest == id else { return }
+                    openRequest = nil
+                    open(id)
+                }
             }
             .onChange(of: searchFocused) {
                 // Cancelled: the field goes away again.
@@ -255,6 +268,26 @@ struct MessageListView: View {
             } label: {
                 Label("写邮件", systemImage: "square.and.pencil")
             }
+        }
+    }
+
+    /// Opens a message of the mailbox's first page: a search or filter that
+    /// would leave it out goes first.
+    private func open(_ id: String) {
+        if showsSearch || results != nil {
+            searchGeneration += 1
+            query = ""
+            results = nil
+            isSearching = false
+            searchFocused = false
+            showsSearch = false
+        }
+        pickFilter(.all)
+        selection = id
+        // Set here too: picking the filter cleared the selection, so going
+        // back to the same message may not count as a change.
+        if let email = rows.first(where: { $0.id == id }) {
+            opened = OpenedEmail(email: email, mailboxId: context(email))
         }
     }
 

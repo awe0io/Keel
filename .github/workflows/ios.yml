@@ -6,7 +6,7 @@ on:
   push:
     branches: [main]
     # Only changes to what goes into the app make a release.
-    paths: ["App/**", "KeelKit/**", "project.yml", "VERSION"]
+    paths: ["App/**", "KeelWidget/**", "KeelKit/**", "project.yml", "VERSION"]
   workflow_dispatch:
 
 permissions:

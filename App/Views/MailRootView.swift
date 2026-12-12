@@ -25,6 +25,8 @@ struct MailRootView: View {
     let account: AccountModel
     let tempMail: TempMailStore
     let openTempMail: () -> Void
+    /// Opens the temporary addresses and makes one (the quick action).
+    let makeTempAddress: () -> Void
     /// From the widget or a quick action; taken and cleared here.
     @Binding var link: AppLink?
     @State private var selectedMailbox: String?
@@ -35,9 +37,10 @@ struct MailRootView: View {
     @State private var compactColumn: NavigationSplitViewColumn = .sidebar
     @State private var composing: ComposeRequest?
     @State private var showsSettings = false
+    @State private var showsAdmin = false
     @State private var searchRequested = false
-    /// To open once the inbox is listed (picking a mailbox clears the open one).
-    @State private var pendingEmail: Email?
+    /// A message for the list to open (from the widget).
+    @State private var openRequest: String?
 
     private var currentMailbox: String? { selectedMailbox ?? account.inbox?.id }
 
@@ -45,12 +48,12 @@ struct MailRootView: View {
         NavigationSplitView(preferredCompactColumn: $compactColumn) {
             MailboxListView(
                 account: account, tempMail: tempMail, openTempMail: openTempMail,
-                selection: $selectedMailbox, showsSettings: $showsSettings)
+                selection: $selectedMailbox, showsSettings: $showsSettings, showsAdmin: $showsAdmin)
         } content: {
             if let mailboxId = currentMailbox {
                 MessageListView(
                     account: account, mailboxId: mailboxId, selection: $selectedEmail, opened: $opened,
-                    searchRequested: $searchRequested, compose: { composing = $0 }
+                    searchRequested: $searchRequested, openRequest: $openRequest, compose: { composing = $0 }
                 )
                 .id(mailboxId)
             } else if let error = account.connectionError {
@@ -82,10 +85,6 @@ struct MailRootView: View {
         .onChange(of: selectedMailbox) {
             selectedEmail = nil
             opened = nil
-            if let email = pendingEmail {
-                pendingEmail = nil
-                show(email)
-            }
         }
         .onChange(of: link, initial: true) { openLink() }
         .task(id: account.inbox?.id) {
@@ -103,9 +102,11 @@ struct MailRootView: View {
         self.link = nil
         Task {
             // A sheet over the mail would hide what opens (or block another
-            // sheet). Not the composer: what is being written stays.
-            if showsSettings {
+            // sheet). Not the composer, nor signing in: what is being
+            // written stays.
+            if showsSettings || showsAdmin {
                 showsSettings = false
+                showsAdmin = false
                 try? await Task.sleep(for: .milliseconds(400))
             }
             switch link {
@@ -120,7 +121,7 @@ struct MailRootView: View {
             case .email(_, let id):
                 open(id)
             case .newTempAddress:
-                break
+                makeTempAddress()
             }
         }
     }
@@ -138,23 +139,14 @@ struct MailRootView: View {
     }
 
     /// A message from the widget: it lists the inbox's first page, so it is
-    /// there unless it went since. Then the inbox opens instead.
+    /// there unless it went since. Then the inbox opens instead. The list
+    /// opens it, clearing a search or filter that would hide it.
     private func open(_ id: String) {
         guard let inbox = account.inbox?.id,
-            let email = account.page(inbox)?.emails.first(where: { $0.id == id })
+            account.page(inbox)?.emails.contains(where: { $0.id == id }) == true
         else { return showInbox() }
-        if selectedMailbox != inbox {
-            pendingEmail = email
-            selectedMailbox = inbox
-        } else {
-            show(email)
-        }
-    }
-
-    private func show(_ email: Email) {
-        guard let inbox = account.inbox?.id else { return }
-        selectedEmail = email.id
-        opened = OpenedEmail(email: email, mailboxId: inbox)
+        if selectedMailbox != inbox { selectedMailbox = inbox }
+        openRequest = id
         compactColumn = .detail
     }
 }
@@ -182,7 +174,8 @@ struct AccountRootView: View {
 
     var body: some View {
         MailRootView(
-            account: account, tempMail: tempMail, openTempMail: { showsTempMail = true }, link: $mailLink
+            account: account, tempMail: tempMail, openTempMail: { showsTempMail = true },
+            makeTempAddress: makeTempAddress, link: $mailLink
         )
             .overlay(alignment: .top) {
                 VStack(spacing: 8) {
@@ -267,35 +260,37 @@ struct AccountRootView: View {
     }
 
     /// Takes a link meant for this account (`RootView` switches accounts
-    /// first). A new temporary address is made here; the rest go to the
-    /// mail views.
+    /// first) and hands it to the mail views, which close their own sheets
+    /// first; this one is closed here.
     private func takeLink() {
         let actions = AppActions.shared
         guard let link = actions.pending, link.account == nil || link.account == account.config.id else { return }
         actions.pending = nil
         Task {
-            switch link {
-            case .newTempAddress:
-                showsTempMail = true
-                // Without the grant, the sheet says how to get it.
-                guard account.features.management || !account.needsManagementGrant else { return }
-                // Launched by the quick action: wait for the connection.
-                var tries = 0
-                while account.service == nil, tries < 50 {
-                    if account.needsSignIn || account.connectionError != nil { return }
-                    try? await Task.sleep(for: .milliseconds(200))
-                    tries += 1
-                }
-                guard account.features.management else { return }
-                // Makes it and copies it; the sheet shows it, or what went wrong.
-                await tempMail.make(lasting: .current)
-            default:
-                if showsTempMail {
-                    showsTempMail = false
-                    try? await Task.sleep(for: .milliseconds(400))
-                }
-                mailLink = link
+            if link != .newTempAddress, showsTempMail {
+                showsTempMail = false
+                try? await Task.sleep(for: .milliseconds(400))
             }
+            mailLink = link
+        }
+    }
+
+    /// Opens the temporary addresses and makes one, copied.
+    private func makeTempAddress() {
+        showsTempMail = true
+        Task {
+            // Without the grant, the sheet says how to get it.
+            guard account.features.management || !account.needsManagementGrant else { return }
+            // Launched by the quick action: wait for the connection.
+            var tries = 0
+            while account.service == nil, tries < 50 {
+                if account.needsSignIn || account.connectionError != nil { return }
+                try? await Task.sleep(for: .milliseconds(200))
+                tries += 1
+            }
+            guard account.features.management else { return }
+            // Makes it and copies it; the sheet shows it, or what went wrong.
+            await tempMail.make(lasting: .current)
         }
     }
 }
@@ -306,10 +301,10 @@ struct MailboxListView: View {
     let openTempMail: () -> Void
     @Binding var selection: String?
     @Binding var showsSettings: Bool
+    @Binding var showsAdmin: Bool
     @Environment(AppModel.self) private var app
     @State private var reauthenticating = false
     @State private var addingAccount = false
-    @State private var showsAdmin = false
     @State private var grantingManagement = false
 
     var body: some View {
