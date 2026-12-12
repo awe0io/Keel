@@ -293,6 +293,9 @@ final class AccountModel {
         self.config = config
         pushTask?.cancel()
         pushTask = nil
+        // The old credentials' client stops: nothing still under way on it
+        // refreshes or retries with them.
+        if let client = service?.client { Task { await client.close() } }
         service = nil
         needsSignIn = false
         needsManagementGrant = false

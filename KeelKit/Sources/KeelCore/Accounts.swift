@@ -147,6 +147,22 @@ public final class InMemorySecretStore: SecretStore, @unchecked Sendable {
 }
 
 /// The signed-in accounts (a JSON file) and their credentials (the secret store).
+/// The tokens an authenticator last wrote, to tell its own from a newer
+/// sign-in's.
+private final class Written: @unchecked Sendable {
+    private let lock = NSLock()
+    private var last: OAuthTokens
+
+    init(_ tokens: OAuthTokens) { last = tokens }
+
+    /// `write` gets the tokens last written and says whether it wrote.
+    func replace(with fresh: OAuthTokens, _ write: (OAuthTokens) throws -> Bool) throws {
+        try lock.withLock {
+            if try write(last) { last = fresh }
+        }
+    }
+}
+
 public final class AccountStore: @unchecked Sendable {
     private let fileURL: URL
     private let secrets: SecretStore
@@ -224,11 +240,18 @@ public final class AccountStore: @unchecked Sendable {
             return BasicAuthenticator(username: account.username, password: password)
         case (.oauth(let clientId, let snapshot), .oauth(let tokens)):
             let id = account.id
+            let written = Written(tokens)
             return OAuthAuthenticator(tokens: tokens, clientId: clientId, metadata: snapshot.metadata) {
                 [weak self] fresh in
                 // Signed out meanwhile: the tokens stay off the device.
                 guard let self, self.accounts().contains(where: { $0.id == id }) else { return }
-                try self.storeCredential(.oauth(fresh), for: id)
+                try written.replace(with: fresh) { last in
+                    // Signed in again meanwhile: the keychain holds a newer
+                    // grant than this authenticator's, and keeps it.
+                    if case .oauth(let stored)? = try self.credential(for: id), stored != last { return false }
+                    try self.storeCredential(.oauth(fresh), for: id)
+                    return true
+                }
             }
         default:
             throw JMAPError.unauthorized
