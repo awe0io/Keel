@@ -88,6 +88,47 @@ struct MessageRendererTests {
         #expect(!clean.contains("javascript:"))
     }
 
+    @Test func leavesTextThatLooksLikeAnAttributeAlone() {
+        let html = #"<p title="a>b" onclick="x()">Rule one = "test" and online = true</p>"#
+        let clean = MessageRenderer.sanitize(html)
+        #expect(clean.contains(#"Rule one = "test" and online = true"#))
+        #expect(!clean.contains("onclick"))
+        #expect(clean.contains(#"title="a>b""#))
+    }
+
+    @Test func aSplitTagDoesNotComeBackTogether() {
+        let clean = MessageRenderer.sanitize("<scr<script></script>ipt>alert(1)</script><if<iframe></iframe>rame>")
+        #expect(!clean.lowercased().contains("<script"))
+        #expect(!clean.lowercased().contains("<iframe"))
+    }
+
+    @Test func anEmailCannotNameBlobsItself() throws {
+        let newsletter = try #require(try bodies().first { $0.subject == "Stalwart 1.2 is out" })
+        let own = MessageRenderer.render(newsletter, allowRemoteContent: false)
+        // Its own parts may load, by the type and name the email gives them.
+        #expect(!own.blobs.isEmpty)
+        let html = #"<img src="keel-blob://blob/someoneElse?type=image/png"><img src="KEEL-BLOB://blob/x">"#
+        let clean = MessageRenderer.sanitize(html)
+        #expect(!clean.lowercased().contains("keel-blob:"))
+    }
+
+    @Test func replacesEachCidExactly() {
+        var email = Email(id: "e", threadId: "t", mailboxIds: [:], receivedAt: Date())
+        email.htmlBody = [EmailBodyPart(partId: "1", type: "text/html")]
+        email.bodyValues = ["1": EmailBodyValue(value: #"<img src="cid:img1"><img src="CID:img10"><img src='cid:<logo@x>'>"#)]
+        email.attachments = [
+            EmailBodyPart(blobId: "B1", type: "image/png", cid: "img1"),
+            EmailBodyPart(blobId: "B10", type: "image/png", cid: "img10"),
+            EmailBodyPart(blobId: "BL", type: "image/png", cid: "<logo@x>"),
+        ]
+        let rendered = MessageRenderer.render(email, allowRemoteContent: false)
+        #expect(rendered.html.contains("keel-blob://blob/B1?"))
+        #expect(rendered.html.contains("keel-blob://blob/B10?"))
+        #expect(rendered.html.contains("keel-blob://blob/BL?"))
+        #expect(!rendered.html.lowercased().contains("cid:"))
+        #expect(rendered.attachments.isEmpty)
+    }
+
     @Test func roundTripsBlobURLs() throws {
         let string = MessageRenderer.blobURL(blobId: "cAbC123", type: "image/png", name: "logo 1.png")
         let url = try #require(URL(string: string))

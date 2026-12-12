@@ -10,6 +10,14 @@ public struct RenderedMessage: Sendable, Equatable {
     public var usesOwnColors: Bool
     /// Attachments to list under the body (inline images excluded).
     public var attachments: [EmailBodyPart]
+    /// The blobs the document may load, by id: this email's own parts. The
+    /// type and name to serve each with come from here, never from the URL.
+    public var blobs: [String: BlobFile] = [:]
+}
+
+public struct BlobFile: Sendable, Equatable {
+    public var type: String
+    public var name: String
 }
 
 /// Builds the reader's HTML. Nothing in it can run script or reach the
@@ -41,30 +49,49 @@ public enum MessageRenderer {
         }
         var content = fragments.joined(separator: "\n")
 
-        // cid: references point at the email's own parts.
+        // cid: references point at the email's own parts. Longest first and
+        // up to the end of the value, so cid:img1 leaves cid:img10 alone.
         var referencedCids = Set<String>()
-        for part in email.attachments ?? [] {
-            guard let cid = part.cid, let blobId = part.blobId else { continue }
-            let url = blobURL(blobId: blobId, type: part.type, name: part.name)
-            for variant in ["cid:\(cid)", "CID:\(cid)", "cid:<\(cid)>"] where content.contains(variant) {
-                content = content.replacingOccurrences(of: variant, with: url)
+        let cidParts = (email.attachments ?? []).compactMap { part -> (cid: String, url: String)? in
+            guard let raw = part.cid, let blobId = part.blobId else { return nil }
+            let cid = raw.trimmingCharacters(in: CharacterSet(charactersIn: "<> "))
+            guard !cid.isEmpty else { return nil }
+            return (cid, blobURL(blobId: blobId, type: part.type, name: part.name))
+        }
+        for (cid, url) in cidParts.sorted(by: { $0.cid.count > $1.cid.count }) {
+            let pattern = "cid:<?" + NSRegularExpression.escapedPattern(for: cid) + ">?(?=[\"'\\s)>]|$)"
+            let replaced = content.replacingOccurrences(
+                of: pattern, with: NSRegularExpression.escapedTemplate(for: url),
+                options: [.regularExpression, .caseInsensitive])
+            if replaced != content {
+                content = replaced
                 referencedCids.insert(cid)
             }
         }
 
         let attachments = (email.attachments ?? []).filter { part in
-            if let cid = part.cid, referencedCids.contains(cid) { return false }
+            if let cid = part.cid?.trimmingCharacters(in: CharacterSet(charactersIn: "<> ")),
+                referencedCids.contains(cid)
+            {
+                return false
+            }
             if let partId = part.partId, inlinePartIds.contains(partId) { return false }
             return true
         }
 
         let hasRemote = containsRemoteContent(content)
         let ownColors = specifiesColors(content)
+        var blobs: [String: BlobFile] = [:]
+        for part in parts + (email.attachments ?? []) {
+            guard let blobId = part.blobId else { continue }
+            blobs[blobId] = BlobFile(type: part.type, name: part.name ?? "file")
+        }
         return RenderedMessage(
             html: document(body: content, allowRemote: allowRemoteContent, ownColors: ownColors),
             hasRemoteContent: hasRemote,
             usesOwnColors: ownColors,
-            attachments: attachments
+            attachments: attachments,
+            blobs: blobs
         )
     }
 
@@ -102,8 +129,20 @@ public enum MessageRenderer {
 
     /// Strips what has no business in a mail body. Script cannot run anyway
     /// (JavaScript is off and the CSP has no script-src); this keeps the
-    /// document tidy and stops refreshes and frames.
+    /// document tidy and stops refreshes and frames. Repeated until nothing
+    /// changes, so a tag split by another (`<scr<script></script>ipt>`)
+    /// does not come back together.
     static func sanitize(_ html: String) -> String {
+        var result = html
+        for _ in 0..<5 {
+            let next = sanitizeOnce(result)
+            if next == result { break }
+            result = next
+        }
+        return result
+    }
+
+    private static func sanitizeOnce(_ html: String) -> String {
         var result = html
         let patterns = [
             "<script\\b[^>]*>[\\s\\S]*?</script\\s*>",
@@ -111,15 +150,40 @@ public enum MessageRenderer {
             "<(iframe|frame|frameset|object|embed|applet)\\b[^>]*>[\\s\\S]*?</\\1\\s*>",
             "<(iframe|frame|frameset|object|embed|applet|base)\\b[^>]*/?>",
             "<meta\\b[^>]*http-equiv\\s*=\\s*[\"']?(refresh|content-security-policy|set-cookie)[^>]*>",
-            "\\son[a-z]+\\s*=\\s*(\"[^\"]*\"|'[^']*'|[^\\s>]+)",
         ]
         for pattern in patterns {
             result = result.replacingOccurrences(
                 of: pattern, with: "", options: [.regularExpression, .caseInsensitive])
         }
-        result = result.replacingOccurrences(
-            of: "(href|src)\\s*=\\s*([\"']?)\\s*javascript:", with: "$1=$2about:blank#",
-            options: [.regularExpression, .caseInsensitive])
+        return cleaningTags(result)
+    }
+
+    /// Inside tags only, so text that merely reads like an attribute
+    /// (" online = true") is left alone: event handlers go, `javascript:`
+    /// links are disarmed, and `keel-blob:` URLs the email wrote itself
+    /// (only the app's own may load the email's parts) are dropped.
+    static func cleaningTags(_ html: String) -> String {
+        // A start tag, quoted values may hold ">".
+        let pattern = "<[A-Za-z](?:[^>\"']|\"[^\"]*\"|'[^']*')*>"
+        guard let tag = try? NSRegularExpression(pattern: pattern) else { return html }
+        let source = html as NSString
+        var result = ""
+        var last = 0
+        for match in tag.matches(in: html, range: NSRange(location: 0, length: source.length)) {
+            result += source.substring(with: NSRange(location: last, length: match.range.location - last))
+            var text = source.substring(with: match.range)
+            text = text.replacingOccurrences(
+                of: "\\son[a-z]+\\s*=\\s*(\"[^\"]*\"|'[^']*'|[^\\s>]+)", with: "",
+                options: [.regularExpression, .caseInsensitive])
+            text = text.replacingOccurrences(
+                of: "(href|src)\\s*=\\s*([\"']?)\\s*javascript:", with: "$1=$2about:blank#",
+                options: [.regularExpression, .caseInsensitive])
+            text = text.replacingOccurrences(
+                of: "\(blobScheme):", with: "about:blank#", options: [.caseInsensitive])
+            result += text
+            last = match.range.location + match.range.length
+        }
+        result += source.substring(from: last)
         return result
     }
 
