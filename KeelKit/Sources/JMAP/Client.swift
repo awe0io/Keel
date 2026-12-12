@@ -413,16 +413,17 @@ public actor JMAPClient {
         if closed { throw JMAPError.cancelled }
         request.setValue(header, forHTTPHeaderField: "Authorization")
         var (data, response) = try await send(request, followRedirects: followRedirects, repeatable: repeatable)
-        if closed { throw JMAPError.cancelled }
+        // Closed while it was on its way: an answer the server gave is still
+        // returned, as a draft it created must not be saved twice; only a
+        // 401 is not acted on.
         // Only for requests whose 401 means the credentials: the management
         // API's may mean no permission, and refreshing a token for each
         // such page would rotate it for nothing.
-        if response.statusCode == 401, endsSession, try await recover(rejected: header) {
+        if response.statusCode == 401, endsSession, !closed, try await recover(rejected: header) {
             header = try await authorizationHeader()
             if closed { throw JMAPError.cancelled }
             request.setValue(header, forHTTPHeaderField: "Authorization")
             (data, response) = try await send(request, followRedirects: followRedirects, repeatable: repeatable)
-            if closed { throw JMAPError.cancelled }
         }
         switch response.statusCode {
         case 200..<300:
