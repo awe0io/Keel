@@ -11,15 +11,23 @@ public struct MailSnapshot: Codable, Sendable, Equatable {
     /// mail sent to one goes out from it before (or without) the server
     /// listing them again: offline, right after launch, once deleted.
     public var hiddenAddresses: [String]
+    /// What the server let this account do last time (the admin row,
+    /// automatic reply), so those show with the cached mailboxes instead
+    /// of popping in once the session is fetched.
+    public var features: ServerFeatures
+    /// The OAuth token lacked Stalwart's scope last time.
+    public var needsManagementGrant: Bool
 
     public init(
         mailboxes: [Mailbox] = [], pages: [String: EmailPage] = [:], savedAt: Date = Date(),
-        hiddenAddresses: [String] = []
+        hiddenAddresses: [String] = [], features: ServerFeatures = .none, needsManagementGrant: Bool = false
     ) {
         self.mailboxes = mailboxes
         self.pages = pages
         self.savedAt = savedAt
         self.hiddenAddresses = hiddenAddresses
+        self.features = features
+        self.needsManagementGrant = needsManagementGrant
     }
 
     /// Lenient, so a cache written by an older version still loads.
@@ -29,6 +37,8 @@ public struct MailSnapshot: Codable, Sendable, Equatable {
         pages = try c.decodeIfPresent([String: EmailPage].self, forKey: .pages) ?? [:]
         savedAt = try c.decodeIfPresent(Date.self, forKey: .savedAt) ?? Date(timeIntervalSince1970: 0)
         hiddenAddresses = try c.decodeIfPresent([String].self, forKey: .hiddenAddresses) ?? []
+        features = (try? c.decodeIfPresent(ServerFeatures.self, forKey: .features)) ?? .none
+        needsManagementGrant = try c.decodeIfPresent(Bool.self, forKey: .needsManagementGrant) ?? false
     }
 }
 
