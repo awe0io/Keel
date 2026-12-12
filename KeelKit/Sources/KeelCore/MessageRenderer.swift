@@ -31,7 +31,16 @@ public enum MessageRenderer {
 
     public static func render(_ email: Email, allowRemoteContent: Bool) -> RenderedMessage {
         let parts = (email.htmlBody?.isEmpty == false ? email.htmlBody : email.textBody) ?? []
+        // cid: references point at the email's own parts: the attachments,
+        // and images in the body itself (a multipart/mixed message has them
+        // there).
+        var cidURLs: [String: String] = [:]
+        for part in parts + (email.attachments ?? []) {
+            guard let cid = cidKey(part.cid), let blobId = part.blobId else { continue }
+            cidURLs[cid] = cidURLs[cid] ?? blobURL(blobId: blobId, type: part.type, name: part.name)
+        }
         var fragments: [String] = []
+        var images: [(marker: String, cid: String?, html: String)] = []
         var inlinePartIds = Set<String>()
         for part in parts {
             let type = part.type.lowercased()
@@ -41,42 +50,25 @@ public enum MessageRenderer {
                 fragments.append(plainTextToHTML(value))
             } else if part.isImage, let blobId = part.blobId {
                 if let partId = part.partId { inlinePartIds.insert(partId) }
-                fragments.append("<img src=\"\(blobURL(blobId: blobId, type: part.type, name: part.name))\">")
+                // Placed after the cids are read: one the HTML shows already
+                // is not shown again.
+                let marker = "\u{FFFC}keel-image-\(images.count)\u{FFFC}"
+                images.append(
+                    (marker, cidKey(part.cid), "<img src=\"\(blobURL(blobId: blobId, type: part.type, name: part.name))\">"))
+                fragments.append(marker)
             }
         }
         if fragments.isEmpty, let preview = email.preview {
             fragments.append(plainTextToHTML(preview))
         }
-        var content = fragments.joined(separator: "\n")
-
-        // cid: references point at the email's own parts. Longest first and
-        // up to the end of the value, so cid:img1 leaves cid:img10 alone.
-        var referencedCids = Set<String>()
-        let cidParts = (email.attachments ?? []).compactMap { part -> (cid: String, url: String)? in
-            guard let raw = part.cid, let blobId = part.blobId else { return nil }
-            let cid = raw.trimmingCharacters(in: CharacterSet(charactersIn: "<> "))
-            guard !cid.isEmpty else { return nil }
-            return (cid, blobURL(blobId: blobId, type: part.type, name: part.name))
-        }
-        for (cid, url) in cidParts.sorted(by: { $0.cid.count > $1.cid.count }) {
-            // Bracketed only as a pair, so the ">" ending an unquoted tag stays.
-            let escaped = NSRegularExpression.escapedPattern(for: cid)
-            let pattern = "cid:(?:<" + escaped + ">|" + escaped + ")(?=[\"'\\s)>&,;]|$)"
-            let replaced = content.replacingOccurrences(
-                of: pattern, with: NSRegularExpression.escapedTemplate(for: url),
-                options: [.regularExpression, .caseInsensitive])
-            if replaced != content {
-                content = replaced
-                referencedCids.insert(cid)
-            }
+        var (content, referencedCids) = replacingCids(in: fragments.joined(separator: "\n"), with: cidURLs)
+        for image in images {
+            let shown = image.cid.map(referencedCids.contains) ?? false
+            content = content.replacingOccurrences(of: image.marker, with: shown ? "" : image.html)
         }
 
         let attachments = (email.attachments ?? []).filter { part in
-            if let cid = part.cid?.trimmingCharacters(in: CharacterSet(charactersIn: "<> ")),
-                referencedCids.contains(cid)
-            {
-                return false
-            }
+            if let cid = cidKey(part.cid), referencedCids.contains(cid) { return false }
             if let partId = part.partId, inlinePartIds.contains(partId) { return false }
             return true
         }
@@ -95,6 +87,59 @@ public enum MessageRenderer {
             attachments: attachments,
             blobs: blobs
         )
+    }
+
+    /// A Content-ID as looked up: without its brackets, any case.
+    static func cidKey(_ raw: String?) -> String? {
+        guard let raw else { return nil }
+        let cid = raw.trimmingCharacters(in: CharacterSet(charactersIn: "<> ")).lowercased()
+        return cid.isEmpty ? nil : cid
+    }
+
+    /// In a double-quoted value up to its quote (a "'" is part of it), in a
+    /// single-quoted one likewise, elsewhere up to a quote, space or bracket.
+    private static let cidReference = try! NSRegularExpression(
+        pattern: #"(?<=")cid:(<[^<>"]+>|[^"<>\s]+)|(?<=')cid:(<[^<>']+>|[^'<>\s]+)|cid:(<[^<>\s"']+>|[^\s"'<>(),]+)"#,
+        options: .caseInsensitive)
+
+    /// Each `cid:` naming one of `urls` becomes its URL, read whole (so
+    /// cid:img1 is not the start of cid:img10), with "&amp;" and
+    /// percent-encoding (RFC 2392) undone; "&quot;" ending a style's
+    /// url() and the "/" of an unquoted `<img src=cid:x/>` are not part of
+    /// it. Returns the cids found.
+    static func replacingCids(in html: String, with urls: [String: String]) -> (String, Set<String>) {
+        guard !urls.isEmpty, html.range(of: "cid:", options: .caseInsensitive) != nil else { return (html, []) }
+        let source = html as NSString
+        var result = ""
+        var found = Set<String>()
+        var last = 0
+        for match in cidReference.matches(in: html, range: NSRange(location: 0, length: source.length)) {
+            guard let group = (1...3).map({ match.range(at: $0) }).first(where: { $0.location != NSNotFound }) else { continue }
+            let token = source.substring(with: group)
+            // No Content-ID runs this long: left as written, so a body of
+            // "cid:&a&a&a…" costs no more than reading it.
+            guard token.utf16.count <= 256 else { continue }
+            // Longest first: the whole token, then cut before each "&" (an
+            // entity after it); and each without a closing "/", which goes
+            // with it.
+            var candidates = [(text: token, through: token)]
+            var cut = token
+            while let amp = cut.range(of: "&", options: .backwards) {
+                cut = String(cut[..<amp.lowerBound])
+                candidates.append((text: cut, through: cut))
+            }
+            candidates += candidates.filter { $0.text.hasSuffix("/") }.map { (text: String($0.text.dropLast()), through: $0.through) }
+            for candidate in candidates where !candidate.text.isEmpty {
+                let decoded = candidate.text.replacingOccurrences(of: "&amp;", with: "&", options: .caseInsensitive)
+                guard let key = cidKey(decoded.removingPercentEncoding ?? decoded), let url = urls[key] else { continue }
+                result += source.substring(with: NSRange(location: last, length: match.range.location - last))
+                result += url
+                last = group.location + candidate.through.utf16.count
+                found.insert(key)
+                break
+            }
+        }
+        return (result + source.substring(from: last), found)
     }
 
     static func bodyValue(_ email: Email, _ part: EmailBodyPart) -> String? {
@@ -149,9 +194,15 @@ public enum MessageRenderer {
     private static let droppedWithContent: Set<String> = [
         "script", "iframe", "frame", "frameset", "object", "embed", "applet",
     ]
-    /// Elements a browser reads as text up to their end tag: nothing in them
-    /// is a tag, so nothing in them is cleaned as one.
-    private static let rawText: Set<String> = ["style", "title", "textarea", "xmp", "noembed", "noframes", "plaintext"]
+    /// Elements a browser reads as text up to their end tag, but only in
+    /// HTML: inside `<svg>` or `<math>` what they hold is markup. In mail
+    /// with neither their text is kept as written; once one has opened, with
+    /// no "<" left in it, which reads the same as text in HTML and can't open
+    /// a tag in SVG.
+    private static let rawText: Set<String> = ["style", "title", "textarea"]
+    /// The same in HTML, but rare in mail: the tag goes and what it holds is
+    /// cleaned as markup.
+    private static let droppedTagOnly: Set<String> = ["xmp", "noembed", "noframes", "plaintext"]
 
     static func isLetter(_ c: Unicode.Scalar) -> Bool { ("a"..."z").contains(c) || ("A"..."Z").contains(c) }
 
@@ -164,6 +215,10 @@ public enum MessageRenderer {
         let n = s.count
         var out = String.UnicodeScalarView()
         var closers = Closers(s)
+        // An `<svg>` or `<math>` has opened: from here on where the browser
+        // reads HTML and where SVG isn't followed, so raw text is made safe
+        // for both.
+        var foreign = false
         var i = 0
         while i < n {
             guard s[i] == "<", i + 1 < n else {
@@ -172,6 +227,14 @@ public enum MessageRenderer {
                 continue
             }
             let next = s[i + 1]
+            if let end = cdataEnd(s, at: i) {
+                // CDATA: in SVG it runs to "]]>", in HTML to the first ">"
+                // with markup after it. Dropped, so neither reading lets
+                // anything through.
+                guard let end else { break }
+                i = end
+                continue
+            }
             if next == "!" || next == "?" || next == "/" && !(i + 2 < n && isLetter(s[i + 2])) {
                 // A comment, doctype, CDATA or the like: inert, kept as is.
                 // Never closed: a browser drops the rest, and so does this.
@@ -209,27 +272,64 @@ public enum MessageRenderer {
                 i = closers.find(name, from: tag.end)?.end ?? tag.end
                 continue
             }
-            if name == "base" || name == "meta" && tag.attributes.contains(where: { $0.name.lowercased() == "http-equiv" }) {
+            if droppedTagOnly.contains(name)
+                || name == "base" || name == "meta" && tag.attributes.contains(where: { $0.name.lowercased() == "http-equiv" })
+            {
                 i = tag.end
                 continue
             }
+            if name == "svg" || name == "math" { foreign = true }
             out.append(contentsOf: cleaned(tag, in: s).unicodeScalars)
             i = tag.end
-            if rawText.contains(name) {
-                // Its text as is, up to its end tag; a style that runs
-                // script or names the app's blob URLs loses it. The others
-                // only show their text, which loads nothing.
+            // "<title/>" in SVG is closed already; in HTML it is not, and
+            // what follows, read here as markup, is only cleaned the more.
+            let selfClosing = tag.end >= 2 && s[tag.end - 2] == "/"
+                && (tag.attributes.last?.raw.upperBound ?? 0) < tag.end - 1
+            if rawText.contains(name), !(foreign && selfClosing) {
+                // Its text up to its end tag; after an `<svg>` or `<math>`
+                // with "<" written another way (a CSS escape in a style). A
+                // style that runs script or names the app's blob URLs loses it.
                 let closer = closers.find(name, from: i)
                 let stop = closer?.start ?? n
                 let content = String(String.UnicodeScalarView(s[i..<stop]))
-                if name != "style" || !runsOrLoadsBlobs(content, anywhere: true) {
+                if name == "style" && styleRunsOrLoadsBlobs(content) {
+                    // Dropped.
+                } else if !foreign {
                     out.append(contentsOf: s[i..<stop])
+                } else {
+                    let lessThan = name == "style" ? "\\3c " : "&lt;"
+                    for k in i..<stop {
+                        // A style's "<!--", the old wrapper CSS skips: in
+                        // SVG it only opens a comment, as harmless.
+                        let wrapper = name == "style" && k + 3 < stop
+                            && s[k + 1] == "!" && s[k + 2] == "-" && s[k + 3] == "-"
+                        if s[k] == "<" && !wrapper {
+                            out.append(contentsOf: lessThan.unicodeScalars)
+                        } else {
+                            out.append(s[k])
+                        }
+                    }
                 }
                 i = stop
                 if closer == nil { break }
             }
         }
         return String(out)
+    }
+
+    /// For a CDATA section at `start`: just past its "]]>", or nil inside
+    /// when nothing ends it. Nil when there is none.
+    static func cdataEnd(_ s: [Unicode.Scalar], at start: Int) -> Int?? {
+        let open = Array("<![CDATA[".unicodeScalars)
+        guard start + open.count <= s.count,
+            zip(open.indices, open).allSatisfy({ s[start + $0.0] == $0.1 })
+        else { return nil }
+        var k = start + open.count
+        while k + 2 < s.count {
+            if s[k] == "]" && s[k + 1] == "]" && s[k + 2] == ">" { return .some(k + 3) }
+            k += 1
+        }
+        return .some(nil)
     }
 
     /// Just past the end of the comment (or doctype, CDATA, processing
@@ -383,6 +483,26 @@ public enum MessageRenderer {
     /// `keel-blob:` anywhere (a style's `url()` too); also written with
     /// character references, CSS escapes or broken up by spaces.
     static func runsOrLoadsBlobs(_ value: String, anywhere: Bool = false) -> Bool {
+        let squeezed = normalized(value)
+        let runs = anywhere
+            ? squeezed.contains("javascript:") || squeezed.contains("vbscript:")
+            : squeezed.hasPrefix("javascript:") || squeezed.hasPrefix("vbscript:")
+        return runs || squeezed.contains("\(blobScheme):")
+    }
+
+    /// A style sheet that names the app's blob URLs anywhere, or loads a
+    /// script URL. Not any mention of "javascript:": a highlighter's
+    /// `.language-javascript:before` is fine.
+    static func styleRunsOrLoadsBlobs(_ css: String) -> Bool {
+        let squeezed = normalized(css)
+        if squeezed.contains("\(blobScheme):") { return true }
+        return squeezed.range(
+            of: #"(url\(|@import|image-set\()['"]?(javascript|vbscript):"#, options: .regularExpression) != nil
+    }
+
+    /// Lowercased, with character references and CSS escapes read and
+    /// spaces and controls gone, as a browser reads a URL.
+    private static func normalized(_ value: String) -> String {
         var text = value
         if text.contains("&") {
             for (entity, plain) in ["&colon;": ":", "&tab;": "", "&newline;": ""] {
@@ -396,12 +516,8 @@ public enum MessageRenderer {
             text = replacing(text, pattern: "\\\\([0-9a-f]{1,6})\\s?") { UInt32($0, radix: 16) }
             text = text.replacingOccurrences(of: "\\", with: "")
         }
-        let squeezed = String(
+        return String(
             String.UnicodeScalarView(text.lowercased().unicodeScalars.filter { $0.value > 0x20 && !$0.properties.isWhitespace }))
-        let runs = anywhere
-            ? squeezed.contains("javascript:") || squeezed.contains("vbscript:")
-            : squeezed.hasPrefix("javascript:") || squeezed.hasPrefix("vbscript:")
-        return runs || squeezed.contains("\(blobScheme):")
     }
 
     /// Each match of `pattern` (case-insensitive) becomes the character its
