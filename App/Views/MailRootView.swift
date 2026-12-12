@@ -38,6 +38,7 @@ struct MailRootView: View {
     @State private var composing: ComposeRequest?
     @State private var showsSettings = false
     @State private var showsAdmin = false
+    @Environment(\.sceneSession) private var sceneSession
     @State private var searchRequested = false
     /// A message from the widget the list must not hide (search, filter).
     @State private var revealRequest: String?
@@ -113,7 +114,7 @@ struct MailRootView: View {
             }
             // Not over a sheet left open (composer, signing in): it would not
             // show, and the composer's message stays.
-            if link == .compose || link == .newTempAddress, composing != nil || Presentation.showsSheet {
+            if link == .compose || link == .newTempAddress, composing != nil || Presentation.showsSheet(in: sceneSession) {
                 return
             }
             switch link {
@@ -175,6 +176,7 @@ struct AccountRootView: View {
     @State private var showsTempMail = false
     /// A link (widget, quick action) for the mail views to open.
     @State private var mailLink: AppLink?
+    @Environment(\.sceneSession) private var sceneSession
 
     init(account: AccountModel) {
         self.account = account
@@ -260,6 +262,7 @@ struct AccountRootView: View {
                 QuickActions.update(signedIn: true, tempMail: hasTempMail)
             }
             .onChange(of: AppActions.shared.pending, initial: true) { takeLink() }
+            .onChange(of: sceneSession) { takeLink() }
     }
 
     private var widgetSnapshot: WidgetSnapshot {
@@ -273,7 +276,9 @@ struct AccountRootView: View {
     /// first; this one is closed here.
     private func takeLink() {
         let actions = AppActions.shared
-        guard let link = actions.pending, link.account == nil || link.account == account.config.id else { return }
+        guard let pending = actions.pending, pending.isFor(scene: sceneSession) else { return }
+        let link = pending.link
+        guard link.account == nil || link.account == account.config.id else { return }
         actions.pending = nil
         // Already showing the addresses: make one there.
         if link == .newTempAddress, showsTempMail { return makeTempAddress() }

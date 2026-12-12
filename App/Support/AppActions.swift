@@ -1,7 +1,20 @@
 import KeelCore
 import Observation
+import SwiftUI
 import UIKit
 import WidgetKit
+
+/// A link into the app and the window it came to (its scene session),
+/// so with several windows on iPad that one acts on it.
+struct PendingLink: Equatable {
+    var link: AppLink
+    var scene: String?
+
+    /// Whether the window with this scene session takes it.
+    func isFor(scene other: String?) -> Bool {
+        scene == nil || scene == other
+    }
+}
 
 /// Links into the app waiting to be acted on: from the widget (`keel://`)
 /// and the home-screen quick actions. The views take the one meant for
@@ -12,19 +25,57 @@ import WidgetKit
 final class AppActions {
     static let shared = AppActions()
 
-    var pending: AppLink?
+    var pending: PendingLink?
     /// When the last one came, to drop the same one coming twice: a link is
     /// delivered both to the scene delegate and to `onOpenURL`.
     @ObservationIgnored private var last: (link: AppLink, at: Date)?
 
-    func post(_ link: AppLink) {
+    func post(_ link: AppLink, scene: String?) {
         if let last, last.link == link, Date().timeIntervalSince(last.at) < 1 { return }
         last = (link, Date())
-        pending = link
+        pending = PendingLink(link: link, scene: scene)
     }
 
-    func post(url: URL) {
-        if let link = AppLink(url: url) { post(link) }
+    func post(url: URL, scene: String?) {
+        if let link = AppLink(url: url) { post(link, scene: scene) }
+    }
+}
+
+extension EnvironmentValues {
+    /// The scene session of the window a view is in, once it is in one.
+    @Entry var sceneSession: String?
+}
+
+/// Reports the scene session of the window it is put in.
+struct SceneSessionReader: UIViewRepresentable {
+    let found: (String?) -> Void
+
+    func makeUIView(context: Context) -> Probe {
+        Probe(found: found)
+    }
+
+    func updateUIView(_ probe: Probe, context: Context) {
+        probe.found = found
+    }
+
+    final class Probe: UIView {
+        var found: (String?) -> Void
+
+        init(found: @escaping (String?) -> Void) {
+            self.found = found
+            super.init(frame: .zero)
+            isUserInteractionEnabled = false
+            isHidden = true
+        }
+
+        required init?(coder: NSCoder) { nil }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            let id = window?.windowScene?.session.persistentIdentifier
+            // Not during the view update that put it there.
+            DispatchQueue.main.async { [found] in found(id) }
+        }
     }
 }
 
@@ -74,11 +125,12 @@ final class SceneDelegate: NSObject, UIWindowSceneDelegate {
         _ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions
     ) {
         // A cold launch from a quick action or a link.
+        let id = session.persistentIdentifier
         if let item = connectionOptions.shortcutItem {
-            Task { @MainActor in Self.perform(item) }
+            Task { @MainActor in Self.perform(item, scene: id) }
         }
         if let url = connectionOptions.urlContexts.first?.url {
-            Task { @MainActor in AppActions.shared.post(url: url) }
+            Task { @MainActor in AppActions.shared.post(url: url, scene: id) }
         }
     }
 
@@ -87,18 +139,20 @@ final class SceneDelegate: NSObject, UIWindowSceneDelegate {
         completionHandler: @escaping (Bool) -> Void
     ) {
         let link = AppLink(string: shortcutItem.type)
-        Task { @MainActor in Self.perform(shortcutItem) }
+        let id = windowScene.session.persistentIdentifier
+        Task { @MainActor in Self.perform(shortcutItem, scene: id) }
         completionHandler(link != nil)
     }
 
     func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
         guard let url = URLContexts.first?.url else { return }
-        Task { @MainActor in AppActions.shared.post(url: url) }
+        let id = scene.session.persistentIdentifier
+        Task { @MainActor in AppActions.shared.post(url: url, scene: id) }
     }
 
     @MainActor
-    private static func perform(_ item: UIApplicationShortcutItem) {
-        if let link = AppLink(string: item.type) { AppActions.shared.post(link) }
+    private static func perform(_ item: UIApplicationShortcutItem, scene: String) {
+        if let link = AppLink(string: item.type) { AppActions.shared.post(link, scene: scene) }
     }
 }
 
@@ -123,15 +177,20 @@ enum WidgetBridge {
 
 @MainActor
 enum Presentation {
-    /// Something is presented over the active window: a sheet that a link
-    /// can't close (the composer, signing in) and that would block another.
-    static var showsSheet: Bool {
+    /// Something is presented over the window (its scene session; nil:
+    /// the key window): a sheet that a link can't close (the composer,
+    /// signing in) and that would block another.
+    static func showsSheet(in scene: String?) -> Bool {
         UIApplication.shared.connectedScenes
             .compactMap { $0 as? UIWindowScene }
-            .filter { $0.activationState == .foregroundActive }
+            .filter { windowScene in
+                if let scene { return windowScene.session.persistentIdentifier == scene }
+                return windowScene.activationState == .foregroundActive
+            }
             .flatMap(\.windows)
             .contains { window in
-                guard window.isKeyWindow, let presented = window.rootViewController?.presentedViewController
+                guard scene != nil || window.isKeyWindow,
+                    let presented = window.rootViewController?.presentedViewController
                 else { return false }
                 // One just closed to make way doesn't count.
                 return !presented.isBeingDismissed
