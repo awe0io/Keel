@@ -1,0 +1,59 @@
+import JMAP
+
+/// Threads taken out of a list on this device (moved, archived, marked as
+/// junk) that a list read from the server must not bring back: one read
+/// before the server had the move, or still under way when it did.
+///
+/// Every read of a list gets a number when it starts. A hold lasts while
+/// the move is under way, then covers only the reads started before it was
+/// done; the first read started after that shows what the server has.
+public struct RowHolds: Sendable {
+    /// Mailbox → thread → the last read the hold covers.
+    private var holds: [String: [String: Int]] = [:]
+    private var reads = 0
+
+    public init() {}
+
+    /// A read of a list starts; its number.
+    public mutating func beginRead() -> Int {
+        reads += 1
+        return reads
+    }
+
+    /// The thread is on its way out of the mailbox.
+    public mutating func hold(_ threadId: String, in mailboxId: String) {
+        holds[mailboxId, default: [:]][threadId] = .max
+    }
+
+    /// The server has the move: reads started from now on are up to date.
+    public mutating func settle(_ threadId: String, in mailboxId: String) {
+        guard holds[mailboxId]?[threadId] != nil else { return }
+        holds[mailboxId]?[threadId] = reads
+    }
+
+    /// The move failed or was undone: the thread belongs in the list again.
+    public mutating func release(_ threadId: String, in mailboxId: String) {
+        holds[mailboxId]?[threadId] = nil
+        if holds[mailboxId]?.isEmpty == true { holds[mailboxId] = nil }
+    }
+
+    public func isHeld(_ threadId: String, in mailboxId: String, read: Int) -> Bool {
+        guard let last = holds[mailboxId]?[threadId] else { return false }
+        return read <= last
+    }
+
+    /// What read `read` of a mailbox found, without the threads held out of
+    /// it. Holds no read can be older than are dropped.
+    public mutating func finish(_ page: EmailPage, in mailboxId: String, read: Int) -> EmailPage {
+        var page = page
+        if let held = holds[mailboxId] {
+            let before = page.emails.count
+            page.emails.removeAll { held[$0.threadId].map { read <= $0 } ?? false }
+            let removed = before - page.emails.count
+            if removed > 0 { page.total = page.total.map { max(0, $0 - removed) } }
+            holds[mailboxId] = held.filter { $0.value >= read }
+            if holds[mailboxId]?.isEmpty == true { holds[mailboxId] = nil }
+        }
+        return page
+    }
+}

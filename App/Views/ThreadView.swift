@@ -84,13 +84,17 @@ struct ThreadView: View {
         }
     }
 
-    /// Flags the newest email, and shows it here too: this view keeps its
-    /// own copy of the thread.
+    /// Flagged when any of its emails is (an older one, say, that a
+    /// "flagged" filter showed).
+    private var isFlagged: Bool { emails.isEmpty ? email.isFlagged : emails.contains(where: \.isFlagged) }
+
+    /// Flags the newest email, or takes the flag off every one; and shows
+    /// it here too: this view keeps its own copy of the thread.
     private func toggleFlag() {
         let target = latest ?? email
-        let flagged = !target.isFlagged
+        let flagged = !isFlagged
         guard account.setFlagged(flagged, target) else { return }
-        if let index = emails.firstIndex(where: { $0.id == target.id }) {
+        for index in emails.indices where flagged ? emails[index].id == target.id : true {
             emails[index].keywords[Keyword.flagged] = flagged ? true : nil
         }
     }
@@ -140,7 +144,7 @@ struct ThreadView: View {
                 Button {
                     toggleFlag()
                 } label: {
-                    Label((latest ?? email).isFlagged ? "取消旗标" : "加旗标", systemImage: "flag")
+                    Label(isFlagged ? "取消旗标" : "加旗标", systemImage: "flag")
                 }
             } label: {
                 Label("更多", systemImage: "ellipsis")
