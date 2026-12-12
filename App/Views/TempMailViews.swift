@@ -218,15 +218,21 @@ final class TempMailStore {
             addresses?.removeAll { $0.id == address.id }
         }
         Task {
+            var switchedOff = false
             do {
-                // Its mail goes to the trash first, all of it, not only
-                // what this list has fetched: once it is gone nothing finds
-                // that mail again.
+                // Switched off first, so nothing more arrives; then its mail
+                // goes to the trash, all of it, not only what this list has
+                // fetched: once it is gone nothing finds that mail again.
+                if address.enable {
+                    try await service.setMaskedEmail(address.id, enabled: false)
+                    switchedOff = true
+                }
                 try await trashMail(of: [address])
                 try await service.destroyMaskedEmail(address.id)
                 await loadMail(full: true)
             } catch {
-                // Still there: show it again, and why.
+                // Still there: show it again, as it was, and why.
+                if switchedOff { try? await service.setMaskedEmail(address.id, enabled: true) }
                 account.noteFailure(error)
                 discarded.remove(address.id)
                 await load()
