@@ -439,7 +439,13 @@ extension OAuthTests {
         let base = URL(string: "https://mail.example.org")!
         #expect(OAuthClient.trusts(try metadata(issuer: "https://mail.example.org"), from: base, answeredBy: nil))
         #expect(OAuthClient.trusts(try metadata(issuer: "https://mail.example.org/"), from: base, answeredBy: nil))
-        #expect(!OAuthClient.trusts(try metadata(issuer: "https://evil.example"), from: base, answeredBy: nil))
+        // Another name for the server, as Stalwart's public URL may be: its
+        // endpoints are all there.
+        #expect(OAuthClient.trusts(try metadata(issuer: "https://mx.example.org"), from: base, answeredBy: nil))
+        // An issuer the endpoints are not on.
+        var mixed = try metadata(issuer: "https://mail.example.org")
+        mixed.issuer = "https://other.example"
+        #expect(!OAuthClient.trusts(mixed, from: base, answeredBy: nil))
         #expect(!OAuthClient.trusts(try metadata(issuer: "http://mail.example.org"), from: base, answeredBy: nil))
         #expect(
             !OAuthClient.trusts(

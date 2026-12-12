@@ -58,7 +58,7 @@ public struct AdminSelf: Sendable, Equatable {
         func read(_ objectName: String, _ ids: Set<String>, _ properties: [String]) async throws -> [JSONValue] {
             do {
                 return try await service.get(objectName, ids: ids.sorted(), properties: properties)
-            } catch JMAPError.method {
+            } catch JMAPError.method(let error) where Self.refusals.contains(error.type) {
                 return []
             }
         }
@@ -77,6 +77,10 @@ public struct AdminSelf: Sendable, Equatable {
         }
         return me
     }
+
+    /// What the server says to an account that may not read these: not a
+    /// failure of its own (`serverUnavailable`), which throws.
+    static let refusals: Set<String> = ["forbidden", "accountNotFound", "unknownMethod"]
 
     /// Why this item can't be deleted from Keel; nil when it can.
     public func protection(_ objectName: String, id: String) -> String? {
