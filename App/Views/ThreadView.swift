@@ -219,7 +219,7 @@ private struct MessageView: View {
     /// Rendered once per email and setting: the body never changes, and
     /// the view is redrawn often (each height change of the web view).
     private var rendered: RenderedMessage {
-        RenderCache.shared.rendered(email, allowRemoteContent: allowsRemoteContent)
+        RenderCache.shared.rendered(email, account: account.config.id, allowRemoteContent: allowsRemoteContent)
     }
 
     var body: some View {
@@ -396,8 +396,9 @@ private struct LinkRefused: LocalizedError {
     var errorDescription: String? { "这种链接不会从邮件里直接打开" }
 }
 
-/// Rendered bodies by email and remote-content setting. NSCache lets the
-/// system drop them under memory pressure.
+/// Rendered bodies by account, email and remote-content setting (email ids
+/// are only unique within an account). NSCache lets the system drop them
+/// under memory pressure.
 @MainActor
 final class RenderCache {
     static let shared = RenderCache()
@@ -410,8 +411,8 @@ final class RenderCache {
 
     init() { cache.countLimit = 50 }
 
-    func rendered(_ email: Email, allowRemoteContent: Bool) -> RenderedMessage {
-        let key = "\(email.id)|\(allowRemoteContent)" as NSString
+    func rendered(_ email: Email, account: UUID, allowRemoteContent: Bool) -> RenderedMessage {
+        let key = "\(account.uuidString)|\(email.id)|\(allowRemoteContent)" as NSString
         if let hit = cache.object(forKey: key) { return hit.value }
         let value = MessageRenderer.render(email, allowRemoteContent: allowRemoteContent)
         cache.setObject(Box(value), forKey: key)

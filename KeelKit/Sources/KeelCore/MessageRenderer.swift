@@ -59,7 +59,9 @@ public enum MessageRenderer {
             return (cid, blobURL(blobId: blobId, type: part.type, name: part.name))
         }
         for (cid, url) in cidParts.sorted(by: { $0.cid.count > $1.cid.count }) {
-            let pattern = "cid:<?" + NSRegularExpression.escapedPattern(for: cid) + ">?(?=[\"'\\s)>]|$)"
+            // Bracketed only as a pair, so the ">" ending an unquoted tag stays.
+            let escaped = NSRegularExpression.escapedPattern(for: cid)
+            let pattern = "cid:(?:<" + escaped + ">|" + escaped + ")(?=[\"'\\s)>&,;]|$)"
             let replaced = content.replacingOccurrences(
                 of: pattern, with: NSRegularExpression.escapedTemplate(for: url),
                 options: [.regularExpression, .caseInsensitive])
@@ -131,15 +133,16 @@ public enum MessageRenderer {
     /// (JavaScript is off and the CSP has no script-src); this keeps the
     /// document tidy and stops refreshes and frames. Repeated until nothing
     /// changes, so a tag split by another (`<scr<script></script>ipt>`)
-    /// does not come back together.
+    /// does not come back together; nested deeper than any real mail, the
+    /// body is shown as text.
     static func sanitize(_ html: String) -> String {
         var result = html
-        for _ in 0..<5 {
+        for _ in 0..<8 {
             let next = sanitizeOnce(result)
-            if next == result { break }
+            if next == result { return result }
             result = next
         }
-        return result
+        return "<pre>" + escape(result) + "</pre>"
     }
 
     private static func sanitizeOnce(_ html: String) -> String {
@@ -158,33 +161,112 @@ public enum MessageRenderer {
         return cleaningTags(result)
     }
 
+    /// A start tag. Quoted values may hold ">"; a quote left open is a plain
+    /// character, as a browser reads it. Possessive, so a failed match does
+    /// not go back over what it read.
+    private static let startTag = try! NSRegularExpression(
+        pattern: "<[A-Za-z](?:[^>\"']++|\"[^\"]*+\"|'[^']*+'|[\"'])*+>")
+
     /// Inside tags only, so text that merely reads like an attribute
-    /// (" online = true") is left alone: event handlers go, `javascript:`
-    /// links are disarmed, and `keel-blob:` URLs the email wrote itself
-    /// (only the app's own may load the email's parts) are dropped.
+    /// (" online = true") is left alone. Each tag is read attribute by
+    /// attribute (`cleanTag`).
     static func cleaningTags(_ html: String) -> String {
-        // A start tag, quoted values may hold ">".
-        let pattern = "<[A-Za-z](?:[^>\"']|\"[^\"]*\"|'[^']*')*>"
-        guard let tag = try? NSRegularExpression(pattern: pattern) else { return html }
         let source = html as NSString
+        // No tag ends past the last ">": searching only up to it keeps a body
+        // of "<a <a <a…" from taking time that grows with its square.
+        let lastEnd = source.range(of: ">", options: .backwards)
+        guard lastEnd.location != NSNotFound else { return html }
         var result = ""
         var last = 0
-        for match in tag.matches(in: html, range: NSRange(location: 0, length: source.length)) {
+        for match in startTag.matches(in: html, range: NSRange(location: 0, length: lastEnd.location + 1)) {
             result += source.substring(with: NSRange(location: last, length: match.range.location - last))
-            var text = source.substring(with: match.range)
-            text = text.replacingOccurrences(
-                of: "\\son[a-z]+\\s*=\\s*(\"[^\"]*\"|'[^']*'|[^\\s>]+)", with: "",
-                options: [.regularExpression, .caseInsensitive])
-            text = text.replacingOccurrences(
-                of: "(href|src)\\s*=\\s*([\"']?)\\s*javascript:", with: "$1=$2about:blank#",
-                options: [.regularExpression, .caseInsensitive])
-            text = text.replacingOccurrences(
-                of: "\(blobScheme):", with: "about:blank#", options: [.caseInsensitive])
-            result += text
+            result += cleanTag(source.substring(with: match.range))
             last = match.range.location + match.range.length
         }
         result += source.substring(from: last)
         return result
+    }
+
+    /// One start tag, rebuilt attribute by attribute the way a browser splits
+    /// them (after spaces or "/", quoted or not): event handlers go, and a
+    /// value that would run script or names the app's own `keel-blob:` URLs
+    /// (only the app's may load the email's parts) becomes `about:blank#`.
+    static func cleanTag(_ tag: String) -> String {
+        let c = Array(tag)
+        let n = c.count
+        func ends(_ ch: Character) -> Bool { ch.isWhitespace || ch == "/" || ch == ">" }
+        var i = 1
+        while i < n, !ends(c[i]) { i += 1 }
+        var out = String(c[0..<i])
+        while i < n {
+            if ends(c[i]) {
+                out.append(c[i])
+                i += 1
+                continue
+            }
+            // A name (it may begin with "=" or a quote), then maybe a value.
+            let start = i
+            i += 1
+            while i < n, !ends(c[i]), c[i] != "=" { i += 1 }
+            let nameEnd = i
+            var value: String?
+            var j = i
+            while j < n, c[j].isWhitespace { j += 1 }
+            if j < n, c[j] == "=" {
+                j += 1
+                while j < n, c[j].isWhitespace { j += 1 }
+                if j < n, c[j] == "\"" || c[j] == "'" {
+                    let quote = c[j]
+                    var k = j + 1
+                    while k < n, c[k] != quote { k += 1 }
+                    value = String(c[(j + 1)..<k])
+                    i = min(k + 1, n)
+                } else {
+                    var k = j
+                    while k < n, !c[k].isWhitespace, c[k] != ">" { k += 1 }
+                    value = String(c[j..<k])
+                    i = k
+                }
+            }
+            let name = String(c[start..<nameEnd])
+            if name.lowercased().hasPrefix("on") { continue }
+            if let value, runsOrLoadsBlobs(value) {
+                out += name + "=\"about:blank#\""
+            } else {
+                out += String(c[start..<i])
+            }
+        }
+        return out
+    }
+
+    /// `javascript:`, `vbscript:` or `keel-blob:` anywhere in a value, also
+    /// when written with character references or broken up by spaces.
+    static func runsOrLoadsBlobs(_ value: String) -> Bool {
+        var text = value
+        if text.contains("&") {
+            let named = ["&colon;": ":", "&tab;": "", "&newline;": ""]
+            for (entity, plain) in named {
+                text = text.replacingOccurrences(of: entity, with: plain, options: .caseInsensitive)
+            }
+            if let reference = try? NSRegularExpression(pattern: "&#(x[0-9a-f]+|[0-9]+);?", options: .caseInsensitive) {
+                let source = text as NSString
+                var decoded = ""
+                var last = 0
+                for match in reference.matches(in: text, range: NSRange(location: 0, length: source.length)) {
+                    decoded += source.substring(with: NSRange(location: last, length: match.range.location - last))
+                    let digits = source.substring(with: match.range(at: 1))
+                    let number = digits.lowercased().hasPrefix("x")
+                        ? UInt32(digits.dropFirst(), radix: 16) : UInt32(digits, radix: 10)
+                    if let number, let scalar = Unicode.Scalar(number) { decoded.unicodeScalars.append(scalar) }
+                    last = match.range.location + match.range.length
+                }
+                decoded += source.substring(from: last)
+                text = decoded
+            }
+        }
+        let squeezed = String(
+            text.lowercased().unicodeScalars.filter { $0.value > 0x20 && !$0.properties.isWhitespace })
+        return ["javascript:", "vbscript:", "\(blobScheme):"].contains { squeezed.contains($0) }
     }
 
     static func containsRemoteContent(_ html: String) -> Bool {
