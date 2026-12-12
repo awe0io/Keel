@@ -233,7 +233,11 @@ struct MailboxListView: View {
                     // the connection is up.
                     NavigationStack {
                         Group {
-                            if let error = account.connectionError {
+                            if account.needsSignIn {
+                                EmptyState(
+                                    title: "登录已失效", systemImage: "person.crop.circle.badge.exclamationmark",
+                                    detail: "在“邮件”里重新登录后再用。")
+                            } else if let error = account.connectionError {
                                 EmptyState(title: "连不上服务器", systemImage: "wifi.exclamationmark", detail: error)
                             } else {
                                 ProgressView()
