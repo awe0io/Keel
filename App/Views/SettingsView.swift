@@ -182,7 +182,9 @@ struct AccountSettingsView: View {
         .sheet(isPresented: $grantingManagement) {
             SignInView(existing: account.config, grantingManagement: true)
         }
-        .task(id: account.features) {
+        // Features come from the cache before connecting: look again once
+        // the connection is up, not only when they change.
+        .task(id: account.features.vacation && account.service != nil) {
             // Again on the way back from the automatic reply.
             guard account.features.vacation, let service = account.service else { return }
             // A change still on its way from that page lands first.
