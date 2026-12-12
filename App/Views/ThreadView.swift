@@ -91,7 +91,8 @@ struct ThreadView: View {
     /// Flags the newest email, or takes the flag off every one; and shows
     /// it here too: this view keeps its own copy of the thread.
     private func toggleFlag() {
-        let target = latest ?? email
+        // The newest here, not a reply that sits only in Sent.
+        let target = emails.last { $0.isIn(mailboxId) } ?? latest ?? email
         let flagged = !isFlagged
         guard account.setFlagged(flagged, target) else { return }
         for index in emails.indices where flagged ? emails[index].id == target.id : true {

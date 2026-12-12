@@ -441,7 +441,7 @@ final class AccountModel {
             let read = holds.beginRead()
             do {
                 let fetched = try await service.emails(in: mailboxId, limit: max(50, min(loaded, 200)))
-                pages[mailboxId] = withoutPending(holds.finish(fetched, in: mailboxId, read: read))
+                pages[mailboxId] = withoutPending(holds.finish(fetched, in: mailboxId, read: read), in: mailboxId)
                 lastSync = Date()
                 // The server answered: an earlier failure is over.
                 connectionError = nil
@@ -460,7 +460,7 @@ final class AccountModel {
         let read = holds.beginRead()
         do {
             let fetched = try await service.emails(in: mailboxId, position: current.emails.count)
-            let next = withoutPending(holds.finish(fetched, in: mailboxId, read: read))
+            let next = withoutPending(holds.finish(fetched, in: mailboxId, read: read), in: mailboxId)
             // Onto the list as it is now: rows changed or taken out while
             // this page loaded stay that way. A row stands for a thread.
             var merged = pages[mailboxId] ?? current
@@ -537,15 +537,18 @@ final class AccountModel {
     func search(_ text: String, position: Int = 0) async throws -> EmailPage {
         guard let service else { throw NotConnected() }
         let found = try await service.search(text, in: nil, position: position)
-        return withoutPending(found)
+        return withoutPending(found, in: nil)
     }
 
-    /// Without threads deleted for good, waiting for the undo bar to go.
-    private func withoutPending(_ page: EmailPage) -> EmailPage {
-        guard !pendingDestroyThreads.isEmpty else { return page }
+    /// Without threads being deleted for good from Trash (waiting for the
+    /// undo bar to go): in Trash, or in results from every mailbox
+    /// (`mailboxId` nil) where the row is in Trash. Their mail elsewhere stays.
+    private func withoutPending(_ page: EmailPage, in mailboxId: String?) -> EmailPage {
+        guard !pendingDestroyThreads.isEmpty, let trash = mailbox(role: .trash)?.id else { return page }
+        if let mailboxId, mailboxId != trash { return page }
         var page = page
         let before = page.emails.count
-        page.emails.removeAll { pendingDestroyThreads.contains($0.threadId) }
+        page.emails.removeAll { pendingDestroyThreads.contains($0.threadId) && (mailboxId != nil || $0.isIn(trash)) }
         let removed = before - page.emails.count
         if removed > 0 { page.total = page.total.map { max(0, $0 - removed) } }
         return page
@@ -557,9 +560,10 @@ final class AccountModel {
         in mailboxId: String, filter: MailFilter, position: Int = 0, limit: Int = 50
     ) async throws -> EmailPage {
         if let service {
+            let read = holds.beginRead()
             do {
                 let found = try await service.emails(in: mailboxId, filter: filter, position: position, limit: limit)
-                return withoutPending(found)
+                return withoutPending(holds.finish(found, in: mailboxId, read: read), in: mailboxId)
             } catch let error where error.isCancellation {
                 throw error
             } catch JMAPError.unauthorized {
@@ -570,7 +574,8 @@ final class AccountModel {
             }
         }
         let cached = (pages[mailboxId]?.emails ?? []).filter {
-            !pendingDestroyThreads.contains($0.threadId) && filter.matches($0)
+            !(pendingDestroyThreads.contains($0.threadId) && mailboxId == mailbox(role: .trash)?.id)
+                && filter.matches($0)
         }
         let slice = position < cached.count ? Array(cached.dropFirst(position).prefix(limit)) : []
         let counts = pages[mailboxId]?.threadCounts ?? [:]
@@ -723,17 +728,24 @@ final class AccountModel {
         let restore = removeRow(email, from: mailboxId)
         return Task {
             do {
-                let found = try await service.emailsToMove(inThread: threadId, mailbox: mailboxId)
-                // None found (moved meanwhile, or a list out of date): the row's own.
-                let moved = found.isEmpty ? [email] : found
+                let moved = try await service.emailsToMove(inThread: threadId, mailbox: mailboxId)
+                guard !moved.isEmpty else {
+                    // Not there any more (moved elsewhere meanwhile, or a list
+                    // out of date): nothing to move. The list catches up.
+                    holds.release(threadId, in: mailboxId)
+                    await refreshList(mailboxId)
+                    return
+                }
                 let target = try await action(service, moved.map(\.id))
                 holds.settle(threadId, in: mailboxId)
                 Feedback.success()
                 offerUndo(title) { [weak self] in
-                    self?.holds.release(threadId, in: mailboxId)
-                    restore()
+                    // Back once the server has it, so a read under way
+                    // meanwhile does not take the row out again.
                     do {
                         try await service.moveBack(moved, from: target, to: mailboxId, keywords: keywords)
+                        self?.holds.release(threadId, in: mailboxId)
+                        restore()
                     } catch {
                         self?.show(error)
                     }
@@ -764,7 +776,13 @@ final class AccountModel {
                 defer { self?.pendingDestroyThreads.remove(threadId) }
                 do {
                     let ids = try await service.emailIds(inThread: threadId, mailbox: mailboxId)
-                    try await service.destroy(ids.isEmpty ? [email.id] : ids)
+                    // None left in Trash (put back elsewhere meanwhile): nothing
+                    // is deleted; the row was out of date.
+                    if ids.isEmpty {
+                        await self?.refreshList(mailboxId)
+                        return
+                    }
+                    try await service.destroy(ids)
                     await self?.refreshMailboxes()
                 } catch {
                     restore()
