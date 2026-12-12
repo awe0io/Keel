@@ -25,6 +25,8 @@ struct MailRootView: View {
     let account: AccountModel
     let tempMail: TempMailStore
     let openTempMail: () -> Void
+    /// From the widget or a quick action; taken and cleared here.
+    @Binding var link: AppLink?
     @State private var selectedMailbox: String?
     @State private var selectedEmail: String?
     @State private var opened: OpenedEmail?
@@ -33,6 +35,9 @@ struct MailRootView: View {
     @State private var compactColumn: NavigationSplitViewColumn = .sidebar
     @State private var composing: ComposeRequest?
     @State private var showsSettings = false
+    @State private var searchRequested = false
+    /// To open once the inbox is listed (picking a mailbox clears the open one).
+    @State private var pendingEmail: Email?
 
     private var currentMailbox: String? { selectedMailbox ?? account.inbox?.id }
 
@@ -45,7 +50,7 @@ struct MailRootView: View {
             if let mailboxId = currentMailbox {
                 MessageListView(
                     account: account, mailboxId: mailboxId, selection: $selectedEmail, opened: $opened,
-                    compose: { composing = $0 }
+                    searchRequested: $searchRequested, compose: { composing = $0 }
                 )
                 .id(mailboxId)
             } else if let error = account.connectionError {
@@ -77,13 +82,80 @@ struct MailRootView: View {
         .onChange(of: selectedMailbox) {
             selectedEmail = nil
             opened = nil
+            if let email = pendingEmail {
+                pendingEmail = nil
+                show(email)
+            }
         }
+        .onChange(of: link, initial: true) { openLink() }
         .task(id: account.inbox?.id) {
             // iPad lists the inbox beside the mailboxes. On iPhone a selected
             // mailbox would push its list over them.
             guard sizeClass == .regular else { return }
             if selectedMailbox == nil, let inbox = account.inbox?.id { selectedMailbox = inbox }
         }
+    }
+
+    // MARK: Links
+
+    private func openLink() {
+        guard let link else { return }
+        self.link = nil
+        Task {
+            // A sheet over the mail would hide what opens (or block another
+            // sheet). Not the composer: what is being written stays.
+            if showsSettings {
+                showsSettings = false
+                try? await Task.sleep(for: .milliseconds(400))
+            }
+            switch link {
+            case .compose:
+                guard composing == nil else { return }
+                composing = ComposeRequest(title: "新邮件", message: account.newMessage())
+            case .search:
+                showInbox()
+                searchRequested = true
+            case .inbox:
+                showInbox()
+            case .email(_, let id):
+                open(id)
+            case .newTempAddress:
+                break
+            }
+        }
+    }
+
+    /// The inbox's list, with nothing open over it.
+    private func showInbox() {
+        guard let inbox = account.inbox?.id else { return }
+        if selectedMailbox != inbox {
+            selectedMailbox = inbox
+        } else {
+            selectedEmail = nil
+            opened = nil
+        }
+        compactColumn = .content
+    }
+
+    /// A message from the widget: it lists the inbox's first page, so it is
+    /// there unless it went since. Then the inbox opens instead.
+    private func open(_ id: String) {
+        guard let inbox = account.inbox?.id,
+            let email = account.page(inbox)?.emails.first(where: { $0.id == id })
+        else { return showInbox() }
+        if selectedMailbox != inbox {
+            pendingEmail = email
+            selectedMailbox = inbox
+        } else {
+            show(email)
+        }
+    }
+
+    private func show(_ email: Email) {
+        guard let inbox = account.inbox?.id else { return }
+        selectedEmail = email.id
+        opened = OpenedEmail(email: email, mailboxId: inbox)
+        compactColumn = .detail
     }
 }
 
@@ -100,6 +172,8 @@ struct AccountRootView: View {
     /// another account, so another account's never show.
     @State private var tempMail: TempMailStore
     @State private var showsTempMail = false
+    /// A link (widget, quick action) for the mail views to open.
+    @State private var mailLink: AppLink?
 
     init(account: AccountModel) {
         self.account = account
@@ -107,7 +181,9 @@ struct AccountRootView: View {
     }
 
     var body: some View {
-        MailRootView(account: account, tempMail: tempMail, openTempMail: { showsTempMail = true })
+        MailRootView(
+            account: account, tempMail: tempMail, openTempMail: { showsTempMail = true }, link: $mailLink
+        )
             .overlay(alignment: .top) {
                 VStack(spacing: 8) {
                     if let toast = account.toast {
@@ -165,6 +241,62 @@ struct AccountRootView: View {
             .onChange(of: account.inbox?.unreadEmails, initial: true) {
                 Task { await app.syncBadge() }
             }
+            // The inbox's first page is kept current whichever list is on
+            // screen (iPhone opens on the mailboxes): the widget shows it.
+            .task(id: account.inbox?.id) {
+                guard let inbox = account.inbox?.id else { return }
+                account.beginShowing(inbox)
+                await account.refreshList(inbox)
+                while !Task.isCancelled { try? await Task.sleep(for: .seconds(3600)) }
+                account.endShowing(inbox)
+            }
+            .onChange(of: widgetSnapshot, initial: true) { _, snapshot in
+                WidgetBridge.publish(snapshot)
+            }
+            .onChange(of: account.features.management || account.needsManagementGrant, initial: true) {
+                _, hasTempMail in
+                QuickActions.update(signedIn: true, tempMail: hasTempMail)
+            }
+            .onChange(of: AppActions.shared.pending, initial: true) { takeLink() }
+    }
+
+    private var widgetSnapshot: WidgetSnapshot {
+        WidgetSnapshot(
+            accountId: account.config.id, accountEmail: account.config.email, inbox: account.inbox,
+            page: account.inbox.flatMap { account.page($0.id) })
+    }
+
+    /// Takes a link meant for this account (`RootView` switches accounts
+    /// first). A new temporary address is made here; the rest go to the
+    /// mail views.
+    private func takeLink() {
+        let actions = AppActions.shared
+        guard let link = actions.pending, link.account == nil || link.account == account.config.id else { return }
+        actions.pending = nil
+        Task {
+            switch link {
+            case .newTempAddress:
+                showsTempMail = true
+                // Without the grant, the sheet says how to get it.
+                guard account.features.management || !account.needsManagementGrant else { return }
+                // Launched by the quick action: wait for the connection.
+                var tries = 0
+                while account.service == nil, tries < 50 {
+                    if account.needsSignIn || account.connectionError != nil { return }
+                    try? await Task.sleep(for: .milliseconds(200))
+                    tries += 1
+                }
+                guard account.features.management else { return }
+                // Makes it and copies it; the sheet shows it, or what went wrong.
+                await tempMail.make(lasting: .current)
+            default:
+                if showsTempMail {
+                    showsTempMail = false
+                    try? await Task.sleep(for: .milliseconds(400))
+                }
+                mailLink = link
+            }
+        }
     }
 }
 

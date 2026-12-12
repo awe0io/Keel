@@ -1458,3 +1458,106 @@ private final class TokenCounter: @unchecked Sendable {
     private var value = 0
     func next() -> Int { lock.withLock { value += 1; return value } }
 }
+
+@Suite("Widget")
+struct WidgetSnapshotTests {
+    private func listing() throws -> [Email] {
+        try Fixture.response("email_query_list.json")
+            .get(MethodCall<GetResponse<Email>>(name: "Email/get", id: "g")).list
+    }
+
+    @Test func takesTheInboxAndItsNewestMail() throws {
+        let emails = try listing()
+        let id = UUID()
+        let page = EmailPage(emails: emails, threadCounts: [:], position: 0, total: emails.count, queryState: nil)
+        let inbox = Mailbox(id: "i", name: "Inbox", role: "inbox", unreadEmails: 4)
+        let snapshot = WidgetSnapshot(accountId: id, accountEmail: "lin@keel.test", inbox: inbox, page: page)
+        #expect(snapshot.isSignedIn)
+        #expect(snapshot.unread == 4)
+        #expect(snapshot.messages.map(\.id) == emails.map(\.id))
+        let invoice = try #require(snapshot.messages.first)
+        #expect(invoice.sender == "Billing")
+        #expect(invoice.subject == "Invoice for December")
+        #expect(invoice.isUnread && invoice.isFlagged && invoice.hasAttachment)
+    }
+
+    @Test func keepsAtMostWhatTheLargestWidgetShows() throws {
+        let one = try #require(try listing().first)
+        let many = (0..<10).map { n -> Email in
+            var email = one
+            email.id = "e\(n)"
+            return email
+        }
+        let page = EmailPage(emails: many, threadCounts: [:], position: 0, total: 10, queryState: nil)
+        let snapshot = WidgetSnapshot(accountId: UUID(), accountEmail: "a@b", inbox: nil, page: page)
+        #expect(snapshot.messages.count == WidgetSnapshot.limit)
+        #expect(snapshot.unread == 0)
+    }
+
+    @Test func savesAndLoads() throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = WidgetStore(directory: directory)
+        #expect(store.load() == nil)
+        let page = EmailPage(emails: try listing(), threadCounts: [:], position: 0, total: 3, queryState: nil)
+        let snapshot = WidgetSnapshot(accountId: UUID(), accountEmail: "a@b", inbox: nil, page: page)
+        try store.save(snapshot)
+        #expect(store.load() == snapshot)
+        try store.save(.signedOut)
+        #expect(store.load()?.isSignedIn == false)
+    }
+
+    @Test func triesTheConfiguredGroupThenRenamedOnes() {
+        let candidates = AppGroup.candidates(
+            configured: "group.one.darker.keel",
+            infoGroups: ["group.one.darker.keel.ABCDE12345"],
+            provisioned: ["group.other.app", "group.one.darker.keel.ABCDE12345", "group.one.darker.keel.Z"])
+        #expect(
+            candidates == [
+                "group.one.darker.keel", "group.one.darker.keel.ABCDE12345", "group.one.darker.keel.Z",
+            ])
+    }
+
+    @Test func readsGroupsFromAProvisioningProfile() {
+        // A profile is the plist wrapped in CMS: bytes before and after it.
+        let plist = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+            <plist version="1.0"><dict><key>Entitlements</key><dict>
+            <key>com.apple.security.application-groups</key>
+            <array><string>group.one.darker.keel.ABCDE12345</string></array>
+            </dict></dict></plist>
+            """
+        var data = Data([0x30, 0x82, 0x01, 0x00])
+        data.append(Data(plist.utf8))
+        data.append(Data([0xA0, 0x82, 0x00]))
+        #expect(AppGroup.groups(inProfile: data) == ["group.one.darker.keel.ABCDE12345"])
+        #expect(AppGroup.groups(inProfile: Data([1, 2, 3])).isEmpty)
+    }
+}
+
+@Suite("Links into the app")
+struct AppLinkTests {
+    @Test func roundTrips() {
+        let account = UUID()
+        let links: [AppLink] = [
+            .compose, .search, .newTempAddress, .inbox(account: nil), .inbox(account: account),
+            .email(account: account, id: "Ma1b/2+c"),
+        ]
+        for link in links {
+            #expect(AppLink(url: link.url) == link)
+            #expect(link.url.scheme == "keel")
+        }
+        #expect(AppLink(string: "keel://inbox?account=\(account.uuidString)")?.account == account)
+    }
+
+    @Test func refusesOtherLinks() {
+        #expect(AppLink(string: "https://keel.test/inbox") == nil)
+        #expect(AppLink(string: "keel://nowhere") == nil)
+        // An email needs both the account and the id.
+        #expect(AppLink(string: "keel://email?id=a") == nil)
+        #expect(AppLink(string: "keel://email?account=\(UUID().uuidString)") == nil)
+        // The OAuth callback uses a scheme of its own.
+        #expect(AppLink(string: "one.darker.keel:/callback?code=x") == nil)
+    }
+}

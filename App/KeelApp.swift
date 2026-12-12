@@ -2,6 +2,7 @@ import SwiftUI
 
 @main
 struct KeelApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @State private var app = AppModel()
     @State private var network = NetworkMonitor()
 
@@ -10,6 +11,7 @@ struct KeelApp: App {
             RootView()
                 .environment(app)
                 .environment(network)
+                .onOpenURL { AppActions.shared.post(url: $0) }
                 #if DEBUG
                 .preferredColorScheme(UITestLaunch.current?.colorScheme)
                 #endif
@@ -58,10 +60,36 @@ struct RootView: View {
         .onChange(of: app.account == nil) { _, signedOut in
             if signedOut { showsSignIn = false }
         }
+        .onChange(of: app.account == nil, initial: true) { _, signedOut in
+            guard signedOut else { return }
+            QuickActions.update(signedIn: false, tempMail: false)
+            WidgetBridge.publish(.signedOut)
+        }
+        .onChange(of: AppActions.shared.pending, initial: true) { route() }
         .onChange(of: network.isOnline) { wasOnline, isOnline in
             if !wasOnline, isOnline {
                 app.account?.networkBecameAvailable()
             }
         }
+    }
+
+    /// A link for another account switches to it first; the account's view
+    /// takes it from there. Signed out, there is nothing to open.
+    private func route() {
+        let actions = AppActions.shared
+        guard let link = actions.pending else { return }
+        guard let current = app.account else {
+            actions.pending = nil
+            return
+        }
+        guard let id = link.account, id != current.config.id else { return }
+        guard app.accounts.contains(where: { $0.config.id == id }) else {
+            // Signed out of since: its mail isn't here any more.
+            actions.pending = .inbox(account: nil)
+            return
+        }
+        app.select(id)
+        // Refused (still sending): stay, and drop it.
+        if app.account?.config.id != id { actions.pending = nil }
     }
 }

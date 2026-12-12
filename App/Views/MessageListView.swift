@@ -7,6 +7,8 @@ struct MessageListView: View {
     let mailboxId: String
     @Binding var selection: String?
     @Binding var opened: OpenedEmail?
+    /// Set from outside (the quick action) to open the search field.
+    @Binding var searchRequested: Bool
     let compose: (ComposeRequest) -> Void
 
     @Environment(NetworkMonitor.self) private var network
@@ -103,6 +105,11 @@ struct MessageListView: View {
     private func withSearch(_ content: some View) -> some View {
         content
             .modifier(SearchOnDemand(isOn: showsSearch, text: $query, isPresented: $searchFocused))
+            .onChange(of: searchRequested, initial: true) {
+                guard searchRequested else { return }
+                searchRequested = false
+                startSearch()
+            }
             .onChange(of: searchFocused) {
                 // Cancelled: the field goes away again.
                 if !searchFocused { showsSearch = false }
@@ -224,12 +231,7 @@ struct MessageListView: View {
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
                     Feedback.selection()
-                    showsSearch = true
-                    // Once the field is there, focus it.
-                    Task { @MainActor in
-                        await Task.yield()
-                        searchFocused = true
-                    }
+                    startSearch()
                 } label: {
                     Label("搜索", systemImage: "magnifyingglass")
                 }
@@ -253,6 +255,15 @@ struct MessageListView: View {
             } label: {
                 Label("写邮件", systemImage: "square.and.pencil")
             }
+        }
+    }
+
+    private func startSearch() {
+        showsSearch = true
+        // Once the field is there, focus it.
+        Task { @MainActor in
+            await Task.yield()
+            searchFocused = true
         }
     }
 

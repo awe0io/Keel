@@ -27,6 +27,15 @@ targets:
         product: KeelCore
       - package: KeelKit
         product: KeelAdmin
+      - target: KeelWidget
+    # The app group the widget reads the inbox from. Unsigned builds carry
+    # it too: CI signs them ad hoc with these, and AltStore / SideStore
+    # read them from the binary to register the group (see AppGroup).
+    entitlements:
+      path: Generated/Keel.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.one.darker.keel
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: one.darker.keel
@@ -47,6 +56,11 @@ targets:
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         ITSAppUsesNonExemptEncryption: false
         UILaunchScreen: {}
+        # keel:// links from the widget and the quick actions (AppLink).
+        CFBundleURLTypes:
+          - CFBundleURLName: one.darker.keel.links
+            CFBundleURLSchemes:
+              - keel
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: true
         NSAppTransportSecurity:
@@ -61,6 +75,37 @@ targets:
           - UIInterfaceOrientationPortraitUpsideDown
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
+  KeelWidget:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: KeelWidget
+    dependencies:
+      - package: KeelKit
+        product: KeelCore
+      - sdk: WidgetKit.framework
+      - sdk: SwiftUI.framework
+    entitlements:
+      path: Generated/KeelWidget.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.one.darker.keel
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: one.darker.keel.widget
+        PRODUCT_NAME: KeelWidget
+        TARGETED_DEVICE_FAMILY: "1,2"
+        CODE_SIGN_STYLE: Automatic
+        SKIP_INSTALL: YES
+    info:
+      path: Generated/KeelWidget-Info.plist
+      properties:
+        CFBundleDisplayName: Keel
+        CFBundleDevelopmentRegion: zh-Hans
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
   KeelUITests:
     type: bundle.ui-testing
     platform: iOS
