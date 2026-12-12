@@ -40,6 +40,9 @@ struct MessageListView: View {
     /// server totals and pagination offsets stay exact.
     @State private var pinnedRow: Email?
     @State private var isFiltering = false
+    /// While a filter's first page loads: what the mailbox already on the
+    /// device has that matches, shown at once instead of a spinner.
+    @State private var cachedMatches: [Email]?
     @State private var isFilteringMore = false
     @State private var filterGeneration = 0
 
@@ -49,7 +52,7 @@ struct MessageListView: View {
     private var rows: [Email] {
         if let results { return results.emails }
         guard filter != .all else { return account.page(mailboxId)?.emails ?? [] }
-        var list = filtered?.emails ?? []
+        var list = filtered?.emails ?? cachedMatches ?? []
         if let pinned = pinnedRow, !list.contains(where: { $0.id == pinned.id }) {
             if let sameThread = list.firstIndex(where: { $0.threadId == pinned.threadId }) {
                 list[sameThread] = pinned
@@ -91,7 +94,6 @@ struct MessageListView: View {
     private var chrome: some View {
         list
             .listStyle(.plain)
-            .overlay { filterLoading }
             .navigationTitle(mailbox.map(MailboxTree.title(for:)) ?? "")
             .toolbar { toolbarItems }
             .safeAreaInset(edge: .bottom) {
@@ -195,6 +197,15 @@ struct MessageListView: View {
                 .listRowSeparator(.hidden)
                 .listRowBackground(Color.clear)
                 .selectionDisabled()
+            }
+            if showsPlaceholders {
+                ForEach(0..<6, id: \.self) { index in
+                    PlaceholderRow(wide: index % 2 == 0)
+                        .selectionDisabled()
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel("正在加载")
+                        .accessibilityHidden(index != 0)
+                }
             }
             if !pending.isEmpty {
                 Section("还没存到服务器") {
@@ -302,6 +313,7 @@ struct MessageListView: View {
             pinnedRow = nil
             filter = .all
             filtered = nil
+            cachedMatches = nil
             isFiltering = false
             isFilteringMore = false
         }
@@ -333,13 +345,10 @@ struct MessageListView: View {
         return ""
     }
 
-    /// A filter's first page loading, over the list.
-    @ViewBuilder
-    private var filterLoading: some View {
-        if isFiltering, filtered == nil, results == nil {
-            ProgressView()
-                .allowsHitTesting(false)
-        }
+    /// A filter's first page loading with nothing on the device matching:
+    /// placeholder rows where the mail will be, not a spinner.
+    private var showsPlaceholders: Bool {
+        isFiltering && filtered == nil && results == nil && rows.isEmpty
     }
 
     /// Nothing to list, once something has loaded. Not while refreshing what
@@ -386,6 +395,7 @@ struct MessageListView: View {
         pinnedRow = nil
         filter = next
         filtered = nil
+        cachedMatches = next == .all ? nil : account.page(mailboxId)?.emails.filter(next.matches)
         isFilteringMore = false
         guard next != .all else {
             isFiltering = false
@@ -439,6 +449,7 @@ struct MessageListView: View {
                 pinnedRow = nil
             }
             filtered = found
+            cachedMatches = nil
         } catch {
             guard generation == filterGeneration else { return }
             account.show(error)
@@ -749,6 +760,30 @@ struct MessageListView: View {
         } label: {
             Label("删除", systemImage: "trash")
         }
+    }
+}
+
+/// The shape of a message row, greyed out, while a filter's mail loads.
+private struct PlaceholderRow: View {
+    let wide: Bool
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 8) {
+            Color.clear.frame(width: 10, height: 10)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack {
+                    Text("发件人名字")
+                    Spacer(minLength: 8)
+                    Text("12:00").font(.subheadline)
+                }
+                Text(wide ? "邮件的主题写在这里一行" : "邮件的主题").font(.subheadline)
+                Text(wide ? "邮件开头的几句话，大概两行长短，占住摘要的位置，看着像一封信" : "邮件开头的几句话")
+                    .font(.subheadline)
+                    .lineLimit(2)
+            }
+        }
+        .padding(.vertical, 4)
+        .redacted(reason: .placeholder)
     }
 }
 
