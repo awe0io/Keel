@@ -149,50 +149,110 @@ public enum MessageRenderer {
     private static let droppedWithContent: Set<String> = [
         "script", "iframe", "frame", "frameset", "object", "embed", "applet",
     ]
-    private static let refreshingMeta: Set<String> = ["refresh", "content-security-policy", "set-cookie"]
+    /// Elements a browser reads as text up to their end tag: nothing in them
+    /// is a tag, so nothing in them is cleaned as one.
+    private static let rawText: Set<String> = ["style", "title", "textarea", "xmp", "noembed", "noframes", "plaintext"]
 
-    /// One pass, reading tags the way a browser does (a quote opens a value
-    /// only after "=", a value may hold ">"), in time that grows with the
-    /// length: event handlers go, as do scripts, frames, `<base>` and
-    /// refreshing `<meta>`.
+    static func isLetter(_ c: Unicode.Scalar) -> Bool { ("a"..."z").contains(c) || ("A"..."Z").contains(c) }
+
+    /// One pass, reading the way a browser does (a quote opens a value only
+    /// after "=", a value may hold ">", comments and the content of `<style>`
+    /// are not markup), in time that grows with the length: event handlers
+    /// go, as do scripts, frames, `<base>` and `<meta http-equiv>`.
     static func sanitizeOnce(_ html: String) -> String {
         let s = Array(html.unicodeScalars)
+        let n = s.count
         var out = String.UnicodeScalarView()
         var closers = Closers(s)
         var i = 0
-        while i < s.count {
-            guard s[i] == "<", i + 1 < s.count, s[i + 1].properties.isAlphabetic else {
+        while i < n {
+            guard s[i] == "<", i + 1 < n else {
                 out.append(s[i])
                 i += 1
                 continue
             }
-            // Never closed: a browser drops the rest, and so does this.
-            guard let tag = StartTag.read(s, at: i) else { break }
-            // "<scr<script>": the first "<" is text here, so the tag inside
-            // is read (and dropped) as one.
-            if tag.name.contains("<") {
+            let next = s[i + 1]
+            if next == "!" || next == "?" || next == "/" && !(i + 2 < n && isLetter(s[i + 2])) {
+                // A comment, doctype, CDATA or the like: inert, kept as is.
+                // Never closed: a browser drops the rest, and so does this.
+                guard let end = commentEnd(s, at: i) else { break }
+                out.append(contentsOf: s[i..<end])
+                i = end
+                continue
+            }
+            if next == "/" {
+                // An end tag: whatever attributes it has mean nothing, and go.
+                guard let tag = StartTag.read(s, at: i + 1) else { break }
+                out.append(contentsOf: ("</" + tag.name + ">").unicodeScalars)
+                i = tag.end
+                continue
+            }
+            guard isLetter(next) else {
                 out.append(s[i])
                 i += 1
+                continue
+            }
+            guard let tag = StartTag.read(s, at: i) else { break }
+            if let cut = tag.name.unicodeScalars.lastIndex(of: "<") {
+                // "<scr<script>": shown as text up to the last "<", which is
+                // read again from there, so the tag inside is read (and
+                // dropped) as one.
+                let resume = i + 1 + tag.name.unicodeScalars.distance(from: tag.name.unicodeScalars.startIndex, to: cut)
+                for c in s[i..<resume] {
+                    if c == "<" { out.append(contentsOf: "&lt;".unicodeScalars) } else { out.append(c) }
+                }
+                i = resume
                 continue
             }
             let name = tag.name.lowercased()
             if droppedWithContent.contains(name) {
-                i = closers.end(of: name, after: tag.end) ?? tag.end
+                i = closers.find(name, from: tag.end)?.end ?? tag.end
                 continue
             }
-            if name == "base"
-                || name == "meta" && tag.attributes.contains(where: {
-                    $0.name.lowercased() == "http-equiv"
-                        && refreshingMeta.contains(($0.value ?? "").trimmingCharacters(in: .whitespaces).lowercased())
-                })
-            {
+            if name == "base" || name == "meta" && tag.attributes.contains(where: { $0.name.lowercased() == "http-equiv" }) {
                 i = tag.end
                 continue
             }
             out.append(contentsOf: cleaned(tag, in: s).unicodeScalars)
             i = tag.end
+            if rawText.contains(name) {
+                // Its text as is, up to its end tag; a style naming the
+                // app's blob URLs loses it.
+                let closer = closers.find(name, from: i)
+                let stop = closer?.start ?? n
+                let content = String(String.UnicodeScalarView(s[i..<stop]))
+                if !runsOrLoadsBlobs(content, anywhere: true) { out.append(contentsOf: s[i..<stop]) }
+                i = stop
+                if closer == nil { break }
+            }
         }
         return String(out)
+    }
+
+    /// Just past the end of the comment (or doctype, CDATA, processing
+    /// instruction) starting at `start`, as a browser ends it; nil when
+    /// nothing does.
+    static func commentEnd(_ s: [Unicode.Scalar], at start: Int) -> Int? {
+        let n = s.count
+        func at(_ i: Int, _ text: String) -> Bool {
+            let t = Array(text.unicodeScalars)
+            return i + t.count <= n && zip(t.indices, t).allSatisfy { s[i + $0.0] == $0.1 }
+        }
+        if at(start, "<!--") {
+            let body = start + 4
+            if at(body, ">") { return body + 1 }
+            if at(body, "->") { return body + 2 }
+            var k = body
+            while k < n {
+                if at(k, "-->") { return k + 3 }
+                if at(k, "--!>") { return k + 4 }
+                k += 1
+            }
+            return nil
+        }
+        var k = start + 2
+        while k < n, s[k] != ">" { k += 1 }
+        return k < n ? k + 1 : nil
     }
 
     /// A start tag rebuilt without event handlers; a value that would run
@@ -201,7 +261,9 @@ public enum MessageRenderer {
     private static func cleaned(_ tag: StartTag, in s: [Unicode.Scalar]) -> String {
         var text = "<" + tag.name
         for attribute in tag.attributes where !attribute.name.lowercased().hasPrefix("on") {
-            if let value = attribute.value, runsOrLoadsBlobs(value) {
+            // SVG animation lists ("x;javascript:…") may set a link later on.
+            let list = ["values", "to", "from", "by"].contains(attribute.name.lowercased())
+            if let value = attribute.value, runsOrLoadsBlobs(value, anywhere: list) {
                 text += " " + attribute.name + "=\"about:blank#\""
             } else {
                 text += " " + String(String.UnicodeScalarView(s[attribute.raw]))
@@ -285,9 +347,11 @@ public enum MessageRenderer {
 
         init(_ s: [Unicode.Scalar]) { self.s = s }
 
-        mutating func end(of name: String, after from: Int) -> Int? {
+        /// The next `</name …>` at or after `from`: where it starts, and
+        /// just past its ">".
+        mutating func find(_ name: String, from: Int) -> (start: Int, end: Int)? {
             if let none = noneFrom[name], from >= none { return nil }
-            if let hit = found[name], hit.start >= from { return hit.end }
+            if let hit = found[name], hit.start >= from { return hit }
             let target = Array(("</" + name).unicodeScalars)
             var i = from
             while i + target.count <= s.count {
@@ -296,9 +360,9 @@ public enum MessageRenderer {
                     if after == s.count || StartTag.isSpace(s[after]) || s[after] == "/" || s[after] == ">" {
                         var k = after
                         while k < s.count, s[k] != ">" { k += 1 }
-                        let end = min(k + 1, s.count)
-                        found[name] = (i, end)
-                        return end
+                        let hit = (start: i, end: min(k + 1, s.count))
+                        found[name] = hit
+                        return hit
                     }
                 }
                 i += 1
@@ -315,7 +379,7 @@ public enum MessageRenderer {
     /// A URL value starting with `javascript:` or `vbscript:`, or
     /// `keel-blob:` anywhere (a style's `url()` too); also written with
     /// character references, CSS escapes or broken up by spaces.
-    static func runsOrLoadsBlobs(_ value: String) -> Bool {
+    static func runsOrLoadsBlobs(_ value: String, anywhere: Bool = false) -> Bool {
         var text = value
         if text.contains("&") {
             for (entity, plain) in ["&colon;": ":", "&tab;": "", "&newline;": ""] {
@@ -331,7 +395,10 @@ public enum MessageRenderer {
         }
         let squeezed = String(
             String.UnicodeScalarView(text.lowercased().unicodeScalars.filter { $0.value > 0x20 && !$0.properties.isWhitespace }))
-        return squeezed.hasPrefix("javascript:") || squeezed.hasPrefix("vbscript:") || squeezed.contains("\(blobScheme):")
+        let runs = anywhere
+            ? squeezed.contains("javascript:") || squeezed.contains("vbscript:")
+            : squeezed.hasPrefix("javascript:") || squeezed.hasPrefix("vbscript:")
+        return runs || squeezed.contains("\(blobScheme):")
     }
 
     /// Each match of `pattern` (case-insensitive) becomes the character its

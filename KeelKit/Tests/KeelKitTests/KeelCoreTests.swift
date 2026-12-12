@@ -130,6 +130,15 @@ struct MessageRendererTests {
             #"<a title=x" alt="y>z" onclick=alert(1) href="javascript:alert(1)">"#,
             #"<div style="background:url(keel\-blob://blob/X)">"#,
             #"<div style="background:url(\6b eel-blob://blob/X)">"#,
+            // Markup a browser does not read as tags, holding a value that
+            // crosses where it ends.
+            #"<!-- <a title="--><img src=x onerror=alert(1)>"> -->"#,
+            #"<style><a title="</style><img src=x onerror=alert(1)>"></style>"#,
+            #"<? x <a title='?><img src=x onerror=alert(1)>'>"#,
+            #"</x y="<a title='"><img src=x onerror=alert(1)>'>"#,
+            #"<ä title='<img src=x onerror=alert(1)>'>"#,
+            #"<svg><a><animate attributeName=href values="x;javascript:alert(1)"/></a></svg>"#,
+            #"<style>body{background:url(keel-blob://blob/OTHER)}</style>"#,
         ]
         for html in cases {
             let clean = MessageRenderer.sanitize(html).lowercased()
@@ -148,6 +157,13 @@ struct MessageRendererTests {
         #expect(MessageRenderer.sanitize(stray).contains("Sign up online, only once</td>"))
     }
 
+    /// Comments (Outlook's conditional ones too) and a `<style>` stay as written.
+    @Test func keepsCommentsAndStyles() {
+        let html = #"<!--[if mso]><v:rect fill="t"/><![endif]--><style>p > a { color: red }</style><p>ok</p>"#
+        #expect(MessageRenderer.sanitize(html) == html)
+        #expect(!MessageRenderer.sanitize(#"<title><a title="</title><iframe src=x></iframe>"></title>"#).contains("<iframe"))
+    }
+
     @Test func showsANestingTooDeepAsText() {
         let deep = String(repeating: "<scr", count: 12) + "<script></script>" + String(repeating: "ipt>", count: 12)
         let clean = MessageRenderer.sanitize(deep)
@@ -160,6 +176,7 @@ struct MessageRendererTests {
             String(repeating: "<a ", count: 50_000) + ">",
             String(repeating: "<meta ", count: 20_000) + ">",
             String(repeating: "<script>", count: 20_000),
+            String(repeating: "<a", count: 50_000) + " x>",
         ]
         for html in bodies {
             let start = Date()
