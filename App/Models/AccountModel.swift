@@ -110,9 +110,16 @@ final class AccountModel {
     /// connection stays up while any of them is.
     private var activeScenes: Set<UUID> = []
     private var isFlushingDrafts = false
-    /// Replaced credentials' clients a draft upload is still using: closed
-    /// when it is done.
+    /// Replaced credentials' clients a draft upload or a send may still be
+    /// using: closed once none is under way.
     private var retiringClients: [JMAPClient] = []
+
+    private func closeRetiredClientsIfIdle() {
+        guard !isFlushingDrafts, sending == 0 else { return }
+        let retiring = retiringClients
+        retiringClients = []
+        for client in retiring { Task { await client.close() } }
+    }
     /// Drafts were kept while a flush ran; it goes round once more.
     private var flushAgain = false
     private var announceAgain = false
@@ -297,14 +304,12 @@ final class AccountModel {
         pushTask?.cancel()
         pushTask = nil
         // The old credentials' client stops: nothing still under way on it
-        // refreshes or retries with them. A draft upload under way finishes
-        // on it first, or the old version it replaces would stay in Drafts.
+        // refreshes or retries with them. A draft upload or a send under way
+        // finishes on it first, tidying up included, or the old draft would
+        // stay in Drafts and a reply go without its mark.
         if let client = service?.client {
-            if isFlushingDrafts {
-                retiringClients.append(client)
-            } else {
-                Task { await client.close() }
-            }
+            retiringClients.append(client)
+            closeRetiredClientsIfIdle()
         }
         service = nil
         needsSignIn = false
@@ -927,7 +932,10 @@ final class AccountModel {
     ) async throws -> MailService.SendOutcome {
         guard let service else { throw NotConnected() }
         sending += 1
-        defer { sending -= 1 }
+        defer {
+            sending -= 1
+            closeRetiredClientsIfIdle()
+        }
         let replaced = serverDraftId(draftId, pending: pendingId)
         let outcome: MailService.SendOutcome
         do {
@@ -1005,9 +1013,7 @@ final class AccountModel {
         isFlushingDrafts = true
         defer {
             isFlushingDrafts = false
-            let retiring = retiringClients
-            retiringClients = []
-            for client in retiring { Task { await client.close() } }
+            closeRetiredClientsIfIdle()
         }
         var announce = announce
         var saved = false
