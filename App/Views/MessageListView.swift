@@ -777,7 +777,7 @@ private struct FilterBar: View {
             .fixedSize()
             .padding(.horizontal, 14)
             .frame(minHeight: 34)
-            .chipGlass(selected: isSelected, id: item.rawValue, in: glass)
+            .chipGlass(selected: isSelected, id: item.rawValue, in: glass, morphs: !reduceMotion)
             .padding(.vertical, 5)
             .contentShape(Rectangle())
         }

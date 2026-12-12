@@ -58,20 +58,25 @@ extension View {
     /// A filter chip: Liquid Glass, tinted with the accent while selected.
     /// The tinted glass carries one id across the row, so picking another
     /// chip moves that glass over to it (stretching through the ones
-    /// between) instead of switching colours in place.
+    /// between) instead of switching colours in place. Without `morphs`
+    /// (Reduce Motion) each chip keeps its own glass and only the tint
+    /// fades.
     @ViewBuilder
-    func chipGlass(selected: Bool, id: String, in namespace: Namespace.ID) -> some View {
+    func chipGlass(selected: Bool, id: String, in namespace: Namespace.ID, morphs: Bool) -> some View {
         if #available(iOS 26.0, *) {
             self.glassEffect(
                 selected ? .regular.tint(Color.accentColor.opacity(0.22)).interactive() : .regular.interactive(),
                 in: Capsule()
             )
-            .glassEffectID(selected ? "selected-chip" : id, in: namespace)
+            .glassEffectID(selected && morphs ? "selected-chip" : id, in: namespace)
         } else {
             self.background {
-                if selected {
+                if selected && morphs {
                     Capsule().fill(Color.keelAccentSoft)
                         .matchedGeometryEffect(id: "selected-chip", in: namespace)
+                } else if selected {
+                    Capsule().fill(Color.keelAccentSoft)
+                        .transition(.opacity)
                 } else {
                     Capsule().fill(.ultraThinMaterial)
                 }
