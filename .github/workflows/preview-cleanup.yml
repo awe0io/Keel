@@ -1,0 +1,26 @@
+name: Preview cleanup
+
+# A pull request's preview build (ios.yml, “🚀 预览包”) goes when the pull
+# request closes, merged or not: the next release carries what merged.
+on:
+  pull_request:
+    types: [closed]
+
+permissions:
+  contents: write
+
+jobs:
+  cleanup:
+    name: Delete the preview build
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: pr-${{ github.event.pull_request.number }}
+    steps:
+      - run: |
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes
+          else
+            echo "no preview build for this pull request"
+          fi

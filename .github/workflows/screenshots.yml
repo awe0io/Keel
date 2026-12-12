@@ -2,25 +2,11 @@ name: Screenshots
 
 # The UI tests against a throwaway Stalwart with the demo account, on an
 # iPhone and an iPad, light and dark: about 40 minutes of a macOS runner,
-# so not on every push. They run after a merge that changes the app, and by
-# hand for a branch before merging a change to the screens:
+# so only by hand, for a branch before merging a change to the screens:
 #
 #   gh workflow run screenshots.yml --ref <branch>
 #   gh run download <run id> -n screenshots -D <dir>
 on:
-  push:
-    branches: [main]
-    paths:
-      - "App/**"
-      - "KeelUITests/**"
-      # The app's mail code: rendering, the mailbox tree, JMAP.
-      - "KeelKit/Sources/**"
-      - "KeelKit/Package.swift"
-      - "project.yml"
-      - "scripts/demo-account.py"
-      - "scripts/dev-stalwart.sh"
-      - "scripts/screenshots.sh"
-      - ".github/workflows/screenshots.yml"
   workflow_dispatch:
 
 permissions:

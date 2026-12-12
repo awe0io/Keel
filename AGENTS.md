@@ -41,15 +41,18 @@
 - 本机可能跑着用户自己的线上 Stalwart。临时实例只用 18890 端口和自己的数据目录，别碰别的 Stalwart 进程和端口。
 - Swift 全在 GitHub Actions 的 macOS 上跑（`.github/workflows/ios.yml`），只有一个任务「Build and test」，每次推送只占一台 mac（mac 机器才是瓶颈，活本身几分钟）：
   - 先跑 `KeelKit` 的 `swift test`，CI 先用 `dev-stalwart.sh` 起一个真实 Stalwart，集成测试连它。
-  - 再用 XcodeGen 生成工程，PR 上给模拟器编译 App 和 UI 测试（`build-for-testing`，测试挂了也照样编译，一轮看全两边的错）；合到 main 后打 IPA。
-  - 截图单独一个工作流 `.github/workflows/screenshots.yml`：跑 `scripts/screenshots.sh`，起临时 Stalwart 和演示账号，在 iPhone、iPad 上各截一套浅色和深色，传成 artifact `screenshots`。一轮约 40 分钟，所以不在每次推送时跑：合到 main 且改到界面时自动跑，PR 要看就手动跑 `gh workflow run screenshots.yml --ref <分支>`。
+  - 再用 XcodeGen 生成工程，PR 上给模拟器编译 App 和 UI 测试（`build-for-testing`，测试挂了也照样编译，一轮看全两边的错）；发版时打 IPA。
+  - 先有一个 Linux 上的 Plan 任务决定这一轮干什么，没事干的那轮（晚上没有新改动、PR 上加了别的标签）不占 mac。
+- 预览包（借鉴 T3 Code）：PR 加上标签 `🚀 预览包`，iOS 工作流在编译测试之外再打一个免签 IPA，发成预发布 `pr-<编号>`（不算正式版、不占版本号），链接贴在 PR 的一条评论里；再推提交就换成新的，PR 关掉时 `preview-cleanup.yml` 删掉它。改了动效、手感这类截图看不出来的东西，给 PR 打上这个标签，把预览包链接发给用户试，用户说行了再合并。
+- `pr-size.yml` 按改动行数（不算文档）给 PR 打 `size/XS`…`size/XL` 标签。
+  - 截图单独一个工作流 `.github/workflows/screenshots.yml`：跑 `scripts/screenshots.sh`，起临时 Stalwart 和演示账号，在 iPhone、iPad 上各截一套浅色和深色，传成 artifact `screenshots`。一轮约 40 分钟，只手动跑（借鉴 T3 Code，合并后不再自动跑）：`gh workflow run screenshots.yml --ref <分支>`。
 - 改了界面就看截图再合并：改完、审查处理完后对分支手动跑一次截图（别每推一次跑一次），`gh run download <run id> -n screenshots -D <目录>`，用读图工具逐张看。界面相关的测试代码只在 `#if DEBUG` 里（`App/Support/UITestLaunch.swift`），发布版不带。
 - macOS runner 常排队：等 15 分钟没分到机器，GitHub 就把任务取消（一步没跑，注释里写 “not acquired by Runner”）。`.github/workflows/rerun-stranded.yml` 在 Linux 机器上盯着 iOS 和 Screenshots 两个工作流，碰到这种就自动重跑（`scripts/rerun-stranded.sh`，最多 6 次，同一分支上有更新一轮的就不重跑旧的，分支已删的也不跑，别的原因失败不管；main 上被卡的那轮若已不是 main 最新提交，就不重跑旧提交（它的发布会被 403 拒），改为在 main 上手动触发一轮，从最新提交构建并发布），不用手动。同一分支推了新提交，旧的那轮会被自动取消。
 
 ## 合并和发版
 
 - squash 合并。CI 绿、Codex 审查意见处理完就合，不用问用户；合并后删分支。
-- 合到 main 且改到 `App/`、`KeelWidget/`、`KeelKit/`、`project.yml`、`VERSION` 时自动打免签 IPA，发 GitHub Release。版本号是 `x.y.z`，每一位只有一位数（用户定的）：在最新一个 Release 上加一，9 往前一位进位（`1.0.9` 之后是 `1.1.0`）。`VERSION` 是起点（`1.0.0`），要跳版本就把它改大。`CFBundleVersion` 仍是 CI 运行编号。
-- 发版漏了（比如打包那轮没分到机器，后面合进来的又只改了 CI、文档，不触发打包）：`gh workflow run ios.yml --ref main`，从 main 最新提交打包发版。别去重跑旧提交那轮：main 之后改过工作流的话，GitHub 不让 CI 给落后的提交打标签，发版那步会 403。
+- 攒着发版（借鉴 T3 Code），不是每合一个发一版：每天日本时间 21:00 自动跑一轮，main 上 `App/`、`KeelWidget/`、`KeelKit/`、`project.yml`、`VERSION` 自上一个正式版以来有改动才打免签 IPA、发 GitHub Release；用户要马上出一版就手动 `gh workflow run ios.yml --ref main`。合并本身不再打包。
+- 版本号是 `x.y.z`，每一位只有一位数（用户定的）：在最新一个正式 Release 上加一，9 往前一位进位（`1.0.9` 之后是 `1.1.0`）；预览包 `pr-*` 不算。`VERSION` 是起点（`1.0.0`），要跳版本就把它改大。`CFBundleVersion` 仍是 CI 运行编号。
 - 免签 IPA 需要自签安装（AltStore / SideStore，或用自己的证书重签）。打包时用 ad-hoc 签名带上 App Group 权限（小组件靠它），AltStore / SideStore 从二进制里读到才会注册这个组；免费 Apple ID 每 7 天最多 10 个 App ID，App 加小组件占 2 个。
 - Release 一出来就把版本号和下载链接发给用户。
