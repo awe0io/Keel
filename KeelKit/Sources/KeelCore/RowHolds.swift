@@ -43,7 +43,22 @@ public struct RowHolds: Sendable {
     }
 
     /// What read `read` of a mailbox found, without the threads held out of
-    /// it. Holds no read can be older than are dropped.
+    /// it, leaving the holds as they are: for reads that run beside the
+    /// list's own (a filter's), which must not end a hold one of those
+    /// still needs.
+    public func filter(_ page: EmailPage, in mailboxId: String, read: Int) -> EmailPage {
+        guard let held = holds[mailboxId] else { return page }
+        var page = page
+        let before = page.emails.count
+        page.emails.removeAll { held[$0.threadId].map { read <= $0 } ?? false }
+        let removed = before - page.emails.count
+        if removed > 0 { page.total = page.total.map { max(0, $0 - removed) } }
+        return page
+    }
+
+    /// What read `read` of a mailbox found, without the threads held out of
+    /// it. Holds no read can be older than are dropped: the list's reads
+    /// run one at a time, so none older is still under way.
     public mutating func finish(_ page: EmailPage, in mailboxId: String, read: Int) -> EmailPage {
         var page = page
         if let held = holds[mailboxId] {

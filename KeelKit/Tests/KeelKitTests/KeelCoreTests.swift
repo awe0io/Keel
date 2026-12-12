@@ -1105,6 +1105,19 @@ struct MovingRowTests {
         #expect(holds.finish(rows, in: "archive", read: early).emails.count == 2)
     }
 
+    /// A filter's read beside the list's own does not end the hold the
+    /// list's older read still needs.
+    @Test func aFilterReadLeavesTheHoldsAlone() {
+        var holds = RowHolds()
+        let listRead = holds.beginRead()
+        holds.hold("t1", in: "in")
+        holds.settle("t1", in: "in")
+        let filterRead = holds.beginRead()
+        let rows = page([row("e1", thread: "t1")])
+        #expect(holds.filter(rows, in: "in", read: filterRead).emails.count == 1)
+        #expect(holds.finish(rows, in: "in", read: listRead).emails.isEmpty)
+    }
+
     @Test func aMoveStillUnderWayHoldsEveryRead() {
         var holds = RowHolds()
         holds.hold("t1", in: "in")

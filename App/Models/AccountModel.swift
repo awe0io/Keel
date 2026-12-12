@@ -494,7 +494,7 @@ final class AccountModel {
                 let page = try await service.emails(
                     receivedSince: date.addingTimeInterval(-60), position: position, limit: pageSize)
                 found += page.filter { email in
-                    addresses.contains { TempMail.isAddressed(email, to: $0) } && !pendingDestroyThreads.contains(email.threadId)
+                    addresses.contains { TempMail.isAddressed(email, to: $0) }
                         && !(trash.map { email.isIn($0) } ?? false)
                 }
                 if page.count < pageSize { break }
@@ -563,7 +563,7 @@ final class AccountModel {
             let read = holds.beginRead()
             do {
                 let found = try await service.emails(in: mailboxId, filter: filter, position: position, limit: limit)
-                return withoutPending(holds.finish(found, in: mailboxId, read: read), in: mailboxId)
+                return withoutPending(holds.filter(found, in: mailboxId, read: read), in: mailboxId)
             } catch let error where error.isCancellation {
                 throw error
             } catch JMAPError.unauthorized {
