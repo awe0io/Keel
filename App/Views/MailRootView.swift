@@ -39,7 +39,7 @@ struct MailRootView: View {
     @State private var compactColumn: NavigationSplitViewColumn = .sidebar
     @State private var composing: ComposeRequest?
     @State private var showsSettings = false
-    /// Sheets grow out of the toolbar buttons that open them.
+    /// The composer grows out of the bottom bar's button.
     @Namespace private var sheetZoom
     @Environment(\.sceneSession) private var sceneSession
     @State private var searchRequested = false
@@ -91,7 +91,6 @@ struct MailRootView: View {
         .sheet(isPresented: $showsSettings) {
             SettingsView(account: account)
                 .presentationSizing(.page)
-                .zoomed(from: "settings", in: sheetZoom)
         }
         .onChange(of: selectedMailbox) {
             // Not a message opened with it (from the widget).
@@ -345,7 +344,6 @@ struct MailboxListView: View {
     @Environment(AppModel.self) private var app
     @State private var reauthenticating = false
     @State private var addingAccount = false
-    @Environment(\.sheetZoom) private var sheetZoom
 
     var body: some View {
         let system = account.nodes.filter(\.isSystem)
@@ -406,14 +404,15 @@ struct MailboxListView: View {
             ToolbarItem(placement: .topBarLeading) {
                 accountMenu
             }
-            ToolbarItem(id: "settings", placement: .topBarTrailing) {
+            // A plain sheet, not a zoom out of the button: pulled down, it
+            // flew back up to the corner, against the hand (the user).
+            ToolbarItem(placement: .topBarTrailing) {
                 Button {
                     showsSettings = true
                 } label: {
                     Label("设置", systemImage: "gearshape")
                 }
             }
-            .zoomSource("settings", in: sheetZoom)
         }
         .overlay {
             if account.nodes.isEmpty && account.connectionError == nil && !account.needsSignIn {
