@@ -80,42 +80,37 @@ final class ScreenshotTests: XCTestCase {
         capture("3-settings", appearance)
     }
 
-    /// The tabs beside mail: the demo account's temporary address with the
-    /// code sent to it, then its lasting masked addresses.
+    /// Temporary addresses, from their row in the mailboxes: the row shows
+    /// the newest code itself; a tap opens the addresses in a sheet.
     private func addresses(_ appearance: String) {
         let app: XCUIApplication
         if isPad {
-            app = launch(appearance)
-        } else {
-            // iPhone: no tabs over a mailbox's list; back on the mailboxes, they return.
             app = launchToInbox(appearance)
-            let hiddenTab = tab(app, "临时邮箱")
-            XCTAssertFalse(hiddenTab.exists && hiddenTab.isHittable, "the tabs show over a mailbox's list")
-            app.navigationBars.buttons.element(boundBy: 0).tap()
-            wait(for: row(app, "收件箱"), "the mailboxes after going back", in: appearance)
-            settle()
+            showSidebar(app)
+        } else {
+            app = launch(appearance)
         }
-        let temporary = tab(app, "临时邮箱")
-        wait(for: temporary, "the tabs", in: appearance)
-        temporary.tap()
+        // The code sent to the demo address shows on the row, before
+        // anything is opened.
+        let entry = app.descendants(matching: .any).matching(identifier: "temp-mail-entry")
+            .matching(NSPredicate(format: "value CONTAINS %@", "482913")).firstMatch
+        wait(for: entry, "the temporary-mail row with its code", in: appearance)
+        XCTAssertFalse(app.tabBars.firstMatch.exists, "no tab bar")
+        settle()
+        capture("8-temp-entry", appearance)
+        entry.tap()
         // The list: each address with the newest code at the end of its row.
         // The row reads as one, the code in its value once the mail is in.
         let code = app.descendants(matching: .any).matching(identifier: "temp-mail-row")
             .matching(NSPredicate(format: "value CONTAINS %@", "482913")).firstMatch
         wait(for: code, "the temporary address with its code", in: appearance)
         settle()
-        capture("8-temp-mail", appearance)
+        capture("8a-temp-mail", appearance)
         // One address: the whole of it, its time left, the mail sent to it.
         code.tap()
         wait(for: app.staticTexts["temp-mail-address"], "the temporary address's page", in: appearance)
         settle()
         capture("8b-temp-address", appearance)
-        app.navigationBars.buttons.element(boundBy: 0).tap()
-        wait(for: code, "the temporary addresses after going back", in: appearance)
-        tab(app, "隐藏地址").tap()
-        wait(for: row(app, "论坛注册"), "the masked addresses", in: appearance)
-        settle()
-        capture("9-masked", appearance)
     }
 
     /// Welcome screen first, then one question at a time: the address (checked
@@ -220,12 +215,6 @@ final class ScreenshotTests: XCTestCase {
     private func row(_ app: XCUIApplication, _ text: String) -> XCUIElement {
         app.collectionViews.descendants(matching: .any)
             .matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
-    }
-
-    /// A tab: in the tab bar along the bottom on iPhone, at the top on iPad.
-    private func tab(_ app: XCUIApplication, _ name: String) -> XCUIElement {
-        let inBar = app.tabBars.buttons[name].firstMatch
-        return inBar.exists ? inBar : app.buttons[name].firstMatch
     }
 
     /// iPad: the sidebar button, unless the sidebar is already showing.

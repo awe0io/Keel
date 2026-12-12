@@ -90,9 +90,9 @@ struct ComposeView: View {
                     Divider().padding(.leading, 16)
                 }
                 if sendsFromHiddenAddress {
-                    // Stalwart sends a hidden address's mail with the
-                    // account's own address as envelope sender: say so.
-                    Text("发件人是隐藏地址，但服务器的退信地址（Return-Path）仍是你的主地址，对方看原始信头能看到。")
+                    // Stalwart sends a temporary (masked) address's mail
+                    // with the account's own address as envelope sender.
+                    Text("发件人是临时邮箱地址，但服务器的退信地址（Return-Path）仍是你的主地址，对方看原始信头能看到。")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)

@@ -26,7 +26,7 @@ struct RootView: View {
     var body: some View {
         Group {
             if let account = app.account {
-                AppTabsView(account: account)
+                AccountRootView(account: account)
                     .id(account.config.id)
             } else {
                 ZStack {

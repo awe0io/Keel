@@ -4,6 +4,14 @@ import SwiftUI
 
 // MARK: - Store
 
+/// A code that just came to a temporary address, shown at the top of the
+/// screen wherever the app is.
+struct ArrivedCode: Identifiable, Equatable {
+    let id = UUID()
+    let code: String
+    let address: String
+}
+
 /// The temporary addresses and the mail sent to them, shared by the list
 /// and each address's page, so both show the same thing as it arrives.
 @Observable @MainActor
@@ -20,6 +28,18 @@ final class TempMailStore {
     /// Bumped every 30 seconds and when an address expires, for the rows'
     /// time left.
     private(set) var tick = 0
+    /// The newest code to arrive since the app opened, until it is copied,
+    /// dismissed or the addresses are opened.
+    private(set) var arrived: ArrivedCode?
+    /// The addresses are on screen: a code that comes is seen there, and
+    /// is no news once they close.
+    var isShowingAddresses = false
+    /// When the newest mail announced (or seen in the open addresses) came:
+    /// an older one found later, say in its whole text, doesn't replace it.
+    private var announcedUpTo = Date.distantPast
+    /// Mail new since an earlier look whose whole text is still to be read
+    /// for a code: still news when a failed read is tried again.
+    private var pendingNews: Set<String> = []
 
     /// Codes found in the whole text of mails whose preview had none.
     private var bodyCodes: [String: String] = [:]
@@ -140,11 +160,38 @@ final class TempMailStore {
             let known = Set(found.map(\.id))
             merged = (found + mails.filter { !known.contains($0.id) }).sorted { $0.receivedAt > $1.receivedAt }
         }
-        let isNews = !fetchedFor.isEmpty && merged.contains { !before.contains($0.id) && code(in: $0) != nil }
+        // New since the last look, not the first look's backlog.
+        let fresh = fetchedFor.isEmpty ? [] : Set(merged.map(\.id)).subtracting(before)
         withAnimation(Motion.standard) { mails = merged }
         fetchedFor = emails
-        if isNews { Feedback.success() }
+        if let news = merged.first(where: { fresh.contains($0.id) && code(in: $0) != nil }) {
+            announce(news)
+        }
+        pendingNews = pendingNews.union(fresh).intersection(merged.map(\.id))
         await findCodesInBodies()
+    }
+
+    /// Says a code came: a tap, the banner, and VoiceOver.
+    private func announce(_ mail: Email) {
+        // A code goes stale in minutes: an old one turning up (an address
+        // first seen here, made on another device) is not news.
+        guard mail.receivedAt > Date().addingTimeInterval(-600), mail.receivedAt > announcedUpTo,
+            let code = code(in: mail)
+        else { return }
+        announcedUpTo = mail.receivedAt
+        Feedback.success()
+        // Open, the list shows it already.
+        if isShowingAddresses {
+            arrived = nil
+            return
+        }
+        let address = (addresses ?? []).first { TempMail.isAddressed(mail, to: $0.email) }?.email ?? ""
+        arrived = ArrivedCode(code: code, address: address)
+        AccessibilityNotification.Announcement("收到验证码 \(code)").post()
+    }
+
+    func dismissArrived(_ which: ArrivedCode? = nil) {
+        if which == nil || arrived?.id == which?.id { arrived = nil }
     }
 
     /// A code past the 256 characters of the preview: read the whole text
@@ -169,8 +216,10 @@ final class TempMailStore {
                 continue
             }
             bodyChecked.insert(mail.id)
+            let isNews = pendingNews.remove(mail.id) != nil
             if let code {
                 withAnimation(Motion.standard) { bodyCodes[mail.id] = code }
+                if isNews { announce(mail) }
             }
         }
     }
@@ -264,22 +313,176 @@ final class TempMailStore {
 // MARK: - List
 
 /// The "+" makes a random address and copies it; each row is one address
-/// with its time left and the newest code sent to it.
+/// with its time left and the newest code sent to it. Shown in a sheet
+/// from the mailboxes.
 struct TempMailView: View {
     let account: AccountModel
-    /// Made by the tabs, which keep it going (see `AppTabsView`).
+    /// Kept going by `AccountRootView`, sheet open or not.
     let store: TempMailStore
-    /// The address's page (and a message over it) pushed on the list.
-    @State private var path = NavigationPath()
 
     var body: some View {
-        NavigationStack(path: $path) {
+        NavigationStack {
             ManagementGate(account: account, feature: "临时邮箱", systemImage: "timer") { _ in
                 TempMailList(store: store)
             }
             .navigationTitle("临时邮箱")
+            .navigationBarTitleDisplayMode(.inline)
         }
-        .hidesTabBarWhenCompact(pushed: !path.isEmpty)
+    }
+}
+
+// MARK: - In the mailboxes
+
+/// "临时邮箱" in the mailboxes. Says how the newest address is doing: its
+/// time left, or the code sent to it, copied with a tap without opening
+/// anything. A tap on the row opens the addresses; a long press makes one
+/// and copies it, still without opening anything.
+struct TempMailEntryRow: View {
+    let account: AccountModel
+    let store: TempMailStore
+    let open: () -> Void
+    @AppStorage(TempLifetime.storageKey) private var minutes = TempLifetime.standard.rawValue
+
+    private var lifetime: TempLifetime { TempLifetime(rawValue: minutes) ?? .standard }
+
+    var body: some View {
+        let _ = store.tick
+        let newest = store.live.first
+        let code = newest.flatMap { store.latestCode(for: $0) }
+        Button(action: open) {
+            HStack(spacing: 12) {
+                Label("临时邮箱", systemImage: "timer")
+                    .foregroundStyle(Color.primary)
+                Spacer(minLength: 0)
+                trailing(newest: newest, code: code)
+            }
+            .contentShape(Rectangle())
+        }
+        .accessibilityIdentifier("temp-mail-entry")
+        .accessibilityValue(summary(newest: newest, code: code))
+        .contextMenu {
+            if account.features.management {
+                Button {
+                    make()
+                } label: {
+                    Label("生成临时邮箱 · \(lifetime.title)", systemImage: "plus")
+                }
+                .disabled(store.isMaking)
+            }
+            if let newest {
+                Button {
+                    store.copy(newest.email)
+                } label: {
+                    Label("拷贝 \(newest.email)", systemImage: "doc.on.doc")
+                }
+            }
+            if let code {
+                Button {
+                    store.copy(code, isCode: true)
+                } label: {
+                    Label("拷贝验证码 \(code)", systemImage: "number")
+                }
+            }
+        }
+        .accessibilityAction(named: "生成临时邮箱并拷贝") { make() }
+        .accessibilityAction(named: code.map { "拷贝验证码 \($0)" } ?? "拷贝验证码") {
+            if let code { store.copy(code, isCode: true) }
+        }
+    }
+
+    @ViewBuilder
+    private func trailing(newest: MaskedEmail?, code: String?) -> some View {
+        if store.isMaking {
+            ProgressView()
+        } else if let newest, store.copied == newest.email {
+            Text("地址已拷贝")
+                .font(.subheadline)
+                .foregroundStyle(Color.accentColor)
+        } else if let code {
+            CodeChip(store: store, code: code)
+                .accessibilityHidden(true)
+        } else if let expiresAt = newest?.expiresAt {
+            let left = expiresAt.timeIntervalSinceNow
+            Text(left < 60 ? "不到 1 分钟" : MaskedText.remaining(until: expiresAt))
+                .font(.subheadline)
+                .monospacedDigit()
+                .foregroundStyle(left < 120 ? Color.orange : Color.secondary)
+        }
+    }
+
+    private func summary(newest: MaskedEmail?, code: String?) -> String {
+        guard let newest, let expiresAt = newest.expiresAt else { return "" }
+        let left = MaskedText.remaining(until: expiresAt)
+        return code.map { "\(left)，验证码 \($0)" } ?? left
+    }
+
+    private func make() {
+        guard account.features.management else { return open() }
+        Task {
+            await store.make(lasting: lifetime)
+            // Nothing on screen shows the store's error: say it here.
+            if let error = store.error { account.toast = Toast(message: error) }
+        }
+    }
+}
+
+/// A code just sent to a temporary address, at the top of the screen:
+/// a tap copies it, a swipe up puts it away.
+struct CodeBanner: View {
+    let store: TempMailStore
+    let arrived: ArrivedCode
+
+    var body: some View {
+        let copied = store.copied == arrived.code
+        HStack(spacing: 12) {
+            Image(systemName: copied ? "checkmark.circle.fill" : "timer")
+                .foregroundStyle(Color.accentColor)
+                .contentTransition(.symbolEffect(.replace))
+            VStack(alignment: .leading, spacing: 2) {
+                Text("验证码 \(arrived.code)")
+                    .font(.body.weight(.semibold))
+                    .monospacedDigit()
+                Text(copied ? "已拷贝" : "\(name) · 轻点拷贝")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 12)
+        .floatingGlass(in: Capsule())
+        .padding(.horizontal, 16)
+        .contentShape(Capsule())
+        .onTapGesture {
+            store.copy(arrived.code, isCode: true)
+            Task {
+                try? await Task.sleep(for: .seconds(1.2))
+                withAnimation(Motion.standard) { store.dismissArrived(arrived) }
+            }
+        }
+        .gesture(
+            DragGesture(minimumDistance: 12).onEnded { drag in
+                if drag.translation.height < 0 {
+                    withAnimation(Motion.standard) { store.dismissArrived(arrived) }
+                }
+            }
+        )
+        // Long enough to switch apps and come back for it.
+        .task(id: arrived.id) {
+            try? await Task.sleep(for: .seconds(30))
+            withAnimation(Motion.standard) { store.dismissArrived(arrived) }
+        }
+        .transition(.move(edge: .top).combined(with: .opacity))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("验证码 \(arrived.code)，发到 \(name)")
+        .accessibilityAddTraits(.isButton)
+        .accessibilityHint("轻点拷贝")
+        .accessibilityAction { store.copy(arrived.code, isCode: true) }
+    }
+
+    /// The address's name, before the dot the server adds.
+    private var name: String {
+        String(arrived.address.prefix { $0 != "." && $0 != "@" })
     }
 }
 
@@ -478,7 +681,7 @@ private struct TempAddressRow: View {
 }
 
 /// The code at the end of a row: a small tinted capsule, tap to copy.
-private struct CodeChip: View {
+struct CodeChip: View {
     let store: TempMailStore
     let code: String
 

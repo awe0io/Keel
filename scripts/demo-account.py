@@ -346,13 +346,11 @@ def seed_mail():
 
 
 def seed_masked(account, me, inbox):
-    """Two lasting masked addresses, and a temporary one (a day, so it
-    outlasts a screenshot run) with a sign-up code sent to it."""
+    """A temporary address (a day, so it outlasts a screenshot run) with a
+    sign-up code sent to it."""
     using = ("urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail", "urn:stalwart:jmap")
     expires = (datetime.now(timezone.utc) + timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
     created = jmap([["x:MaskedEmail/set", {"accountId": account, "create": {
-        "forum": {"description": "论坛注册", "emailPrefix": "forum"},
-        "shop": {"description": "网购", "emailPrefix": "shop"},
         "temp": {"description": "临时邮箱", "emailPrefix": "calm_otter27", "expiresAt": expires},
     }}, "c"]], me, using)[0]["created"]
     temp = created["temp"]["email"]
@@ -365,7 +363,7 @@ def seed_masked(account, me, inbox):
     jmap([["Email/import", {"accountId": account, "emails": {"code": {
         "blobId": json.loads(raw)["blobId"], "mailboxIds": {inbox: True}, "keywords": {},
     }}}, "i"]], me)
-    print(f"Made masked addresses for {EMAIL}; the temporary one is {temp}.")
+    print(f"Made a temporary address for {EMAIL}: {temp}.")
 
 
 def main():
