@@ -183,17 +183,23 @@ struct MessageRendererTests {
             #expect(clean.range(of: #"<[a-z][^>]*(onerror|javascript:)"#, options: .regularExpression) == nil, "\(html)")
             #expect(!clean.contains("<iframe") && !clean.contains("<plaintext"), "\(html)")
         }
-        // Text in a title still reads as written.
-        #expect(MessageRenderer.sanitize("<title>a < b</title>") == "<title>a &lt; b</title>")
+        // Text in a title reads as written: as is in HTML, escaped in SVG.
+        #expect(MessageRenderer.sanitize("<title>a < b</title>") == "<title>a < b</title>")
+        #expect(MessageRenderer.sanitize("<svg><title>a < b</title></svg>") == "<svg><title>a &lt; b</title></svg>")
+        // A closed SVG title hides nothing after it.
+        let closed = #"<svg><title/><circle r="10"/></svg><p>Visible message</p>"#
+        #expect(MessageRenderer.sanitize(closed) == closed)
     }
 
     /// A highlighter's style sheet naming the language stays.
     @Test func keepsAStyleThatOnlyNamesJavaScript() {
         let css = "<style>.language-javascript:before { content: \"JS\" } /* JavaScript: */</style>"
         #expect(MessageRenderer.sanitize(css) == css)
-        // The old comment wrapper stays, or the first rule would be lost.
+        // The old comment wrapper and a range query stay, or rules would be lost.
         let wrapped = "<style><!-- .notice { color: red } --></style>"
         #expect(MessageRenderer.sanitize(wrapped) == wrapped)
+        let range = "<style>@media (width < 600px) { p { color: red } }</style>"
+        #expect(MessageRenderer.sanitize(range) == range)
     }
 
     @Test func showsANestingTooDeepAsText() {
@@ -261,15 +267,16 @@ struct MessageRendererTests {
         ]
         email.bodyValues = [
             "1": EmailBodyValue(
-                value: #"<img src="cid:logo%40example.com"><img src=cid:img1/><img src="cid:a&amp;b"><img src="cid:inline@x">"#)
+                value: #"<img src="cid:logo%40example.com"><img src=cid:img1/><img src="cid:a&amp;b"><img src="cid:inline@x"><img src="cid:it's@x">"#)
         ]
         email.attachments = [
             EmailBodyPart(partId: "3", blobId: "BL", type: "image/png", cid: "<logo@example.com>"),
             EmailBodyPart(partId: "4", blobId: "B1", type: "image/png", cid: "img1"),
             EmailBodyPart(partId: "5", blobId: "BA", type: "image/png", cid: "a&b"),
+            EmailBodyPart(partId: "6", blobId: "BQ", type: "image/png", cid: "it's@x"),
         ]
         let rendered = MessageRenderer.render(email, allowRemoteContent: false)
-        for blob in ["BL", "B1", "BA", "BI"] {
+        for blob in ["BL", "B1", "BA", "BI", "BQ"] {
             #expect(rendered.html.components(separatedBy: "keel-blob://blob/\(blob)?").count == 2, "\(blob)")
         }
         #expect(!rendered.html.lowercased().contains("cid:"))

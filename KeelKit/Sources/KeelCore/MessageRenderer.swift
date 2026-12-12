@@ -96,8 +96,11 @@ public enum MessageRenderer {
         return cid.isEmpty ? nil : cid
     }
 
+    /// In a double-quoted value up to its quote (a "'" is part of it), in a
+    /// single-quoted one likewise, elsewhere up to a quote, space or bracket.
     private static let cidReference = try! NSRegularExpression(
-        pattern: #"cid:(<[^<>\s"']+>|[^\s"'<>(),]+)"#, options: .caseInsensitive)
+        pattern: #"(?<=")cid:(<[^<>"]+>|[^"<>\s]+)|(?<=')cid:(<[^<>']+>|[^'<>\s]+)|cid:(<[^<>\s"']+>|[^\s"'<>(),]+)"#,
+        options: .caseInsensitive)
 
     /// Each `cid:` naming one of `urls` becomes its URL, read whole (so
     /// cid:img1 is not the start of cid:img10), with "&amp;" and
@@ -111,7 +114,8 @@ public enum MessageRenderer {
         var found = Set<String>()
         var last = 0
         for match in cidReference.matches(in: html, range: NSRange(location: 0, length: source.length)) {
-            let token = source.substring(with: match.range(at: 1))
+            guard let group = (1...3).map({ match.range(at: $0) }).first(where: { $0.location != NSNotFound }) else { continue }
+            let token = source.substring(with: group)
             // No Content-ID runs this long: left as written, so a body of
             // "cid:&a&a&a…" costs no more than reading it.
             guard token.utf16.count <= 256 else { continue }
@@ -130,7 +134,7 @@ public enum MessageRenderer {
                 guard let key = cidKey(decoded.removingPercentEncoding ?? decoded), let url = urls[key] else { continue }
                 result += source.substring(with: NSRange(location: last, length: match.range.location - last))
                 result += url
-                last = match.range(at: 1).location + candidate.through.utf16.count
+                last = group.location + candidate.through.utf16.count
                 found.insert(key)
                 break
             }
@@ -191,9 +195,10 @@ public enum MessageRenderer {
         "script", "iframe", "frame", "frameset", "object", "embed", "applet",
     ]
     /// Elements a browser reads as text up to their end tag, but only in
-    /// HTML: inside `<svg>` or `<math>` what they hold is markup. So their
-    /// text is kept with no "<" left in it, which reads the same as text in
-    /// HTML and can't open a tag in SVG.
+    /// HTML: inside `<svg>` or `<math>` what they hold is markup. In mail
+    /// with neither their text is kept as written; once one has opened, with
+    /// no "<" left in it, which reads the same as text in HTML and can't open
+    /// a tag in SVG.
     private static let rawText: Set<String> = ["style", "title", "textarea"]
     /// The same in HTML, but rare in mail: the tag goes and what it holds is
     /// cleaned as markup.
@@ -210,6 +215,10 @@ public enum MessageRenderer {
         let n = s.count
         var out = String.UnicodeScalarView()
         var closers = Closers(s)
+        // An `<svg>` or `<math>` has opened: from here on where the browser
+        // reads HTML and where SVG isn't followed, so raw text is made safe
+        // for both.
+        var foreign = false
         var i = 0
         while i < n {
             guard s[i] == "<", i + 1 < n else {
@@ -269,16 +278,25 @@ public enum MessageRenderer {
                 i = tag.end
                 continue
             }
+            if name == "svg" || name == "math" { foreign = true }
             out.append(contentsOf: cleaned(tag, in: s).unicodeScalars)
             i = tag.end
-            if rawText.contains(name) {
-                // Its text up to its end tag, "<" written another way (a CSS
-                // escape in a style); a style that runs script or names the
-                // app's blob URLs loses it.
+            // "<title/>" in SVG is closed already; in HTML it is not, and
+            // what follows, read here as markup, is only cleaned the more.
+            let selfClosing = tag.end >= 2 && s[tag.end - 2] == "/"
+                && (tag.attributes.last?.raw.upperBound ?? 0) < tag.end - 1
+            if rawText.contains(name), !(foreign && selfClosing) {
+                // Its text up to its end tag; after an `<svg>` or `<math>`
+                // with "<" written another way (a CSS escape in a style). A
+                // style that runs script or names the app's blob URLs loses it.
                 let closer = closers.find(name, from: i)
                 let stop = closer?.start ?? n
                 let content = String(String.UnicodeScalarView(s[i..<stop]))
-                if name != "style" || !styleRunsOrLoadsBlobs(content) {
+                if name == "style" && styleRunsOrLoadsBlobs(content) {
+                    // Dropped.
+                } else if !foreign {
+                    out.append(contentsOf: s[i..<stop])
+                } else {
                     let lessThan = name == "style" ? "\\3c " : "&lt;"
                     for k in i..<stop {
                         // A style's "<!--", the old wrapper CSS skips: in
