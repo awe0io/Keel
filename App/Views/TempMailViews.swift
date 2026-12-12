@@ -87,15 +87,14 @@ final class TempMailStore {
             account.noteHiddenAddresses(all)
             // Expired over an hour ago: nothing will arrive, and each one
             // counts against the server's limit. Only Keel's own.
-            let stale = (try? await service.clearExpiredTemporaryAddresses(
-                among: all, before: Date().addingTimeInterval(-3600))) ?? []
-            // Their mail goes to the trash with them.
-            let cleared = all.filter { stale.contains($0.id) }
-            if let since = cleared.compactMap(\.createdAt).min(),
-                let theirs = try? await account.emails(to: cleared.map(\.email), since: since)
-            {
-                await account.trashMail(theirs)
-            }
+            // Their mail goes to the trash first: once an address is gone
+            // nothing finds its mail again, so it waits for the next look
+            // when that fails.
+            let cutoff = Date().addingTimeInterval(-3600)
+            let due = all.filter { TempMail.isOurs($0) && ($0.expiresAt ?? cutoff) < cutoff }
+            var tidied: [MaskedEmail] = []
+            if !due.isEmpty, (try? await trashMail(of: due)) != nil { tidied = due }
+            let stale = (try? await service.clearExpiredTemporaryAddresses(among: tidied, before: cutoff)) ?? []
             // Switched off elsewhere: it takes no mail, so it is not offered.
             let fetched = all.filter {
                 TempMail.isOurs($0) && $0.enable && !stale.contains($0.id) && !discarded.contains($0.id)
@@ -220,9 +219,11 @@ final class TempMailStore {
         }
         Task {
             do {
+                // Its mail goes to the trash first, all of it, not only
+                // what this list has fetched: once it is gone nothing finds
+                // that mail again.
+                try await trashMail(of: [address])
                 try await service.destroyMaskedEmail(address.id)
-                // Its mail goes to the trash with it.
-                await account.trashMail(mails(for: address))
                 await loadMail(full: true)
             } catch {
                 // Still there: show it again, and why.
@@ -232,6 +233,14 @@ final class TempMailStore {
                 self.error = MaskedText.message(for: error)
             }
         }
+    }
+
+    /// All the mail sent to these addresses, to the trash.
+    private func trashMail(of addresses: [MaskedEmail]) async throws {
+        let since = addresses.map { $0.createdAt ?? ($0.expiresAt ?? Date()).addingTimeInterval(-86_400) }.min()
+        guard let since else { return }
+        let theirs = try await account.emails(to: addresses.map(\.email), since: since)
+        try await account.trashMail(theirs)
     }
 
     func copy(_ text: String, isCode: Bool = false) {

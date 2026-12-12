@@ -533,12 +533,14 @@ final class AccountModel {
 
     /// The mail of temporary addresses that are gone goes to the trash
     /// with them.
-    func trashMail(_ emails: [Email]) async {
-        guard let service, !emails.isEmpty else { return }
+    func trashMail(_ emails: [Email]) async throws {
+        guard !emails.isEmpty else { return }
+        guard let service, !needsSignIn else { throw NotConnected() }
         do {
             _ = try await service.trash(emails.map(\.id), from: nil)
         } catch {
             noteFailure(error)
+            throw error
         }
     }
 
