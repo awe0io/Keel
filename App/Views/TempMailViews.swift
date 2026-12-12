@@ -39,7 +39,7 @@ final class TempMailStore {
     private var announcedUpTo = Date.distantPast
     /// Mail new since an earlier look whose whole text is still to be read
     /// for a code: still news when a failed read is tried again.
-    private var unread: Set<String> = []
+    private var pendingNews: Set<String> = []
 
     /// Codes found in the whole text of mails whose preview had none.
     private var bodyCodes: [String: String] = [:]
@@ -167,7 +167,7 @@ final class TempMailStore {
         if let news = merged.first(where: { fresh.contains($0.id) && code(in: $0) != nil }) {
             announce(news)
         }
-        unread = unread.union(fresh).intersection(merged.map(\.id))
+        pendingNews = pendingNews.union(fresh).intersection(merged.map(\.id))
         await findCodesInBodies()
     }
 
@@ -216,7 +216,7 @@ final class TempMailStore {
                 continue
             }
             bodyChecked.insert(mail.id)
-            let isNews = unread.remove(mail.id) != nil
+            let isNews = pendingNews.remove(mail.id) != nil
             if let code {
                 withAnimation(Motion.standard) { bodyCodes[mail.id] = code }
                 if isNews { announce(mail) }
