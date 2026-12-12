@@ -191,6 +191,9 @@ struct MessageRendererTests {
     @Test func keepsAStyleThatOnlyNamesJavaScript() {
         let css = "<style>.language-javascript:before { content: \"JS\" } /* JavaScript: */</style>"
         #expect(MessageRenderer.sanitize(css) == css)
+        // The old comment wrapper stays, or the first rule would be lost.
+        let wrapped = "<style><!-- .notice { color: red } --></style>"
+        #expect(MessageRenderer.sanitize(wrapped) == wrapped)
     }
 
     @Test func showsANestingTooDeepAsText() {
@@ -271,6 +274,12 @@ struct MessageRendererTests {
         }
         #expect(!rendered.html.lowercased().contains("cid:"))
         #expect(rendered.attachments.isEmpty)
+
+        // A long run of "&" after "cid:" stays quick.
+        email.bodyValues = ["1": EmailBodyValue(value: "<img src=\"cid:" + String(repeating: "&a", count: 200_000) + "\">")]
+        let start = Date()
+        _ = MessageRenderer.render(email, allowRemoteContent: false)
+        #expect(Date().timeIntervalSince(start) < 3)
     }
 
     @Test func roundTripsBlobURLs() throws {

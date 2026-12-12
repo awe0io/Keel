@@ -112,6 +112,9 @@ public enum MessageRenderer {
         var last = 0
         for match in cidReference.matches(in: html, range: NSRange(location: 0, length: source.length)) {
             let token = source.substring(with: match.range(at: 1))
+            // No Content-ID runs this long: left as written, so a body of
+            // "cid:&a&a&a…" costs no more than reading it.
+            guard token.utf16.count <= 256 else { continue }
             // Longest first: the whole token, then cut before each "&" (an
             // entity after it); and each without a closing "/", which goes
             // with it.
@@ -277,8 +280,16 @@ public enum MessageRenderer {
                 let content = String(String.UnicodeScalarView(s[i..<stop]))
                 if name != "style" || !styleRunsOrLoadsBlobs(content) {
                     let lessThan = name == "style" ? "\\3c " : "&lt;"
-                    for c in s[i..<stop] {
-                        if c == "<" { out.append(contentsOf: lessThan.unicodeScalars) } else { out.append(c) }
+                    for k in i..<stop {
+                        // A style's "<!--", the old wrapper CSS skips: in
+                        // SVG it only opens a comment, as harmless.
+                        let wrapper = name == "style" && k + 3 < stop
+                            && s[k + 1] == "!" && s[k + 2] == "-" && s[k + 3] == "-"
+                        if s[k] == "<" && !wrapper {
+                            out.append(contentsOf: lessThan.unicodeScalars)
+                        } else {
+                            out.append(s[k])
+                        }
                     }
                 }
                 i = stop
