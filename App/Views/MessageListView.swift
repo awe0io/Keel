@@ -532,6 +532,17 @@ struct MessageListView: View {
             filtered = current
         }
 
+        // Shown while the filter loads: same treatment, but a row that no
+        // longer matches stays until the server answer replaces them, so
+        // marking an opened unread message read does not close it.
+        if var cached = cachedMatches {
+            cached.removeAll { removedThreads.contains($0.threadId) }
+            for index in cached.indices {
+                syncKeywords(&cached[index])
+            }
+            cachedMatches = cached
+        }
+
         if var pinned = pinnedRow {
             if removedThreads.contains(pinned.threadId) {
                 pinnedRow = nil
@@ -648,6 +659,12 @@ struct MessageListView: View {
             }
             filtered = current
         }
+        if var cached = cachedMatches {
+            for index in cached.indices where cached[index].threadId == threadId {
+                change(&cached[index])
+            }
+            cachedMatches = cached
+        }
         if var pinned = pinnedRow, pinned.threadId == threadId {
             change(&pinned)
             pinnedRow = pinned
@@ -682,13 +699,16 @@ struct MessageListView: View {
             }
             return
         }
-        if filter != .all, var current = filtered {
+        if filter != .all, filtered != nil || cachedMatches != nil {
             if pinnedRow?.threadId == email.threadId { pinnedRow = nil }
-            let before = current.emails.count
-            current.emails.removeAll { $0.threadId == email.threadId }
-            let dropped = before - current.emails.count
-            if dropped > 0 { current.total = current.total.map { max(0, $0 - dropped) } }
-            filtered = current
+            cachedMatches?.removeAll { $0.threadId == email.threadId }
+            if var current = filtered {
+                let before = current.emails.count
+                current.emails.removeAll { $0.threadId == email.threadId }
+                let dropped = before - current.emails.count
+                if dropped > 0 { current.total = current.total.map { max(0, $0 - dropped) } }
+                filtered = current
+            }
             guard let action else { return }
             Task {
                 await action.value
