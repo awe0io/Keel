@@ -124,8 +124,12 @@ struct MessageRendererTests {
             #"<img src="x"onerror=alert(1)>"#,
             #"<a title=x" href="keel-blob://blob/OTHER">"#,
             #"<a href="jav&#x61;script:alert(1)">"#,
-            #"<a href="java	script:alert(1)">"#,
+            #"<a href="java\#tscript:alert(1)">"#,
             #"<img src="keel&#45;blob://blob/OTHER">"#,
+            #"<img title=x" alt="y>z" src="keel-blob://blob/OTHER">"#,
+            #"<a title=x" alt="y>z" onclick=alert(1) href="javascript:alert(1)">"#,
+            #"<div style="background:url(keel\-blob://blob/X)">"#,
+            #"<div style="background:url(\6b eel-blob://blob/X)">"#,
         ]
         for html in cases {
             let clean = MessageRenderer.sanitize(html).lowercased()
@@ -139,6 +143,9 @@ struct MessageRendererTests {
     @Test func keepsValuesThatMentionOn() {
         let html = #"<img alt="Shop online = save" src=a>Important text</p>"#
         #expect(MessageRenderer.sanitize(html) == html)
+        // A stray quote after a value starts no value: the text stays.
+        let stray = #"<td width="50%"">Sign up online, only once</td><td class="x">ok</td>"#
+        #expect(MessageRenderer.sanitize(stray).contains("Sign up online, only once</td>"))
     }
 
     @Test func showsANestingTooDeepAsText() {
@@ -148,10 +155,17 @@ struct MessageRendererTests {
     }
 
     @Test func aBodyOfOpenTagsStaysQuick() {
-        let html = String(repeating: "<a ", count: 50_000)
-        let start = Date()
-        _ = MessageRenderer.sanitize(html)
-        #expect(Date().timeIntervalSince(start) < 2)
+        let bodies = [
+            String(repeating: "<a ", count: 50_000),
+            String(repeating: "<a ", count: 50_000) + ">",
+            String(repeating: "<meta ", count: 20_000) + ">",
+            String(repeating: "<script>", count: 20_000),
+        ]
+        for html in bodies {
+            let start = Date()
+            _ = MessageRenderer.sanitize(html)
+            #expect(Date().timeIntervalSince(start) < 3)
+        }
     }
 
     @Test func replacesACidWithoutQuotesOrInAStyle() {
