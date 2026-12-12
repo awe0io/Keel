@@ -11,6 +11,8 @@ struct ComposeRequest: Identifiable {
     var draftId: String?
     /// The device copy this continues (a draft that never reached the server).
     var pendingId: UUID?
+    /// The toolbar button it zooms out of, when it has one.
+    var zoomSource: String?
 }
 
 /// The email in the reader and the mailbox its actions apply to: for a
@@ -37,6 +39,8 @@ struct MailRootView: View {
     @State private var compactColumn: NavigationSplitViewColumn = .sidebar
     @State private var composing: ComposeRequest?
     @State private var showsSettings = false
+    /// The composer grows out of the bottom bar's button.
+    @Namespace private var sheetZoom
     @Environment(\.sceneSession) private var sceneSession
     @State private var searchRequested = false
     /// A message from the widget the list must not hide (search, filter).
@@ -79,8 +83,10 @@ struct MailRootView: View {
                 EmptyState(title: "没有选中邮件", systemImage: "envelope")
             }
         }
+        .environment(\.sheetZoom, sheetZoom)
         .sheet(item: $composing) { request in
             ComposeView(account: account, request: request)
+                .zoomed(from: request.zoomSource, in: sheetZoom)
         }
         .sheet(isPresented: $showsSettings) {
             SettingsView(account: account)
@@ -398,6 +404,8 @@ struct MailboxListView: View {
             ToolbarItem(placement: .topBarLeading) {
                 accountMenu
             }
+            // A plain sheet, not a zoom out of the button: pulled down, it
+            // flew back up to the corner, against the hand (the user).
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
                     showsSettings = true

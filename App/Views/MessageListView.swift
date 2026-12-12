@@ -17,6 +17,7 @@ struct MessageListView: View {
     let compose: (ComposeRequest) -> Void
 
     @Environment(NetworkMonitor.self) private var network
+    @Environment(\.sheetZoom) private var sheetZoom
 
     @State private var query = ""
     @State private var results: EmailPage?
@@ -39,6 +40,9 @@ struct MessageListView: View {
     /// server totals and pagination offsets stay exact.
     @State private var pinnedRow: Email?
     @State private var isFiltering = false
+    /// While a filter's first page loads: what the mailbox already on the
+    /// device has that matches, shown at once instead of a spinner.
+    @State private var cachedMatches: [Email]?
     @State private var isFilteringMore = false
     @State private var filterGeneration = 0
 
@@ -48,7 +52,7 @@ struct MessageListView: View {
     private var rows: [Email] {
         if let results { return results.emails }
         guard filter != .all else { return account.page(mailboxId)?.emails ?? [] }
-        var list = filtered?.emails ?? []
+        var list = filtered?.emails ?? cachedMatches ?? []
         if let pinned = pinnedRow, !list.contains(where: { $0.id == pinned.id }) {
             if let sameThread = list.firstIndex(where: { $0.threadId == pinned.threadId }) {
                 list[sameThread] = pinned
@@ -90,7 +94,6 @@ struct MessageListView: View {
     private var chrome: some View {
         list
             .listStyle(.plain)
-            .overlay { emptyState }
             .navigationTitle(mailbox.map(MailboxTree.title(for:)) ?? "")
             .toolbar { toolbarItems }
             .safeAreaInset(edge: .bottom) {
@@ -195,6 +198,15 @@ struct MessageListView: View {
                 .listRowBackground(Color.clear)
                 .selectionDisabled()
             }
+            if showsPlaceholders {
+                ForEach(0..<6, id: \.self) { index in
+                    PlaceholderRow(wide: index % 2 == 0)
+                        .selectionDisabled()
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel("正在加载")
+                        .accessibilityHidden(index != 0)
+                }
+            }
             if !pending.isEmpty {
                 Section("还没存到服务器") {
                     ForEach(pending) { draft in
@@ -234,6 +246,18 @@ struct MessageListView: View {
                 }
                 .listRowSeparator(.hidden)
             }
+            // A row, not an overlay: an overlay sits in the safe area, which
+            // grows and shrinks with the large title while pulling to
+            // refresh, and the empty state jumped up and down with it (the
+            // user). As a row it moves with the pull, like Mail.
+            if showsEmptyState {
+                emptyState
+                    .frame(height: 420)
+                    .listRowInsets(EdgeInsets())
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(Color.clear)
+                    .selectionDisabled()
+            }
         }
     }
 
@@ -262,12 +286,16 @@ struct MessageListView: View {
                     .fixedSize()
                 Spacer()
             }
+        }
+        ToolbarItem(id: "compose", placement: .bottomBar) {
             Button {
-                compose(ComposeRequest(title: "新邮件", message: account.newMessage()))
+                compose(ComposeRequest(
+                    title: "新邮件", message: account.newMessage(), zoomSource: "compose"))
             } label: {
                 Label("写邮件", systemImage: "square.and.pencil")
             }
         }
+        .zoomSource("compose", in: sheetZoom)
     }
 
     /// Back to the whole mailbox, leaving the selection alone.
@@ -285,6 +313,7 @@ struct MessageListView: View {
             pinnedRow = nil
             filter = .all
             filtered = nil
+            cachedMatches = nil
             isFiltering = false
             isFilteringMore = false
         }
@@ -316,26 +345,36 @@ struct MessageListView: View {
         return ""
     }
 
+    /// A filter's first page loading with nothing on the device matching:
+    /// placeholder rows where the mail will be, not a spinner.
+    private var showsPlaceholders: Bool {
+        isFiltering && filtered == nil && results == nil && rows.isEmpty
+    }
+
+    /// Nothing to list, once something has loaded. Not while refreshing what
+    /// is already shown (pull to refresh): it went away for the moment that
+    /// loaded and came back, a flash.
+    private var showsEmptyState: Bool {
+        guard rows.isEmpty, pending.isEmpty, page != nil else { return false }
+        if isFiltering, filtered == nil, results == nil { return false }
+        return (!account.isLoading(mailboxId) || account.page(mailboxId) != nil)
+            && (!isSearching || results != nil)
+            && (!isFiltering || filtered != nil)
+    }
+
     @ViewBuilder
     private var emptyState: some View {
-        if isFiltering, filtered == nil, results == nil {
-            ProgressView()
-                .allowsHitTesting(false)
-        } else if rows.isEmpty, pending.isEmpty, !account.isLoading(mailboxId), !isSearching, !isFiltering {
-            if results != nil {
-                EmptyState(title: "没有找到", systemImage: "magnifyingglass", detail: "换个关键词试试。")
-            } else if filter != .all, filtered != nil {
-                switch filter {
-                case .all:
-                    EmptyView()
-                case .unread:
-                    EmptyState(title: "没有未读邮件", systemImage: "envelope.open")
-                case .flagged:
-                    EmptyState(title: "没有加旗标的邮件", systemImage: "flag")
-                case .attachments:
-                    EmptyState(title: "没有带附件的邮件", systemImage: "paperclip")
-                }
-            } else if page != nil {
+        if results != nil {
+            EmptyState(title: "没有找到", systemImage: "magnifyingglass", detail: "换个关键词试试。")
+        } else {
+            switch filter {
+            case .unread:
+                EmptyState(title: "没有未读邮件", systemImage: "envelope.open")
+            case .flagged:
+                EmptyState(title: "没有加旗标的邮件", systemImage: "flag")
+            case .attachments:
+                EmptyState(title: "没有带附件的邮件", systemImage: "paperclip")
+            case .all:
                 switch mailbox?.role {
                 case "inbox": EmptyState(title: "收件箱是空的", systemImage: "tray", detail: "新邮件会出现在这里。")
                 case "junk": EmptyState(title: "没有垃圾邮件", systemImage: "xmark.bin", detail: "Stalwart 拦下的邮件会放在这里。")
@@ -356,6 +395,7 @@ struct MessageListView: View {
         pinnedRow = nil
         filter = next
         filtered = nil
+        cachedMatches = next == .all ? nil : account.page(mailboxId)?.emails.filter(next.matches)
         isFilteringMore = false
         guard next != .all else {
             isFiltering = false
@@ -408,7 +448,23 @@ struct MessageListView: View {
             } else {
                 pinnedRow = nil
             }
+            // Opened from the cached matches before this came back: reading
+            // it may have marked it read and so out of “未读”, which closed
+            // the reader. It came from the mailbox's own page, so it is still
+            // there: keep it pinned like a message opened from the results.
+            if pinnedRow == nil, let selectedId = selection,
+                !found.emails.contains(where: { $0.id == selectedId }),
+                let previewRow = cachedMatches?.first(where: { $0.id == selectedId }),
+                !account.pendingDestroyThreads.contains(previewRow.threadId)
+            {
+                var kept = previewRow
+                if let updated = account.page(mailboxId)?.emails.first(where: { $0.id == kept.id }) {
+                    kept.keywords = updated.keywords
+                }
+                pinnedRow = kept
+            }
             filtered = found
+            cachedMatches = nil
         } catch {
             guard generation == filterGeneration else { return }
             account.show(error)
@@ -474,6 +530,17 @@ struct MessageListView: View {
                 syncKeywords(&current.emails[index])
             }
             filtered = current
+        }
+
+        // Shown while the filter loads: same treatment, but a row that no
+        // longer matches stays until the server answer replaces them, so
+        // marking an opened unread message read does not close it.
+        if var cached = cachedMatches {
+            cached.removeAll { removedThreads.contains($0.threadId) }
+            for index in cached.indices {
+                syncKeywords(&cached[index])
+            }
+            cachedMatches = cached
         }
 
         if var pinned = pinnedRow {
@@ -592,6 +659,12 @@ struct MessageListView: View {
             }
             filtered = current
         }
+        if var cached = cachedMatches {
+            for index in cached.indices where cached[index].threadId == threadId {
+                change(&cached[index])
+            }
+            cachedMatches = cached
+        }
         if var pinned = pinnedRow, pinned.threadId == threadId {
             change(&pinned)
             pinnedRow = pinned
@@ -626,13 +699,16 @@ struct MessageListView: View {
             }
             return
         }
-        if filter != .all, var current = filtered {
+        if filter != .all, filtered != nil || cachedMatches != nil {
             if pinnedRow?.threadId == email.threadId { pinnedRow = nil }
-            let before = current.emails.count
-            current.emails.removeAll { $0.threadId == email.threadId }
-            let dropped = before - current.emails.count
-            if dropped > 0 { current.total = current.total.map { max(0, $0 - dropped) } }
-            filtered = current
+            cachedMatches?.removeAll { $0.threadId == email.threadId }
+            if var current = filtered {
+                let before = current.emails.count
+                current.emails.removeAll { $0.threadId == email.threadId }
+                let dropped = before - current.emails.count
+                if dropped > 0 { current.total = current.total.map { max(0, $0 - dropped) } }
+                filtered = current
+            }
             guard let action else { return }
             Task {
                 await action.value
@@ -722,55 +798,148 @@ struct MessageListView: View {
     }
 }
 
+/// The shape of a message row, greyed out, while a filter's mail loads.
+private struct PlaceholderRow: View {
+    let wide: Bool
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 8) {
+            Color.clear.frame(width: 10, height: 10)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack {
+                    Text("发件人名字")
+                    Spacer(minLength: 8)
+                    Text("12:00").font(.subheadline)
+                }
+                Text(wide ? "邮件的主题写在这里一行" : "邮件的主题").font(.subheadline)
+                Text(wide ? "邮件开头的几句话，大概两行长短，占住摘要的位置，看着像一封信" : "邮件开头的几句话")
+                    .font(.subheadline)
+                    .lineLimit(2)
+            }
+        }
+        .padding(.vertical, 4)
+        .redacted(reason: .placeholder)
+    }
+}
+
+extension MailFilter {
+    /// Each filter its own colour (the user asked), the selected chip
+    /// filled with it: the flag orange as in Mail, unread blue like the
+    /// unread dot.
+    var color: Color {
+        switch self {
+        case .all: .teal
+        case .unread: .blue
+        case .flagged: .orange
+        case .attachments: .purple
+        }
+    }
+}
+
 /// Edge-to-edge horizontal filter capsules at the top of a mailbox list.
+/// The selected one sits on a piece of glass in the filter's colour, which
+/// slides along the row to the chip picked next (one view moving, so it
+/// reads as a slide, not a fade), merging with the chips it passes.
 private struct FilterBar: View {
     let selected: MailFilter
     let pick: (MailFilter) -> Void
+    /// The chip shown as picked. Follows `selected` under its own
+    /// animation, so the glass slides over and the list doesn't animate
+    /// along. Starts at `selected`, so the first change has somewhere to
+    /// slide from too.
+    @State private var shown: MailFilter
+    /// Where each chip is in the row, for the glass to slide to.
+    @State private var frames: [MailFilter: CGRect] = [:]
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private static let row = "filter-row"
+
+    init(selected: MailFilter, pick: @escaping (MailFilter) -> Void) {
+        self.selected = selected
+        self.pick = pick
+        _shown = State(initialValue: selected)
+    }
 
     var body: some View {
+        let current = shown
         ScrollView(.horizontal, showsIndicators: false) {
             GlassGroup {
                 HStack(spacing: 8) {
                     ForEach(MailFilter.allCases, id: \.self) { item in
-                        chip(item)
+                        chip(item, isSelected: current == item)
                     }
                 }
+                .background(alignment: .topLeading) {
+                    if let frame = frames[current] {
+                        FilterIndicator(color: current.color)
+                            .frame(width: frame.width, height: frame.height)
+                            .offset(x: frame.minX, y: frame.minY)
+                            // Reduce Motion: a new one fades in where the
+                            // old one fades out, nothing moves.
+                            .id(reduceMotion ? current.rawValue : "indicator")
+                            .transition(.opacity)
+                    }
+                }
+                .coordinateSpace(.named(Self.row))
             }
         }
         .contentMargins(.horizontal, 16, for: .scrollContent)
         // Glass casts a soft shadow; clipped to the strip it showed as a
         // grey band behind the chips.
         .scrollClipDisabled()
+        .onChange(of: selected) { _, picked in
+            withAnimation(reduceMotion ? Motion.standard : Motion.gentle) { shown = picked }
+        }
     }
 
-    private func chip(_ item: MailFilter) -> some View {
-        let isSelected = selected == item
-        return Button {
+    private func chip(_ item: MailFilter, isSelected: Bool) -> some View {
+        let choose = {
             Feedback.selection()
             pick(isSelected && item != .all ? .all : item)
-        } label: {
-            HStack(spacing: 5) {
-                if let symbol = item.symbol {
-                    Image(systemName: symbol)
-                        .font(.footnote.weight(isSelected ? .semibold : .regular))
-                        .foregroundStyle(isSelected ? Color.accentColor : .secondary)
-                }
-                Text(item.title)
-                    .font(.subheadline.weight(isSelected ? .semibold : .regular))
-                    .foregroundStyle(isSelected ? Color.accentColor : .primary)
-            }
-            // The glass container proposes less than the label needs, which
-            // cut “未读” down to “…”.
-            .fixedSize()
-            .padding(.horizontal, 14)
-            .frame(minHeight: 34)
-            .chipGlass(selected: isSelected)
-            .padding(.vertical, 5)
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        return HStack(spacing: 5) {
+            if let symbol = item.symbol {
+                Image(systemName: symbol)
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(isSelected ? Color.white : item.color)
+            }
+            // One weight selected or not: a bolder one widened the chip
+            // after the glass had set off for it.
+            Text(item.title)
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(isSelected ? Color.white : .primary)
+        }
+        // The glass container proposes less than the label needs, which
+        // cut “未读” down to “…”.
+        .fixedSize()
+        .padding(.horizontal, 14)
+        .frame(minHeight: 34)
+        .chipGlass(selected: isSelected)
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.row)) } action: { frame in
+            frames[item] = frame
+        }
+        .padding(.vertical, 5)
+        .contentShape(Rectangle())
+        // A tap, not a Button: in the list row a Button picked the filter
+        // while a finger still held it (the user). A tap only counts when
+        // the finger lifts; the glass still swells under it.
+        .onTapGesture(perform: choose)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+        .accessibilityAction { choose() }
         .accessibilityIdentifier("filter-\(item.rawValue)")
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+
+/// The selected filter's glass, in its colour.
+private struct FilterIndicator: View {
+    let color: Color
+
+    var body: some View {
+        if #available(iOS 26.0, *) {
+            Color.clear.glassEffect(.regular.tint(color), in: Capsule())
+        } else {
+            Capsule().fill(color)
+        }
     }
 }
 
