@@ -399,15 +399,21 @@ public actor JMAPClient {
         let repeatable = safeToRepeat ?? ((original.httpMethod ?? "GET") == "GET")
         var request = original
         var header = try await authorizationHeader()
+        // Closed while this waited (a refresh, the network): not sent, and
+        // its answer neither retried nor taken as the credentials failing.
+        if closed { throw JMAPError.cancelled }
         request.setValue(header, forHTTPHeaderField: "Authorization")
         var (data, response) = try await send(request, followRedirects: followRedirects, repeatable: repeatable)
+        if closed { throw JMAPError.cancelled }
         // Only for requests whose 401 means the credentials: the management
         // API's may mean no permission, and refreshing a token for each
         // such page would rotate it for nothing.
         if response.statusCode == 401, endsSession, try await recover(rejected: header) {
             header = try await authorizationHeader()
+            if closed { throw JMAPError.cancelled }
             request.setValue(header, forHTTPHeaderField: "Authorization")
             (data, response) = try await send(request, followRedirects: followRedirects, repeatable: repeatable)
+            if closed { throw JMAPError.cancelled }
         }
         switch response.statusCode {
         case 200..<300:
