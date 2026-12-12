@@ -162,6 +162,10 @@ struct MessageRendererTests {
         let html = #"<!--[if mso]><v:rect fill="t"/><![endif]--><style>p > a { color: red }</style><p>ok</p>"#
         #expect(MessageRenderer.sanitize(html) == html)
         #expect(!MessageRenderer.sanitize(#"<title><a title="</title><iframe src=x></iframe>"></title>"#).contains("<iframe"))
+        // Text that only mentions a script URL stays; a style using one goes.
+        let text = #"<textarea>Bookmark javascript:history.back() for later</textarea><p>After</p>"#
+        #expect(MessageRenderer.sanitize(text) == text)
+        #expect(!MessageRenderer.sanitize(#"<style>p { background: url(javascript:x) }</style>"#).contains("javascript"))
     }
 
     @Test func showsANestingTooDeepAsText() {

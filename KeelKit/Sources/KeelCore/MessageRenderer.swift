@@ -216,12 +216,15 @@ public enum MessageRenderer {
             out.append(contentsOf: cleaned(tag, in: s).unicodeScalars)
             i = tag.end
             if rawText.contains(name) {
-                // Its text as is, up to its end tag; a style naming the
-                // app's blob URLs loses it.
+                // Its text as is, up to its end tag; a style that runs
+                // script or names the app's blob URLs loses it. The others
+                // only show their text, which loads nothing.
                 let closer = closers.find(name, from: i)
                 let stop = closer?.start ?? n
                 let content = String(String.UnicodeScalarView(s[i..<stop]))
-                if !runsOrLoadsBlobs(content, anywhere: true) { out.append(contentsOf: s[i..<stop]) }
+                if name != "style" || !runsOrLoadsBlobs(content, anywhere: true) {
+                    out.append(contentsOf: s[i..<stop])
+                }
                 i = stop
                 if closer == nil { break }
             }
