@@ -43,6 +43,7 @@
 - 端点：授权 `/login`，令牌 `/auth/token`，设备码 `/auth/device`，注册 `/auth/register`，撤销 `/auth/revoke`。
 - **动态注册**：匿名 `POST /auth/register`，服务器不存任何东西，注册信息编码在返回的 `client_id`（`swc1.` 开头）里。每台服务器注册一次，把 `client_id` 存下来复用即可。
 - **回调地址规则**：公共客户端只能用回环地址（`http://127.0.0.1/<path>`）或**带点的私有 scheme**。`keel://oauth` 会被拒（`invalid_redirect_uri`），Keel 用 `one.darker.keel:/oauth/callback`。
+  - `http://localhost:<端口>/…` 和任何 `https://…` 回调也会被拒（1.2.4 实测），所以 MCP 客户端（Claude Code 用 localhost 回调，claude.ai 用 https）没法直接拿 Stalwart 走 OAuth，`tempmail/` 的 MCP 只认请求头里的凭据。
 - PKCE 只支持 `S256`，公共客户端必须带。
 - scope：邮件用 `urn:ietf:params:oauth:scope:mail`，加 `openid`。通讯录、日历以后再加 `…:contacts`、`…:calendars`。`offline_access` 可带可不带，刷新令牌总会给。
 - **还要 `urn:stalwart:oauth:scope:full`**（元数据的 `scopes_supported` 里有才带）。没有它，Stalwart 把 `urn:stalwart:jmap` 从会话里删掉，令牌的权限也只剩各 scope 列出的那些（1.2.3 实测：普通用户 132 项，带上后 260 项，和密码登录一样）。结果是收信规则、应用密码、管理后台全都不显示。

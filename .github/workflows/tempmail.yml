@@ -1,0 +1,79 @@
+name: TempMail API
+
+# The temporary-mail REST API and MCP server (tempmail/): plain Node, so it
+# runs on Linux, never waiting for a macOS runner. Tested against a real
+# Stalwart on every pull request; on main its image goes to GHCR.
+on:
+  pull_request:
+    paths: ["tempmail/**", "scripts/dev-stalwart.sh", "scripts/demo-account.py", ".github/workflows/tempmail.yml"]
+  push:
+    branches: [main]
+    paths: ["tempmail/**", ".github/workflows/tempmail.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tempmail-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  test:
+    name: Test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Cache the Stalwart binary
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/keel-stalwart/bin
+          key: stalwart-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/dev-stalwart.sh') }}
+      - name: Start a throwaway Stalwart
+        run: scripts/dev-stalwart.sh start && python3 scripts/demo-account.py --no-mail
+      - name: Tests
+        working-directory: tempmail
+        env:
+          KEEL_STALWART_URL: http://127.0.0.1:18890
+          KEEL_STALWART_USER: lin@keel.test:keel-demo-pass
+        run: npm test
+
+  image:
+    name: Image
+    # Built on pull requests too, so a broken Dockerfile shows before the
+    # merge; pushed only from main.
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        if: github.ref == 'refs/heads/main'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Image name
+        id: name
+        run: echo "image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/keel-tempmail" >> "$GITHUB_OUTPUT"
+      - uses: docker/build-push-action@v6
+        with:
+          context: tempmail
+          platforms: linux/amd64,linux/arm64
+          push: ${{ github.ref == 'refs/heads/main' }}
+          tags: |
+            ${{ steps.name.outputs.image }}:latest
+            ${{ steps.name.outputs.image }}:${{ github.sha }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.description=Keel 临时邮箱的 REST API 和 MCP 服务
+            org.opencontainers.image.licenses=GPL-3.0

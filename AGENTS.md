@@ -7,6 +7,7 @@
 - 只服务 Stalwart（1.x）。不做 IMAP、不做通用邮箱客户端。Stalwart 有的能力尽量用上：JMAP 推送、OAuth 动态注册、垃圾邮件训练、配额、休假回复、Sieve 规则、应用密码。
 - **Stalwart 管理后台的所有功能都要有**：网页管理界面里能做的（域名、账号、群组、DKIM、队列、报告、日志、存储、反垃圾、服务器设置……），管理员在 Keel 里都能做。页面按服务器 `/api/schema` 的界面描述动态生成，不逐页手写，做法见 `docs/ADMIN.md`。按账号权限显示：普通用户只看到自己的账号设置。
   - 例外：改错就会连不上服务器的设置（监听端口、网络、HTTP、JMAP 限制、TLS 证书、登录和目录、数据存储、集群、自动封禁）不放进 Keel，留给网页后台。手机连不上了就改不回来。清单在 `AdminAccess.webOnly`。
+- 临时邮箱也开放给 App 以外用：`tempmail/` 是一个 Node 小服务，同一套规则提供 REST API 和 MCP（stdio / HTTP），给脚本和 AI 智能体收验证码。
 - 中文优先。界面先读 `docs/DESIGN.md`，它优先于全局的 `~/.claude/skills/ui-design/SKILL.md`，两者冲突先指出来。
 - 最低 iOS 18。iOS 26 上悬浮控件用液态玻璃，低版本退回 `ultraThinMaterial`。
 
@@ -25,6 +26,7 @@
   - `KeelAdmin`：管理后台引擎。解码服务器的 `/api/schema`、按权限过滤导航、通用的 `x:` 读写、值的格式化和补丁。只依赖 `JMAP`。
   - `Tests/KeelKitTests/Fixtures/`：从真实 Stalwart 抓下来的响应，解码测试用它，不要手写假数据。
   - `Tests/IntegrationTests/`：连真实 Stalwart 跑的测试，没设 `KEEL_STALWART_URL` 时自动跳过。
+- `tempmail/`：临时邮箱的 REST API 和 MCP 服务（Node，零依赖），直连 Stalwart 的 JMAP，用法见 `tempmail/README.md`。规则跟着 App 走：地址描述“临时邮箱”、信移进“临时邮箱”文件夹、作废时信进废纸篓；验证码识别 `tempmail/src/code.js` 是 `VerificationCode` 的移植。改了 App 这几处，这里一起改（测试用例也一起加）。
 - `scripts/dev-stalwart.sh`：在本机起一个临时 Stalwart（恢复模式，`127.0.0.1:18890`，账号 `admin` / `keel-dev-pass`，数据每次清空）。CI 和本地抓数据都用它。
 - `scripts/capture-fixtures.py`：往临时 Stalwart 里灌测试邮件，再把真实响应写进 Fixtures。
 - `scripts/demo-account.py`：在临时 Stalwart 里建演示账号 林晓 `lin@keel.test` / `keel-demo-pass`（普通用户，权限同 Stalwart 默认的 User 角色），灌一批像真实收件箱的邮件。截图用它，需要普通用户的集成测试也可以用（`--no-mail` 只建账号）。
@@ -32,7 +34,8 @@
 
 ## 构建和测试
 
-- 这台 Linux 服务器跑不了 Xcode 和 Swift。本地能做的：`scripts/dev-stalwart.sh start` 起临时服务器，`python3 scripts/capture-fixtures.py` 更新测试数据，用 `curl` 核实协议行为。
+- 这台 Linux 服务器跑不了 Xcode 和 Swift。本地能做的：`scripts/dev-stalwart.sh start` 起临时服务器，`python3 scripts/capture-fixtures.py` 更新测试数据，用 `curl` 核实协议行为；`tempmail/` 整个能在本地测（`cd tempmail && KEEL_STALWART_URL=http://127.0.0.1:18890 npm test`，先跑 `demo-account.py --no-mail`）。
+- `tempmail/` 的 CI 是单独的 Linux 工作流 `.github/workflows/tempmail.yml`（起临时 Stalwart 跑测试、构建镜像，合到 main 推 `ghcr.io/awe0io/keel-tempmail`），不占 mac；只改 `tempmail/` 的 PR 不触发 iOS 工作流。
 - 本机可能跑着用户自己的线上 Stalwart。临时实例只用 18890 端口和自己的数据目录，别碰别的 Stalwart 进程和端口。
 - Swift 全在 GitHub Actions 的 macOS 上跑（`.github/workflows/ios.yml`），只有一个任务「Build and test」，每次推送只占一台 mac（mac 机器才是瓶颈，活本身几分钟）：
   - 先跑 `KeelKit` 的 `swift test`，CI 先用 `dev-stalwart.sh` 起一个真实 Stalwart，集成测试连它。

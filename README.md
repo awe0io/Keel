@@ -14,6 +14,10 @@
 - **垃圾邮件训练**：在 Keel 里标记垃圾 / 不是垃圾，Stalwart 的分类器会跟着学。
 - **服务器端功能**：配额、休假回复、过滤规则（Sieve）、应用密码管理（陆续加入）。
 
+## 临时邮箱 API 和 MCP
+
+App 里的临时邮箱也能给脚本和 AI 智能体用：[`tempmail/`](tempmail/README.md) 提供 REST API 和 MCP 服务，建地址、等验证码、作废，一条命令接进 Claude Code、Codex 等。
+
 ## 要求
 
 - iOS 18 或更新（iOS 26 上有液态玻璃）。

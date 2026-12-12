@@ -1,0 +1,15 @@
+{
+  "name": "keel-tempmail",
+  "version": "1.0.0",
+  "description": "Keel 临时邮箱的 REST API 和 MCP 服务，直连 Stalwart 的 JMAP",
+  "license": "GPL-3.0",
+  "private": true,
+  "type": "module",
+  "bin": { "keel-tempmail": "bin/keel-tempmail.js" },
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "start": "node bin/keel-tempmail.js serve",
+    "mcp": "node bin/keel-tempmail.js mcp",
+    "test": "node --test"
+  }
+}
