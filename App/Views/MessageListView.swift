@@ -845,15 +845,22 @@ private struct FilterBar: View {
     let pick: (MailFilter) -> Void
     /// The chip shown as picked. Follows `selected` under its own
     /// animation, so the glass slides over and the list doesn't animate
-    /// along.
-    @State private var shown: MailFilter?
+    /// along. Starts at `selected`, so the first change has somewhere to
+    /// slide from too.
+    @State private var shown: MailFilter
     /// Where each chip is in the row, for the glass to slide to.
     @State private var frames: [MailFilter: CGRect] = [:]
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private static let row = "filter-row"
 
+    init(selected: MailFilter, pick: @escaping (MailFilter) -> Void) {
+        self.selected = selected
+        self.pick = pick
+        _shown = State(initialValue: selected)
+    }
+
     var body: some View {
-        let current = shown ?? selected
+        let current = shown
         ScrollView(.horizontal, showsIndicators: false) {
             GlassGroup {
                 HStack(spacing: 8) {
