@@ -11,6 +11,7 @@ import SwiftUI
 /// The three trees, each a group of rows.
 struct AdminAllSettingsView: View {
     let model: AdminModel
+    var title = "全部设置"
 
     var body: some View {
         List {
@@ -43,7 +44,7 @@ struct AdminAllSettingsView: View {
                 }
             }
         }
-        .navigationTitle("全部设置")
+        .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .overlay {
             if model.access == nil && model.error == nil { ProgressView() }

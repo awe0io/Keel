@@ -13,11 +13,21 @@ struct SettingsView: View {
     @State private var server: AdminModel?
     @State private var grantingManagement = false
 
+    /// What the 服务器 section shows.
+    private enum ServerEntry { case home, accountSettings, failed }
+
     /// Shown as soon as the settings open when it was known to administer
-    /// the server, not a moment later.
-    private var showsServer: Bool {
-        guard let server else { return false }
-        return server.access == nil ? account.administersServer == true : server.administers
+    /// the server, not a moment later. Not an administrator: the pages the
+    /// account may still open there (its password, two-step sign-in, app
+    /// passwords). Not loaded: why, and a retry, not nothing.
+    private var serverEntry: ServerEntry? {
+        guard let server else { return nil }
+        guard let access = server.access else {
+            if account.administersServer == true { return .home }
+            return server.error == nil ? nil : .failed
+        }
+        if server.administers { return .home }
+        return access.navigation(native: AdminModel.native).isEmpty ? nil : .accountSettings
     }
 
     private var version: String {
@@ -37,14 +47,40 @@ struct SettingsView: View {
                     }
                 }
 
-                if let server, showsServer {
+                if let server, let entry = serverEntry {
                     Section("服务器") {
-                        NavigationLink {
-                            ServerHomeView(model: server)
-                        } label: {
-                            ServerEntryRow(
-                                title: "服务器管理", detail: "用户、域名、收发记录和垃圾邮件",
-                                symbol: "server.rack", color: .blue, count: nil)
+                        switch entry {
+                        case .home:
+                            NavigationLink {
+                                ServerHomeView(model: server)
+                            } label: {
+                                ServerEntryRow(
+                                    title: "服务器管理", detail: "用户、域名、收发记录和垃圾邮件",
+                                    symbol: "server.rack", color: .blue, count: nil)
+                            }
+                        case .accountSettings:
+                            // Usually only its own account's pages; a
+                            // narrower administrator's other pages with them.
+                            let accountOnly = server.access?.navigation(native: AdminModel.native)
+                                .allSatisfy { $0.name == "Account" } ?? true
+                            let title = accountOnly ? "账号安全" : "服务器设置"
+                            NavigationLink {
+                                AdminAllSettingsView(model: server, title: title)
+                            } label: {
+                                ServerEntryRow(
+                                    title: title,
+                                    detail: accountOnly ? "密码、两步验证、通行密钥和 API 密钥" : "这个账号在服务器上能管的设置",
+                                    symbol: "lock.shield", color: .blue, count: nil)
+                            }
+                        case .failed:
+                            Button {
+                                Task { await load(server) }
+                            } label: {
+                                ServerEntryRow(
+                                    title: "服务器管理", detail: "没读到这个账号在服务器上的权限，点一下重试",
+                                    symbol: "server.rack", color: .red, count: nil)
+                            }
+                            .foregroundStyle(Color.primary)
                         }
                     }
                 } else if account.needsManagementGrant {
@@ -93,9 +129,13 @@ struct SettingsView: View {
             }
             let model = AdminModel(account: account, mail: service)
             server = model
-            await model.load()
-            if model.access != nil { account.administersServer = model.administers }
+            await load(model)
         }
+    }
+
+    private func load(_ model: AdminModel) async {
+        await model.load()
+        if model.access != nil { account.administersServer = model.administers }
     }
 }
 
