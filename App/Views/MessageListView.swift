@@ -816,6 +816,9 @@ private struct FilterBar: View {
     @State private var frames: [MailFilter: CGRect] = [:]
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private static let row = "filter-row"
+    /// The glass's slide. Not a spring: its long, slow tail as the glass
+    /// reached the chip read as a shake (the user).
+    private static let slide = Animation.easeInOut(duration: 0.25)
 
     var body: some View {
         let current = shown ?? selected
@@ -828,7 +831,12 @@ private struct FilterBar: View {
                 }
                 .background(alignment: .topLeading) {
                     if let frame = frames[current] {
-                        FilterIndicator(color: current.color)
+                        FilterIndicator(color: current.color) {
+                            // A tap on the selected chip, which passes its
+                            // touches down to this glass: back to all.
+                            Feedback.selection()
+                            pick(.all)
+                        }
                             .frame(width: frame.width, height: frame.height)
                             .offset(x: frame.minX, y: frame.minY)
                             // Reduce Motion: a new one fades in where the
@@ -845,7 +853,7 @@ private struct FilterBar: View {
         // grey band behind the chips.
         .scrollClipDisabled()
         .onChange(of: selected) { _, picked in
-            withAnimation(reduceMotion ? Motion.standard : Motion.gentle) { shown = picked }
+            withAnimation(reduceMotion ? Motion.standard : Self.slide) { shown = picked }
         }
     }
 
@@ -881,6 +889,9 @@ private struct FilterBar: View {
         // while a finger still held it (the user). A tap only counts when
         // the finger lifts; the glass still swells under it.
         .onTapGesture(perform: choose)
+        // The selected one lets touches through to the coloured glass under
+        // it, so a press swells that glass like the other chips' (the user).
+        .allowsHitTesting(!isSelected)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
         .accessibilityAction { choose() }
@@ -891,10 +902,35 @@ private struct FilterBar: View {
 /// The selected filter's glass, in its colour.
 private struct FilterIndicator: View {
     let color: Color
+    let tap: () -> Void
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
+        glass
+            .contentShape(Capsule())
+            // A press held down only swells the glass: let go after it and
+            // nothing is picked (it used to go back to all, the user).
+            .gesture(
+                LongPressGesture(minimumDuration: 0.5)
+                    .exclusively(before: TapGesture())
+                    .onEnded { result in
+                        if case .second = result { tap() }
+                    }
+            )
+    }
+
+    @ViewBuilder
+    private var glass: some View {
         if #available(iOS 26.0, *) {
-            Color.clear.glassEffect(.regular.tint(color), in: Capsule())
+            Color.clear
+                .glassEffect(.regular.tint(color).interactive(), in: Capsule())
+                // The app switcher's snapshot leaves out the glass's tint:
+                // the selected chip showed grey with white text, then
+                // flashed back on return (the user). Away from the screen it
+                // has the colour underneath too; on screen, glass only.
+                .background {
+                    if scenePhase != .active { Capsule().fill(color) }
+                }
         } else {
             Capsule().fill(color)
         }
