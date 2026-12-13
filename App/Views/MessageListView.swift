@@ -926,11 +926,11 @@ private struct FilterIndicator: View {
         if #available(iOS 26.0, *) {
             Color.clear
                 .glassEffect(.regular.tint(color).interactive(), in: Capsule())
-                // The app switcher's snapshot leaves out the glass's tint:
-                // the selected chip showed grey with white text, then
-                // flashed back on return (the user). Away from the screen it
-                // has the colour underneath too; on screen, glass only.
-                .background {
+                // The app switcher's snapshot draws this glass grey, without
+                // its tint, and the chip showed grey with white text, then
+                // flashed back on return (the user). Away from the screen the
+                // colour goes on top of the glass; on screen, glass only.
+                .overlay {
                     if scenePhase != .active { Capsule().fill(color) }
                 }
         } else {
