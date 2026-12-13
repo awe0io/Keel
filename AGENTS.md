@@ -47,7 +47,7 @@
 - `pr-size.yml` 按改动行数（不算文档）给 PR 打 `size/XS`…`size/XL` 标签。
   - 截图单独一个工作流 `.github/workflows/screenshots.yml`：跑 `scripts/screenshots.sh`，起临时 Stalwart 和演示账号，在 iPhone、iPad 上各截一套浅色和深色，传成 artifact `screenshots`。一轮约 40 分钟，只手动跑（借鉴 T3 Code，合并后不再自动跑）：`gh workflow run screenshots.yml --ref <分支>`。
 - 改了界面就看截图再合并：改完、审查处理完后对分支手动跑一次截图（别每推一次跑一次），`gh run download <run id> -n screenshots -D <目录>`，用读图工具逐张看。界面相关的测试代码只在 `#if DEBUG` 里（`App/Support/UITestLaunch.swift`），发布版不带。
-- mac 任务跑在 `xcode-27` 镜像上（最新的 Xcode / iOS SDK）。别退回 `macos-26`：用旧 SDK 链接的包在 iOS 27 上右滑返回时大标题会一开始就消失（UIKit 按链接的 SDK 决定转场行为）。新的大版本 Xcode 出来就换对应镜像。
+- mac 任务跑在 `macos-26` 镜像（Xcode 26.6，iOS 26 SDK），用户定的，别自己升到 `xcode-27`：试过用 Xcode 27 编（#58），筛选胶囊的玻璃不再滑过去、时滑时跳，选中胶囊长按也没了鼓起；用户要原来的手感。代价：用 iOS 26 SDK 编的包在 iOS 27 上右滑返回时大标题一开始就消失（UIKit 按链接的 SDK 决定转场），所以“邮箱”和邮件列表用 `.toolbarTitleDisplayMode(.inlineLarge)`（大字放在导航栏里，不用栏下面的大标题）。以后升 Xcode 前先打预览包让用户试筛选。
 - macOS runner 常排队：等 15 分钟没分到机器，GitHub 就把任务取消（一步没跑，注释里写 “not acquired by Runner”）。`.github/workflows/rerun-stranded.yml` 在 Linux 机器上盯着 iOS 和 Screenshots 两个工作流，碰到这种就自动重跑（`scripts/rerun-stranded.sh`，最多 6 次，同一分支上有更新一轮的就不重跑旧的，分支已删的也不跑，别的原因失败不管；main 上被卡的那轮若已不是 main 最新提交，就不重跑旧提交（它的发布会被 403 拒），改为在 main 上手动触发一轮，从最新提交构建并发布），不用手动。同一分支推了新提交，旧的那轮会被自动取消。
 
 ## 合并和发版
