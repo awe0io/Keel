@@ -848,12 +848,10 @@ private struct FilterBar: View {
     /// along. Starts at `selected`, so the first change has somewhere to
     /// slide from too.
     @State private var shown: MailFilter
-    /// Where each chip is in the row, for the glass to slide to.
-    @State private var frames: [MailFilter: CGRect] = [:]
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    /// Names the moving glass for its container (see FilterIndicator).
+    /// Names the selected glass, so it is one piece that moves from chip to
+    /// chip (see FilterIndicator).
     @Namespace private var glass
-    private static let row = "filter-row"
 
     init(selected: MailFilter, pick: @escaping (MailFilter) -> Void) {
         self.selected = selected
@@ -870,18 +868,6 @@ private struct FilterBar: View {
                         chip(item, isSelected: current == item)
                     }
                 }
-                .background(alignment: .topLeading) {
-                    if let frame = frames[current] {
-                        FilterIndicator(color: current.color, id: "selection", in: glass)
-                            .frame(width: frame.width, height: frame.height)
-                            .offset(x: frame.minX, y: frame.minY)
-                            // Reduce Motion: a new one fades in where the
-                            // old one fades out, nothing moves.
-                            .id(reduceMotion ? current.rawValue : "indicator")
-                            .transition(.opacity)
-                    }
-                }
-                .coordinateSpace(.named(Self.row))
             }
         }
         .contentMargins(.horizontal, 16, for: .scrollContent)
@@ -915,10 +901,12 @@ private struct FilterBar: View {
         .fixedSize()
         .padding(.horizontal, 14)
         .frame(minHeight: 34)
-        .chipGlass(selected: isSelected)
-        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.row)) } action: { frame in
-            frames[item] = frame
+        .background {
+            if isSelected {
+                FilterIndicator(color: item.color, in: glass, reduceMotion: reduceMotion)
+            }
         }
+        .chipGlass(selected: isSelected)
         .padding(.vertical, 5)
         .contentShape(Rectangle())
         // A tap, not a Button: in the list row a Button picked the filter
@@ -932,29 +920,38 @@ private struct FilterBar: View {
     }
 }
 
-/// The selected filter's glass, in its colour.
+/// The selected filter's glass, in its colour, behind the selected chip.
+/// Every chip's selection glass has the same id, so when another chip is
+/// picked the system carries this one piece over to it (stretching as it
+/// goes), like the reference the user showed. It used to be one glass
+/// moved by an offset to measured chip positions: built with the iOS 27
+/// SDK that move only came through now and then, and the glass mostly
+/// jumped (the user).
 private struct FilterIndicator: View {
     let color: Color
-    let id: String
     let namespace: Namespace.ID
+    let reduceMotion: Bool
 
-    init(color: Color, id: String, in namespace: Namespace.ID) {
+    init(color: Color, in namespace: Namespace.ID, reduceMotion: Bool) {
         self.color = color
-        self.id = id
         self.namespace = namespace
+        self.reduceMotion = reduceMotion
     }
 
     var body: some View {
         if #available(iOS 26.0, *) {
-            // Named, so the container moves this glass to where it is now
-            // over the animation: built with the iOS 27 SDK, glass without
-            // an id landed at the end of the move at once (the user saw it
-            // jump to the next chip).
             Color.clear
                 .glassEffect(.regular.tint(color), in: Capsule())
-                .glassEffectID(id, in: namespace)
+                .glassEffectID("selection", in: namespace)
+                // Reduce Motion: fades out and in, nothing moves.
+                .glassEffectTransition(reduceMotion ? .materialize : .matchedGeometry)
         } else {
-            Capsule().fill(color)
+            if reduceMotion {
+                Capsule().fill(color)
+            } else {
+                Capsule().fill(color)
+                    .matchedGeometryEffect(id: "selection", in: namespace)
+            }
         }
     }
 }
