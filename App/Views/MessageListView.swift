@@ -95,6 +95,10 @@ struct MessageListView: View {
         list
             .listStyle(.plain)
             .navigationTitle(mailbox.map(MailboxTree.title(for:)) ?? "")
+            // Big, but in the bar, not a large title under it: built with
+            // the iOS 26 SDK (kept for the filter glass), iOS 27 hides a large
+            // title as soon as a swipe back starts.
+            .toolbarTitleDisplayMode(.inlineLarge)
             .toolbar { toolbarItems }
             .safeAreaInset(edge: .bottom) {
                 VStack(spacing: 0) {
