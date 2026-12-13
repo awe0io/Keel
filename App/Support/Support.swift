@@ -55,14 +55,12 @@ extension View {
         }
     }
 
-    /// A filter chip's own glass. The selected chip has none: the coloured
-    /// glass sliding under the row (`FilterIndicator`) is its glass.
+    /// A filter chip's glass, the selected chip's too (its colour is a
+    /// layer inside), so every chip swells under a finger alike.
     @ViewBuilder
-    func chipGlass(selected: Bool) -> some View {
+    func chipGlass() -> some View {
         if #available(iOS 26.0, *) {
-            self.glassEffect(selected ? .identity : .regular.interactive(), in: Capsule())
-        } else if selected {
-            self
+            self.glassEffect(.regular.interactive(), in: Capsule())
         } else {
             self.background(.ultraThinMaterial, in: Capsule())
         }

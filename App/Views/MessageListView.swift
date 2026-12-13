@@ -802,101 +802,135 @@ extension MailFilter {
 }
 
 /// Edge-to-edge horizontal filter capsules at the top of a mailbox list.
-/// The selected one sits on a piece of glass in the filter's colour, which
-/// slides along the row to the chip picked next (one view moving, so it
-/// reads as a slide, not a fade), merging with the chips it passes.
+/// Every chip is its own glass. The selected one is filled with its
+/// filter's colour, and picking another slides that fill over (the user's
+/// reference recording): a capsule the size of the selected chip moves
+/// along the row, and each chip shows its own colour, white label on top,
+/// where the capsule covers it. Mid-slide the old chip's colour leaves on
+/// one side as the new one's comes in on the other, the labels split
+/// where its edge is.
 private struct FilterBar: View {
     let selected: MailFilter
     let pick: (MailFilter) -> Void
     /// The chip shown as picked. Follows `selected` under its own
-    /// animation, so the glass slides over and the list doesn't animate
+    /// animation, so the fill slides over and the list doesn't animate
     /// along.
     @State private var shown: MailFilter?
-    /// Where each chip is in the row, for the glass to slide to.
+    /// Where each chip is in the row, for the fill to slide to.
     @State private var frames: [MailFilter: CGRect] = [:]
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private static let row = "filter-row"
+    /// Measured off the reference recording frame by frame: quick off the
+    /// mark, about 90% of the way in 150ms, settled by 270ms, no
+    /// overshoot. A critically damped spring of 0.25s matches it; the
+    /// softer one before slowed into the chip and wobbled there (the user).
+    private static let slide = Animation.spring(response: 0.25, dampingFraction: 1)
 
     var body: some View {
         let current = shown ?? selected
-        ScrollView(.horizontal, showsIndicators: false) {
-            GlassGroup {
-                HStack(spacing: 8) {
-                    ForEach(MailFilter.allCases, id: \.self) { item in
-                        chip(item, isSelected: current == item)
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                GlassGroup {
+                    HStack(spacing: 8) {
+                        ForEach(MailFilter.allCases, id: \.self) { item in
+                            chip(item, current: current)
+                                .id(item)
+                        }
                     }
+                    .coordinateSpace(.named(Self.row))
                 }
-                .background(alignment: .topLeading) {
-                    if let frame = frames[current] {
-                        FilterIndicator(color: current.color)
-                            .frame(width: frame.width, height: frame.height)
-                            .offset(x: frame.minX, y: frame.minY)
-                            // Reduce Motion: a new one fades in where the
-                            // old one fades out, nothing moves.
-                            .id(reduceMotion ? current.rawValue : "indicator")
-                            .transition(.opacity)
-                    }
-                }
-                .coordinateSpace(.named(Self.row))
             }
-        }
-        .contentMargins(.horizontal, 16, for: .scrollContent)
-        // Glass casts a soft shadow; clipped to the strip it showed as a
-        // grey band behind the chips.
-        .scrollClipDisabled()
-        .onChange(of: selected) { _, picked in
-            withAnimation(reduceMotion ? Motion.standard : Motion.gentle) { shown = picked }
+            .contentMargins(.horizontal, 16, for: .scrollContent)
+            // Glass casts a soft shadow; clipped to the strip it showed as a
+            // grey band behind the chips.
+            .scrollClipDisabled()
+            .onChange(of: selected) { _, picked in
+                withAnimation(reduceMotion ? Motion.standard : Self.slide) {
+                    shown = picked
+                    // The picked chip scrolls into view, as in the reference.
+                    proxy.scrollTo(picked, anchor: .center)
+                }
+            }
         }
     }
 
-    private func chip(_ item: MailFilter, isSelected: Bool) -> some View {
-        let choose = {
+    private func chip(_ item: MailFilter, current: MailFilter) -> some View {
+        let isSelected = current == item
+        let choose: () -> Void = {
+            // The selected chip stays selected: pressed, it only swells.
+            guard !isSelected else { return }
             Feedback.selection()
-            pick(isSelected && item != .all ? .all : item)
+            pick(item)
         }
-        return HStack(spacing: 5) {
+        return label(item, onColour: false)
+            .overlay {
+                ZStack {
+                    Capsule().fill(item.color)
+                    label(item, onColour: true)
+                }
+                .modifier(SlideFill(item: item, current: current, frames: frames, reduceMotion: reduceMotion))
+            }
+            // Every chip, the selected one too, swells under a finger.
+            .chipGlass()
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.row)) } action: { frame in
+                frames[item] = frame
+            }
+            .padding(.vertical, 5)
+            .contentShape(Rectangle())
+            // A tap, not a Button: in the list row a Button picked the filter
+            // while a finger still held it (the user). A tap only counts when
+            // the finger lifts; the glass still swells under it.
+            .onTapGesture(perform: choose)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(item.title)
+            .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+            .accessibilityAction { choose() }
+            .accessibilityIdentifier("filter-\(item.rawValue)")
+    }
+
+    /// One layout for both layers, so the white label sits exactly on the
+    /// plain one. One weight selected or not: a bolder one widened the chip.
+    private func label(_ item: MailFilter, onColour: Bool) -> some View {
+        HStack(spacing: 5) {
             if let symbol = item.symbol {
                 Image(systemName: symbol)
                     .font(.footnote.weight(.semibold))
-                    .foregroundStyle(isSelected ? Color.white : item.color)
+                    .foregroundStyle(onColour ? Color.white : item.color)
             }
-            // One weight selected or not: a bolder one widened the chip
-            // after the glass had set off for it.
             Text(item.title)
                 .font(.subheadline.weight(.medium))
-                .foregroundStyle(isSelected ? Color.white : .primary)
+                .foregroundStyle(onColour ? Color.white : .primary)
         }
         // The glass container proposes less than the label needs, which
         // cut “未读” down to “…”.
         .fixedSize()
         .padding(.horizontal, 14)
         .frame(minHeight: 34)
-        .chipGlass(selected: isSelected)
-        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.row)) } action: { frame in
-            frames[item] = frame
-        }
-        .padding(.vertical, 5)
-        .contentShape(Rectangle())
-        // A tap, not a Button: in the list row a Button picked the filter
-        // while a finger still held it (the user). A tap only counts when
-        // the finger lifts; the glass still swells under it.
-        .onTapGesture(perform: choose)
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
-        .accessibilityAction { choose() }
-        .accessibilityIdentifier("filter-\(item.rawValue)")
     }
 }
 
-/// The selected filter's glass, in its colour.
-private struct FilterIndicator: View {
-    let color: Color
+/// Shows a chip's colour layer where the sliding capsule covers it. The
+/// capsule is the selected chip's frame, so animating `current` moves it,
+/// and every chip cuts the same moving shape out of its own colour.
+/// Reduce Motion: nothing moves, the colour fades in and out.
+private struct SlideFill: ViewModifier {
+    let item: MailFilter
+    let current: MailFilter
+    let frames: [MailFilter: CGRect]
+    let reduceMotion: Bool
 
-    var body: some View {
-        if #available(iOS 26.0, *) {
-            Color.clear.glassEffect(.regular.tint(color), in: Capsule())
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if reduceMotion {
+            content.opacity(item == current ? 1 : 0)
         } else {
-            Capsule().fill(color)
+            content.mask(alignment: .topLeading) {
+                if let mine = frames[item], let fill = frames[current] {
+                    Capsule()
+                        .frame(width: fill.width, height: fill.height)
+                        .offset(x: fill.minX - mine.minX, y: fill.minY - mine.minY)
+                }
+            }
         }
     }
 }
