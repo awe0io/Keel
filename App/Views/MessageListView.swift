@@ -814,8 +814,12 @@ private struct FilterBar: View {
     let pick: (MailFilter) -> Void
     /// The chip shown as picked. Follows `selected` under its own
     /// animation, so the fill slides over and the list doesn't animate
-    /// along.
-    @State private var shown: MailFilter?
+    /// along. Starts as `selected`: starting empty, the first pick showed
+    /// at once and the fill jumped instead of sliding (seen frame by frame
+    /// on the simulator).
+    @State private var shown: MailFilter
+    /// Bumped on each tap of a chip, for its bounce.
+    @State private var taps: [MailFilter: Int] = [:]
     /// Where each chip is in the row, for the fill to slide to.
     @State private var frames: [MailFilter: CGRect] = [:]
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -826,8 +830,14 @@ private struct FilterBar: View {
     /// softer one before slowed into the chip and wobbled there (the user).
     private static let slide = Animation.spring(response: 0.25, dampingFraction: 1)
 
+    init(selected: MailFilter, pick: @escaping (MailFilter) -> Void) {
+        self.selected = selected
+        self.pick = pick
+        _shown = State(initialValue: selected)
+    }
+
     var body: some View {
-        let current = shown ?? selected
+        let current = shown
         ScrollViewReader { proxy in
             ScrollView(.horizontal, showsIndicators: false) {
                 GlassGroup {
@@ -857,7 +867,8 @@ private struct FilterBar: View {
     private func chip(_ item: MailFilter, current: MailFilter) -> some View {
         let isSelected = current == item
         let choose: () -> Void = {
-            // The selected chip stays selected: pressed, it only swells.
+            taps[item, default: 0] += 1
+            // The selected chip stays selected: tapped, it only bounces.
             guard !isSelected else { return }
             Feedback.selection()
             pick(item)
@@ -872,8 +883,13 @@ private struct FilterBar: View {
             }
             // Every chip, the selected one too, swells under a finger.
             .chipGlass()
-            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.row)) } action: { frame in
-                frames[item] = frame
+            .modifier(TapBounce(trigger: taps[item, default: 0], reduceMotion: reduceMotion))
+            // Measured beside the bounce, not inside it, so the fill's
+            // capsule keeps the chip's resting size.
+            .background {
+                Color.clear.onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.row)) } action: { frame in
+                    frames[item] = frame
+                }
             }
             .padding(.vertical, 5)
             .contentShape(Rectangle())
@@ -906,6 +922,29 @@ private struct FilterBar: View {
         .fixedSize()
         .padding(.horizontal, 14)
         .frame(minHeight: 34)
+    }
+}
+
+/// A tapped chip swells and springs back, as in the reference. iOS 27's
+/// glass only lights up on a quick tap and swells only when held (both
+/// seen on the simulator, the app built with the iOS 26 SDK), so a tap
+/// felt dead (the user); iOS 26's glass swells on a tap by itself.
+private struct TapBounce: ViewModifier {
+    let trigger: Int
+    let reduceMotion: Bool
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if #available(iOS 27.0, *), !reduceMotion {
+            content.keyframeAnimator(initialValue: 1.0, trigger: trigger) { view, scale in
+                view.scaleEffect(scale)
+            } keyframes: { _ in
+                CubicKeyframe(1.1, duration: 0.1)
+                SpringKeyframe(1.0, duration: 0.45, spring: .bouncy)
+            }
+        } else {
+            content
+        }
     }
 }
 
