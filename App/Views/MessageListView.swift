@@ -95,10 +95,6 @@ struct MessageListView: View {
         list
             .listStyle(.plain)
             .navigationTitle(mailbox.map(MailboxTree.title(for:)) ?? "")
-            // Big, but in the bar, not a large title under it: built with
-            // the iOS 26 SDK (kept for the filter glass), iOS 27 hides a large
-            // title as soon as a swipe back starts.
-            .toolbarTitleDisplayMode(.inlineLarge)
             .toolbar { toolbarItems }
             .safeAreaInset(edge: .bottom) {
                 VStack(spacing: 0) {
@@ -452,21 +448,6 @@ struct MessageListView: View {
             } else {
                 pinnedRow = nil
             }
-            // Opened from the cached matches before this came back: reading
-            // it may have marked it read and so out of “未读”, which closed
-            // the reader. It came from the mailbox's own page, so it is still
-            // there: keep it pinned like a message opened from the results.
-            if pinnedRow == nil, let selectedId = selection,
-                !found.emails.contains(where: { $0.id == selectedId }),
-                let previewRow = cachedMatches?.first(where: { $0.id == selectedId }),
-                !account.pendingDestroyThreads.contains(previewRow.threadId)
-            {
-                var kept = previewRow
-                if let updated = account.page(mailboxId)?.emails.first(where: { $0.id == kept.id }) {
-                    kept.keywords = updated.keywords
-                }
-                pinnedRow = kept
-            }
             filtered = found
             cachedMatches = nil
         } catch {
@@ -534,17 +515,6 @@ struct MessageListView: View {
                 syncKeywords(&current.emails[index])
             }
             filtered = current
-        }
-
-        // Shown while the filter loads: same treatment, but a row that no
-        // longer matches stays until the server answer replaces them, so
-        // marking an opened unread message read does not close it.
-        if var cached = cachedMatches {
-            cached.removeAll { removedThreads.contains($0.threadId) }
-            for index in cached.indices {
-                syncKeywords(&cached[index])
-            }
-            cachedMatches = cached
         }
 
         if var pinned = pinnedRow {
@@ -663,12 +633,6 @@ struct MessageListView: View {
             }
             filtered = current
         }
-        if var cached = cachedMatches {
-            for index in cached.indices where cached[index].threadId == threadId {
-                change(&cached[index])
-            }
-            cachedMatches = cached
-        }
         if var pinned = pinnedRow, pinned.threadId == threadId {
             change(&pinned)
             pinnedRow = pinned
@@ -703,16 +667,13 @@ struct MessageListView: View {
             }
             return
         }
-        if filter != .all, filtered != nil || cachedMatches != nil {
+        if filter != .all, var current = filtered {
             if pinnedRow?.threadId == email.threadId { pinnedRow = nil }
-            cachedMatches?.removeAll { $0.threadId == email.threadId }
-            if var current = filtered {
-                let before = current.emails.count
-                current.emails.removeAll { $0.threadId == email.threadId }
-                let dropped = before - current.emails.count
-                if dropped > 0 { current.total = current.total.map { max(0, $0 - dropped) } }
-                filtered = current
-            }
+            let before = current.emails.count
+            current.emails.removeAll { $0.threadId == email.threadId }
+            let dropped = before - current.emails.count
+            if dropped > 0 { current.total = current.total.map { max(0, $0 - dropped) } }
+            filtered = current
             guard let action else { return }
             Task {
                 await action.value
@@ -849,22 +810,15 @@ private struct FilterBar: View {
     let pick: (MailFilter) -> Void
     /// The chip shown as picked. Follows `selected` under its own
     /// animation, so the glass slides over and the list doesn't animate
-    /// along. Starts at `selected`, so the first change has somewhere to
-    /// slide from too.
-    @State private var shown: MailFilter
+    /// along.
+    @State private var shown: MailFilter?
     /// Where each chip is in the row, for the glass to slide to.
     @State private var frames: [MailFilter: CGRect] = [:]
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private static let row = "filter-row"
 
-    init(selected: MailFilter, pick: @escaping (MailFilter) -> Void) {
-        self.selected = selected
-        self.pick = pick
-        _shown = State(initialValue: selected)
-    }
-
     var body: some View {
-        let current = shown
+        let current = shown ?? selected
         ScrollView(.horizontal, showsIndicators: false) {
             GlassGroup {
                 HStack(spacing: 8) {

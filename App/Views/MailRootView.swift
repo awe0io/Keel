@@ -393,10 +393,6 @@ struct MailboxListView: View {
             }
         }
         .navigationTitle("邮箱")
-        // Big, but in the bar, not a large title under it: built with
-        // the iOS 26 SDK (kept for the filter glass), iOS 27 hides a large
-        // title as soon as a swipe back starts.
-        .toolbarTitleDisplayMode(.inlineLarge)
         .refreshable { await account.pullToRefresh() }
         .sheet(isPresented: $reauthenticating) {
             SignInView(existing: account.config)
