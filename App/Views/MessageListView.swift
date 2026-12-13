@@ -907,7 +907,9 @@ private struct FilterIndicator: View {
 
     var body: some View {
         glass
-            .contentShape(Capsule())
+            // As big as the chip's own touch area, which runs 5pt above and
+            // below the glass (44pt high in all).
+            .contentShape(Rectangle().inset(by: -5))
             // A press held down only swells the glass: let go after it and
             // nothing is picked (it used to go back to all, the user).
             .gesture(
