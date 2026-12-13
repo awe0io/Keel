@@ -617,18 +617,36 @@ private struct TempMailList: View {
             ContentUnavailableView {
                 Label("还没有临时邮箱", systemImage: "timer")
             } description: {
-                Text("生成一个随机地址，拿去注册、收验证码，\(lifetime.title)后自动失效。")
+                // “10 分钟” kept on one line: it broke after the number.
+                Text("生成一个随机地址，拿去注册、收验证码，\(lifetime.title.replacingOccurrences(of: " ", with: "\u{00A0}"))后自动失效。")
             } actions: {
                 Button("生成") {
                     Task { await store.make(lasting: lifetime) }
                 }
-                .buttonStyle(.bordered)
+                // Blue with white, not grey with blue: that hardly showed
+                // on the dark sheet (the user's screenshot).
+                .modifier(ProminentGlassButton())
                 .buttonBorderShape(.capsule)
                 .disabled(store.isMaking)
             }
+            // Only as tall as it is: it filled the height and centred
+            // itself there, below the middle, not in the upper third.
+            .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity)
             .padding(.top, proxy.size.height * 0.12)
             .frame(maxHeight: .infinity, alignment: .top)
+        }
+    }
+}
+
+/// The system's prominent glass button on iOS 26, a filled one before.
+private struct ProminentGlassButton: ViewModifier {
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content.buttonStyle(.glassProminent)
+        } else {
+            content.buttonStyle(.borderedProminent)
         }
     }
 }
