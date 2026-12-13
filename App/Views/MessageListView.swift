@@ -851,6 +851,8 @@ private struct FilterBar: View {
     /// Where each chip is in the row, for the glass to slide to.
     @State private var frames: [MailFilter: CGRect] = [:]
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Names the moving glass for its container (see FilterIndicator).
+    @Namespace private var glass
     private static let row = "filter-row"
 
     init(selected: MailFilter, pick: @escaping (MailFilter) -> Void) {
@@ -870,7 +872,7 @@ private struct FilterBar: View {
                 }
                 .background(alignment: .topLeading) {
                     if let frame = frames[current] {
-                        FilterIndicator(color: current.color)
+                        FilterIndicator(color: current.color, id: "selection", in: glass)
                             .frame(width: frame.width, height: frame.height)
                             .offset(x: frame.minX, y: frame.minY)
                             // Reduce Motion: a new one fades in where the
@@ -933,10 +935,24 @@ private struct FilterBar: View {
 /// The selected filter's glass, in its colour.
 private struct FilterIndicator: View {
     let color: Color
+    let id: String
+    let namespace: Namespace.ID
+
+    init(color: Color, id: String, in namespace: Namespace.ID) {
+        self.color = color
+        self.id = id
+        self.namespace = namespace
+    }
 
     var body: some View {
         if #available(iOS 26.0, *) {
-            Color.clear.glassEffect(.regular.tint(color), in: Capsule())
+            // Named, so the container moves this glass to where it is now
+            // over the animation: built with the iOS 27 SDK, glass without
+            // an id landed at the end of the move at once (the user saw it
+            // jump to the next chip).
+            Color.clear
+                .glassEffect(.regular.tint(color), in: Capsule())
+                .glassEffectID(id, in: namespace)
         } else {
             Capsule().fill(color)
         }
