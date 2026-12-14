@@ -457,7 +457,8 @@ struct CodeBanner: View {
         let copied = store.copied == arrived.code
         HStack(spacing: 12) {
             Image(systemName: copied ? "checkmark.circle.fill" : "timer")
-                .foregroundStyle(Color.accentColor)
+                // Copied is done, so green (hard rule 21).
+                .foregroundStyle(copied ? Color.green : Color.accentColor)
                 .contentTransition(.symbolEffect(.replace))
             VStack(alignment: .leading, spacing: 2) {
                 Text("验证码 \(arrived.code)")
@@ -531,8 +532,8 @@ private struct TempMailList: View {
         List {
             if let error = store.error {
                 Section {
+                    // A plain row with red words, not a red card (hard rule 15).
                     StatusCard(color: .red, title: "出错了", detail: error)
-                        .listRowBackground(Color.red.opacity(0.12))
                 }
             }
             ForEach(live) { address in
@@ -632,51 +633,20 @@ private struct TempMailList: View {
     }
 
     private var empty: some View {
-        GeometryReader { proxy in
-            ContentUnavailableView {
-                Label("还没有临时邮箱", systemImage: "timer")
-            } description: {
-                // “10 分钟” kept on one line: it broke after the number.
-                Text("生成一个随机地址，拿去注册、收验证码，\(lifetime.title.replacingOccurrences(of: " ", with: "\u{00A0}"))后自动失效。")
-            } actions: {
-                Button("生成") {
-                    Task { await store.make(lasting: lifetime) }
-                }
-                // Blue with white, not grey with blue: that hardly showed
-                // on the dark sheet (the user's screenshot).
-                .modifier(ProminentGlassButton())
-                .buttonBorderShape(.capsule)
-                .disabled(store.isMaking)
+        ContentUnavailableView {
+            Label("还没有临时邮箱", systemImage: "timer")
+        } description: {
+            Text("生成一个随机地址，拿去注册、收验证码，\(lifetime.title)后自动失效。")
+        } actions: {
+            Button("生成") {
+                Task { await store.make(lasting: lifetime) }
             }
-            // Only as tall as it is: it filled the height and centred
-            // itself there, below the middle, not in the upper third.
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity)
-            .padding(.top, proxy.size.height * 0.12)
-            // Scrolls when it doesn't fit (small phone, largest text, the
-            // lower detent), so the button stays reachable.
-            .frame(minHeight: proxy.size.height, alignment: .top)
-            .scrollableWhenTall()
+            // Blue with white, not grey with blue: that hardly showed
+            // on the dark sheet (the user's screenshot).
+            .prominentGlassButton()
+            .disabled(store.isMaking)
         }
-    }
-}
-
-private extension View {
-    func scrollableWhenTall() -> some View {
-        ScrollView { self }
-            .scrollBounceBehavior(.basedOnSize)
-    }
-}
-
-/// The system's prominent glass button on iOS 26, a filled one before.
-private struct ProminentGlassButton: ViewModifier {
-    @ViewBuilder
-    func body(content: Content) -> some View {
-        if #available(iOS 26.0, *) {
-            content.buttonStyle(.glassProminent)
-        } else {
-            content.buttonStyle(.borderedProminent)
-        }
+        .inUpperThird()
     }
 }
 
