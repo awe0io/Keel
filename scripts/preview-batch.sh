@@ -266,6 +266,10 @@ publish() {
     file="$(dirname "$ipa")/$(basename "$ipa" | sed -E 's/-.*//')-preview-unsigned.ipa"
     [ "$ipa" = "$file" ] || mv "$ipa" "$file"
     if gh release view "$tag" -R "$repo" >/dev/null 2>&1; then
+        # 先把旧规格作废：传完包、改正文前断了的话，下一轮不会把新包当成旧的那包。
+        gh release edit "$tag" -R "$repo" --notes "正在换成新的一包（${sha:0:7}）……
+
+规格：更新中"
         gh release upload "$tag" "$file" -R "$repo" --clobber
         gh release edit "$tag" -R "$repo" --title "合集预览包（${sha:0:7}）" --notes-file "$notes"
     else
