@@ -62,6 +62,14 @@ extension View {
     /// The one action of an empty state: the system's prominent glass
     /// capsule on iOS 26 (blue with white; grey with blue hardly showed on
     /// a dark sheet), a filled one before.
+    /// The label of the one submit button of a sheet or a sign-in step:
+    /// a centred capsule about 220 wide and 44 tall, never full width.
+    func submitLabel() -> some View {
+        font(.body.weight(.semibold))
+            .padding(.vertical, 4)
+            .frame(minWidth: 188)
+    }
+
     @ViewBuilder
     func prominentGlassButton() -> some View {
         if #available(iOS 26.0, *) {

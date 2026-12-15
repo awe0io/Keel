@@ -148,7 +148,7 @@ private struct AccountRow: View {
     private var status: (String, Color)? {
         guard isOnScreen else { return nil }
         if account.needsSignIn { return ("登录已失效", .red) }
-        if account.connectionError != nil { return ("连不上服务器", .orange) }
+        if account.connectionError != nil { return ("连不上服务器", .red) }
         return ("已连接", .green)
     }
 
@@ -186,18 +186,15 @@ struct AccountSettingsView: View {
                 Section {
                     if account.needsSignIn {
                         StatusCard(color: .red, title: "登录已失效", detail: "密码改了或授权被撤销，请重新登录。")
-                            .listRowBackground(Color.red.opacity(0.12))
                         Button("重新登录") { reauthenticating = true }
                     } else if let error = account.connectionError {
-                        StatusCard(color: .orange, title: "连不上服务器", detail: error)
-                            .listRowBackground(Color.orange.opacity(0.12))
+                        StatusCard(color: .red, title: "连不上服务器", detail: error)
                     } else {
                         StatusCard(
                             color: .green, title: "已连接",
                             detail: [account.config.serverImplementation, account.config.baseURL.host()]
                                 .compactMap { $0 }.joined(separator: " · ")
                         )
-                        .listRowBackground(Color.green.opacity(0.12))
                     }
                 }
             }

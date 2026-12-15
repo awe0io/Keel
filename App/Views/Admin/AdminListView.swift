@@ -96,7 +96,6 @@ struct AdminListView: View {
             if let error {
                 Section {
                     StatusCard(color: .red, title: "出错了", detail: error)
-                        .listRowBackground(Color.red.opacity(0.12))
                 }
             }
             let pending = model.unsaved.values.filter { $0.viewName == viewName }.sorted { $0.title < $1.title }
@@ -107,7 +106,6 @@ struct AdminListView: View {
                             color: .red, title: "“\(edit.title)”的修改没存上", detail: "\(edit.error)。打开它会再存一次。")
                     }
                 }
-                .listRowBackground(Color.red.opacity(0.12))
             }
             Section {
                 ForEach(ids, id: \.self) { id in

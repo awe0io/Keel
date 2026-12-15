@@ -71,7 +71,7 @@ struct EnvelopeMark: View {
         case .idle:
             return AnyShapeStyle(Color(white: 0.78))
         case .problem:
-            return AnyShapeStyle(Color.orange)
+            return AnyShapeStyle(Color.red)
         default:
             return AnyShapeStyle(
                 LinearGradient(

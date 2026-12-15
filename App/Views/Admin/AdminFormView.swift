@@ -146,13 +146,11 @@ struct AdminFormView: View {
             if let error {
                 Section {
                     StatusCard(color: .red, title: "打不开", detail: error)
-                        .listRowBackground(Color.red.opacity(0.12))
                 }
             }
             if let deleteError {
                 Section {
                     StatusCard(color: .red, title: "没能删除", detail: deleteError)
-                        .listRowBackground(Color.red.opacity(0.12))
                 }
             }
             if let saveError {
@@ -167,7 +165,6 @@ struct AdminFormView: View {
                         Button("放弃修改", role: .destructive) { discard() }
                     }
                 }
-                .listRowBackground(Color.red.opacity(0.12))
             }
             if let view, draft != nil {
                 AdminFieldSections(
@@ -496,13 +493,11 @@ struct AdminCreateForm: View {
             if let error {
                 Section {
                     StatusCard(color: .red, title: verb == "执行" ? "没能执行" : "没能添加", detail: error)
-                        .listRowBackground(Color.red.opacity(0.12))
                 }
             }
             if finished {
                 Section {
                     StatusCard(color: .green, title: verb == "执行" ? "已执行" : "已添加", detail: resultNote)
-                        .listRowBackground(Color.green.opacity(0.12))
                 }
             }
             AdminFieldSections(
@@ -517,12 +512,11 @@ struct AdminCreateForm: View {
                             Text(verb).opacity(isWorking ? 0 : 1)
                             if isWorking { ProgressView().tint(.white) }
                         }
-                        .font(.body.weight(.semibold))
-                        .frame(maxWidth: .infinity, minHeight: 50)
+                        .submitLabel()
                     }
-                    .buttonStyle(.borderedProminent)
-                    .buttonBorderShape(.capsule)
+                    .prominentGlassButton()
                     .disabled(isWorking)
+                    .frame(maxWidth: .infinity)
                     .listRowInsets(EdgeInsets())
                     .listRowBackground(Color.clear)
                 }
