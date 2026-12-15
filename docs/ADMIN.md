@@ -88,7 +88,8 @@
 
 通用页面画不了下面这些，要单独写：
 
-- **仪表盘**、**实时追踪**：不做。历史数据 `x:Metric`、`/api/live/metrics`、`/api/live/tracing` 只有企业版有，社区版上 `/api/token/tracing`、`/api/token/metrics` 是 404。
+- **仪表盘**（`DashboardView`，后台首页“概况”和全部设置里的 `CustomComponent/Dashboard`，企业版）：格子全照 schema 的 `dashboards`。概览页用 `items`（stat、chart、headline、ranking），其余页只有 `cards`（当 stat）和 `charts`。历史数据 `x:Metric/query` + `get`，filter 是 `timestampIsGreaterThanOrEqual`、`timestampIsLessThanOrEqual`、`metric: [...]`、可选 `nodeId`；样本是 `{@type: Counter|Gauge|Histogram, metric, count, sum, nodeId, timestamp}`，生产上每小时一个，Histogram 的单位是毫秒。实时数据 `GET /api/live/metrics?interval=30&metrics=a,b`，直接带登录凭据，SSE `event: metrics`，没有 `nodeId`（来自应答的那个节点）。聚合（`MetricMath`）：Counter 相加（`avg` 取平均），Histogram 取 Σsum/Σcount，Gauge 每个节点取最后或平均，`node` 范围节点相加、`cluster` 取最大；按小时读数的 Gauge 落在更窄的桶里时沿用上一个值。权限：历史要 `sysMetricQuery` + `sysMetricGet`，实时要 `liveMetrics`，只有一种时另一种格子不显示。手机上：标题菜单分组切页，右上角选时段（24 小时 24 桶、7 天 56、30 天 60、90 天 90）和节点，数字两列，图表、比例、排行各占一行；没写 `polarity` 的环比用中性色。
+- **实时追踪**（`LiveTracingView`，“排查问题”和 `CustomComponent/LiveTracing`，企业版，权限 `liveTracing`）：`GET /api/live/tracing?filter=<关键字>&<Key>=<值>`，直接带登录凭据；`event: ping` 是心跳，`event: trace` 的 data 是事件数组 `{event, timestamp, keyValues}`，`keyValues` 是以 "0"、"1"… 为键的对象（嵌套的 List、Event 也是），值带 `@type`（String、UnsignedInt、Integer、Boolean、Float、UTCDateTime、Duration、IpAddr、List、Event、Null）。很大的 UnsignedInt（spanId）可能是字符串。筛选键取 `Key` 枚举，事件名和说明取 `EventType` 枚举（中文说明来自网页后台的中文表）。最多留 1000 条，每 0.3 秒刷一次界面，能暂停滚动；进后台就停。样例见 `Fixtures/live_tracing.txt`。
 - **投递测试**（`DeliveryTestView`，后台首页“排查问题”和全部设置里的 `CustomComponent/LiveDelivery`）：`GET /api/live/delivery/<域名或地址>?timeout=<秒>`，直接带登录凭据（`/api/token/delivery` 换来的临时令牌只是给不能带请求头的网页 EventSource 用的）。权限 `liveDeliveryTest`。返回 SSE，每帧 `data: [{"type": "mxLookupStart", …}]`，最后 `{"type":"completed"}`；`timeout` 是每次连接的超时，IPv4 的 25 端口不通时要等满它才换 IPv6。目标不合法时是 400 加 problem JSON。`DeliveryReport` 把 `…Start` 和随后的 `…Success / …Error / …NotFound` 合成一步；测地址要 `rcptToSuccess` 才算能投递，测域名到 `ehloSuccess`。真实数据见 `Fixtures/live_delivery.txt`。
 - **域名的 DNS 记录**（`DomainDNSView`）：`x:Domain` 的只读字段 `dnsZoneFile` 是服务器按当前设置生成的整份区域文件（`name. IN TYPE data`，TXT 可能是多段引号）。`DNSZone.parse` 解析，按用途分组；域名详情页最上面一行和列表长按的“查看区域文件”（`x:Domain/DomainZone`）都进这一页。
 - **非文字的列表筛选**（`AdminFilterBar`）：列表 `filters` 里 enum、objectId、date、integer 做成搜索栏下的一排胶囊。写法照网页后台（`listFilter.ts`）：enum、objectId 直接 `{字段: 值}`；date、integer 加后缀 `IsGreaterThan`、`IsGreaterThanOrEqual`、`IsLessThan`、`IsLessThanOrEqual`。列表已经固定的字段、没权限或企业版的对象（`memberTenantId` → `x:Tenant`）不出胶囊。
@@ -104,8 +105,8 @@
 - 新建、修改、删除按钮按对应权限显示。
 - 社区版上隐藏 `enterprise: true` 的字段和对象。
 - 不让管理员把自己锁在外面（`AdminSelf`）。Stalwart 自己不拦：1.2.4 上实测，管理员能删掉自己的账号，也能把自己的角色改成普通用户、把权限改成 `Inherit`，之后手机上就改不回来了。
-  - 会话里的账号 id 就是 `x:Account` 的 id（`sharesItsIdWithItsAdminAccount` 测着）。打开后台时读自己的 `domainId`、`roles.roleIds`、`memberGroupIds`，再读所在群组的 `roles.roleIds`，再顺着角色的 `roleIds` 一层层往下读，直到没有新的（`AdminSelf.load`）。读不到（普通用户、恢复模式的管理员）就只护着账号本身。
-  - 不能删：自己的账号、自己所在的群组、自己的域名、自己用着的自定义角色（直接给的、群组给的、别的角色带进来的都算）。列表里没有删除，详情页的删除按钮变灰，下面写原因；批量删除跳过它们，并说明留下了几项。
+  - 会话里的账号 id 就是 `x:Account` 的 id（`sharesItsIdWithItsAdminAccount` 测着）。打开后台时读自己的 `domainId`、`roles.roleIds`、`memberGroupIds`、`memberTenantId`（企业版；社区版上是 null），再读所在群组和租户的 `roles.roleIds`，再顺着角色的 `roleIds` 一层层往下读，直到没有新的（`AdminSelf.load`）。读不到（普通用户、恢复模式的管理员）就只护着账号本身。
+  - 不能删：自己的账号、自己所在的群组、自己的域名、自己的租户、自己用着的自定义角色（直接给的、群组给的、租户给的、别的角色带进来的都算）。自己的租户的 `roles`、`permissions` 也锁着。列表里没有删除，详情页的删除按钮变灰，下面写原因；批量删除跳过它们，并说明留下了几项。
   - 只读：自己账号的 `roles`、`permissions`、`memberGroupIds`、`domainId`（换了域名，新域名要等重新打开后台才受保护，干脆不让改）；自己所在群组的 `roles`、`permissions`；自己用着的角色的 `enabledPermissions`、`disabledPermissions`、`roleIds`。分组下面写一句为什么。
 - 改错就会连不上服务器的设置留给网页后台，Keel 里不显示（`AdminAccess.webOnly`）：
   - 网络设置、监听、网络服务；HTTP 和 HTTP 安全；JMAP 限制、推送、WebSocket。
@@ -137,5 +138,5 @@
    - 单例表单。
    - 新建（先选变体）。
    - 截图测试覆盖几页有代表性的。
-3. 自定义组件：动作结果、投递测试、域名 DNS 记录（仪表盘、实时追踪只有企业版，不做）。
+3. 自定义组件：动作结果、投递测试、域名 DNS 记录；企业版的仪表盘、实时追踪。
 4. 中文对照表（已做）。
