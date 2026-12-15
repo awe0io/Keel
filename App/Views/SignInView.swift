@@ -266,7 +266,7 @@ struct SignInView: View {
     private func heading(_ title: String, _ detail: String) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(title)
-                .font(.system(size: 34, weight: .bold))
+                .font(.largeTitle.weight(.bold))
                 .fixedSize(horizontal: false, vertical: true)
             Text(detail)
                 .font(.subheadline)
@@ -283,7 +283,7 @@ struct SignInView: View {
     private func field<Content: View>(_ which: Step, @ViewBuilder content: () -> Content) -> some View {
         HStack(spacing: 12) {
             content()
-                .font(.system(size: 22))
+                .font(.title2)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .focused($focus, equals: which)

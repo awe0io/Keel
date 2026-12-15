@@ -814,9 +814,7 @@ struct AdminObjectListEditor: View {
         }
         .overlay {
             if items.isEmpty {
-                ContentUnavailableView(
-                    "还没有内容", systemImage: "list.bullet",
-                    description: Text(editable ? "点右上角的“+”添加。" : ""))
+                EmptyState(title: "还没有内容", systemImage: "list.bullet", detail: editable ? "点右上角的“+”添加。" : nil)
             }
         }
     }
@@ -966,7 +964,7 @@ struct AdminSetEditor: View {
         }
         .overlay {
             if members.isEmpty && !editable {
-                ContentUnavailableView("没有内容", systemImage: "list.bullet")
+                EmptyState(title: "没有内容", systemImage: "list.bullet")
             }
         }
     }
@@ -1028,9 +1026,7 @@ struct AdminMapEditor: View {
         }
         .overlay {
             if keys.isEmpty {
-                ContentUnavailableView(
-                    "还没有内容", systemImage: "list.bullet",
-                    description: Text(editable ? "点右上角的“+”添加。" : ""))
+                EmptyState(title: "还没有内容", systemImage: "list.bullet", detail: editable ? "点右上角的“+”添加。" : nil)
             }
         }
         .alert("添加", isPresented: $addingKey) {
