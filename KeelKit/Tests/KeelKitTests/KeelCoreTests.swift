@@ -492,6 +492,20 @@ struct ComposingTests {
         #expect(files.first?["cid"] == "logo@x")
         #expect(files.last?["disposition"] == "attachment")
         #expect(files.last?["cid"] == nil)
+        // Its sent copy, image inline as it went out, is the same message:
+        // a retry finds it instead of sending it twice.
+        var sent = Email(
+            id: "s1", threadId: "t", mailboxIds: ["s": true], receivedAt: Date(),
+            from: [EmailAddress(email: "tester@example.org")], subject: "Plan")
+        sent.textBody = [EmailBodyPart(partId: "1", type: "text/plain")]
+        sent.bodyValues = ["1": EmailBodyValue(value: "Hello")]
+        sent.attachments = [
+            EmailBodyPart(blobId: "c1", size: 3, name: "logo.png", type: "image/png", disposition: "inline", cid: "<logo@x>"),
+            EmailBodyPart(blobId: "c2", size: 4, name: "plan.pdf", type: "application/pdf", disposition: "attachment"),
+        ]
+        #expect(MailService.isSame(withImage, as: sent))
+        sent.attachments?.removeLast()
+        #expect(!MailService.isSame(withImage, as: sent))
         // Edited: plain text only, and the composer says so.
         message.body = "Hello again"
         #expect(message.losesFormatting)

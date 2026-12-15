@@ -802,12 +802,29 @@ public actor MailService {
             && addresses(email.bcc) == addresses(message.bcc)
             && text(ReplyComposer.plainText(of: email)) == text(message.body)
             && files(email.attachments ?? [], skipping: { $0.isInline && $0.cid != nil })
-                == files(message.attachments, skipping: message.isHTMLImage)
+                == files(message.attachments, skipping: { !sendsAsAttachment($0, of: message) })
+    }
+
+    /// Content-IDs (as `MessageRenderer.cidKey` reads them) of the files the
+    /// kept HTML shows: these go out inline.
+    static func inlineCids(of message: OutgoingMessage) -> Set<String> {
+        guard !message.losesFormatting, let html = message.originalHTML else { return [] }
+        let keys = message.attachments.compactMap { MessageRenderer.cidKey($0.cid) }
+        let urls = Dictionary(keys.map { ($0, "") }, uniquingKeysWith: { first, _ in first })
+        return MessageRenderer.replacingCids(in: html, with: urls).1
+    }
+
+    /// Whether `draftObject` sends a file as a plain attachment: not
+    /// inline under the HTML, and not dropped with it.
+    private static func sendsAsAttachment(_ part: EmailBodyPart, of message: OutgoingMessage) -> Bool {
+        guard part.blobId != nil else { return false }
+        let inline = MessageRenderer.cidKey(part.cid).map(inlineCids(of: message).contains) ?? false
+        return !inline && !message.isHTMLImage(part)
     }
 
     /// Attachments by name and size: one swapped for another of the same
-    /// count still counts as a change. Images shown in an HTML body are not
-    /// counted on either side.
+    /// count still counts as a change. Images shown inline are not counted
+    /// on either side: each side by the same rule as it goes out.
     private static func files(_ parts: [EmailBodyPart], skipping: (EmailBodyPart) -> Bool) -> [String] {
         parts.filter { !skipping($0) }.map { "\($0.name ?? "")|\($0.size)" }.sorted()
     }
@@ -895,12 +912,7 @@ public actor MailService {
         // With the HTML kept, the images it shows by Content-ID stay inline
         // under that ID; otherwise every file is a plain attachment.
         // Read as the reader reads them: any case, percent-encoded or not.
-        let inlineCids: Set<String> = {
-            guard !message.losesFormatting, let html = message.originalHTML else { return [] }
-            let keys = message.attachments.compactMap { MessageRenderer.cidKey($0.cid) }
-            let urls = Dictionary(keys.map { ($0, "") }, uniquingKeysWith: { first, _ in first })
-            return MessageRenderer.replacingCids(in: html, with: urls).1
-        }()
+        let inlineCids = Self.inlineCids(of: message)
         let files = message.attachments.compactMap { part -> JSONValue? in
             guard let blobId = part.blobId else { return nil }
             // Shown by the HTML only: gone with it.
