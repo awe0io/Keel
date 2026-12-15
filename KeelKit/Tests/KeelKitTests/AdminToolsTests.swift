@@ -113,6 +113,21 @@ struct DeliveryTestTests {
         #expect(report.failure(address: true)?.detail == "550 No such user")
     }
 
+    @Test func needsTheEHLOAfterSTARTTLS() {
+        let report = DeliveryReport([
+            DeliveryStage(type: "deliveryAttemptStart", hostname: "mx.example.org"),
+            DeliveryStage(type: "ehloStart"),
+            DeliveryStage(type: "ehloSuccess", elapsed: 9),
+            DeliveryStage(type: "startTlsStart"),
+            DeliveryStage(type: "startTlsSuccess", elapsed: 9),
+            DeliveryStage(type: "ehloStart"),
+            DeliveryStage(type: "ehloError", elapsed: 9, reason: "Connection reset"),
+            DeliveryStage(type: "completed"),
+        ])
+        #expect(report.deliveredTo(address: false) == nil)
+        #expect(report.failure(address: false)?.detail == "Connection reset")
+    }
+
     @Test func stopsWhatWasGoing() {
         var report = DeliveryReport([DeliveryStage(type: "mxLookupStart")])
         #expect(report.current?.kind == "mxLookup")

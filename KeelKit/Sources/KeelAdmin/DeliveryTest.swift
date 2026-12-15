@@ -103,7 +103,11 @@ public struct DeliveryReport: Sendable, Equatable {
         return groups.first { group in
             // The first group is the lookups before any server.
             guard group.id != 0 else { return false }
-            let reached = group.steps.contains { $0.kind == (address ? "rcptTo" : "ehlo") && $0.state == .succeeded }
+            // EHLO goes again after STARTTLS: the last one counts.
+            let reached =
+                address
+                ? group.steps.contains { $0.kind == "rcptTo" && $0.state == .succeeded }
+                : group.steps.last { $0.kind == "ehlo" }?.state == .succeeded
             return reached && !group.steps.contains { blocking.contains($0.kind) && $0.state == .failed }
         }.map { $0.hostname ?? "" }
     }
