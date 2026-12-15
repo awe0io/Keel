@@ -31,17 +31,44 @@ struct EmptyState: View {
     var detail: String?
 
     var body: some View {
-        GeometryReader { proxy in
-            ContentUnavailableView {
-                Label(title, systemImage: systemImage)
-            } description: {
-                if let detail { Text(detail) }
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.top, proxy.size.height * 0.12)
-            .frame(maxHeight: .infinity, alignment: .top)
+        ContentUnavailableView {
+            Label(title, systemImage: systemImage)
+        } description: {
+            if let detail { Text(detail) }
         }
+        .inUpperThird()
         .allowsHitTesting(false)
+    }
+}
+
+extension View {
+    /// An empty state in the upper third: 12% down from the top. Only as
+    /// tall as it is: `ContentUnavailableView` fills the height and centres
+    /// itself, which put it below the middle (the user's screenshot).
+    /// Scrolls when it doesn't fit (small phone, largest text, a low
+    /// detent), so its button stays reachable.
+    func inUpperThird() -> some View {
+        GeometryReader { proxy in
+            ScrollView {
+                fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, proxy.size.height * 0.12)
+                    .frame(minHeight: proxy.size.height, alignment: .top)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+        }
+    }
+
+    /// The one action of an empty state: the system's prominent glass
+    /// capsule on iOS 26 (blue with white; grey with blue hardly showed on
+    /// a dark sheet), a filled one before.
+    @ViewBuilder
+    func prominentGlassButton() -> some View {
+        if #available(iOS 26.0, *) {
+            buttonStyle(.glassProminent).buttonBorderShape(.capsule)
+        } else {
+            buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
+        }
     }
 }
 

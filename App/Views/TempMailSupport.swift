@@ -21,7 +21,8 @@ enum TempLifetime: Int, CaseIterable, Identifiable {
         switch self {
         case .hour: "1 小时"
         case .day: "1 天"
-        default: "\(rawValue) 分钟"
+        // No-break space: “10 分钟” broke after the number.
+        default: "\(rawValue)\u{00A0}分钟"
         }
     }
 
@@ -75,20 +76,15 @@ struct ManagementGate<Content: View>: View {
         } else if account.features.management, let service = account.service {
             content(service)
         } else if account.needsManagementGrant {
-            GeometryReader { proxy in
-                ContentUnavailableView {
-                    Label("要再授权一次", systemImage: systemImage)
-                } description: {
-                    Text("登录时 Keel 只请求了收发邮件的权限，\(feature)要完整的账号权限。")
-                } actions: {
-                    Button("再授权") { granting = true }
-                        .buttonStyle(.bordered)
-                        .buttonBorderShape(.capsule)
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.top, proxy.size.height * 0.12)
-                .frame(maxHeight: .infinity, alignment: .top)
+            ContentUnavailableView {
+                Label("要再授权一次", systemImage: systemImage)
+            } description: {
+                Text("登录时 Keel 只请求了收发邮件的权限，\(feature)要完整的账号权限。")
+            } actions: {
+                Button("再授权") { granting = true }
+                    .prominentGlassButton()
             }
+            .inUpperThird()
             .sheet(isPresented: $granting) {
                 SignInView(existing: account.config, grantingManagement: true)
             }

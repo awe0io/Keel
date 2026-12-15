@@ -50,6 +50,12 @@ final class TempMailStore {
     private var discarded: Set<String> = []
     /// Bumped per mail fetch: an older fetch that returns late is dropped.
     private var mailGeneration = 0
+    /// Bumped per address fetch: an older one that returns late would drop
+    /// an address made in between.
+    private var loadGeneration = 0
+    /// Mail that came after the app opened is news even on the first look:
+    /// a code can arrive before the first fetch of a just-made address.
+    private let openedAt = Date()
     /// A full fetch was asked for and hasn't landed: the next fetch, even a
     /// poll that overtook it, is a full one.
     private var needsFull = true
@@ -102,8 +108,11 @@ final class TempMailStore {
 
     func load() async {
         guard let service else { return }
+        loadGeneration += 1
+        let generation = loadGeneration
         do {
             let all = try await service.maskedEmails()
+            guard generation == loadGeneration else { return }
             account.noteHiddenAddresses(all)
             // Expired over an hour ago: nothing will arrive, and each one
             // counts against the server's limit. Only Keel's own.
@@ -160,8 +169,11 @@ final class TempMailStore {
             let known = Set(found.map(\.id))
             merged = (found + mails.filter { !known.contains($0.id) }).sorted { $0.receivedAt > $1.receivedAt }
         }
-        // New since the last look, not the first look's backlog.
-        let fresh = fetchedFor.isEmpty ? [] : Set(merged.map(\.id)).subtracting(before)
+        // New since the last look, not the first look's backlog: on the
+        // first look only what came after the app opened.
+        let fresh = Set(
+            merged.filter { !before.contains($0.id) && (!fetchedFor.isEmpty || $0.receivedAt > openedAt) }
+                .map(\.id))
         withAnimation(Motion.standard) { mails = merged }
         fetchedFor = emails
         if let news = merged.first(where: { fresh.contains($0.id) && code(in: $0) != nil }) {
@@ -241,7 +253,11 @@ final class TempMailStore {
                 new = try await create()
             } catch MailError.rejected(let rejection) where rejection.type == "overQuota" {
                 // Expired ones still count, even those not an hour old yet:
-                // clear them all, then try once more.
+                // clear them all, then try once more. Their mail goes to the
+                // trash first, as in `load`: once an address is gone nothing
+                // finds its mail in the hidden folder again.
+                let expired = try await service.maskedEmails().filter { TempMail.isOurs($0) && $0.isExpired(at: Date()) }
+                try await trashMail(of: expired)
                 _ = try await service.clearExpiredTemporaryAddresses()
                 await load()
                 new = try await create()
@@ -387,8 +403,11 @@ struct TempMailEntryRow: View {
             }
         }
         .accessibilityAction(named: "生成临时邮箱并拷贝") { make() }
-        .accessibilityAction(named: code.map { "拷贝验证码 \($0)" } ?? "拷贝验证码") {
-            if let code { store.copy(code, isCode: true) }
+        // Only with a code: without one the action did nothing.
+        .accessibilityActions {
+            if let code {
+                Button("拷贝验证码 \(code)") { store.copy(code, isCode: true) }
+            }
         }
     }
 
@@ -438,7 +457,8 @@ struct CodeBanner: View {
         let copied = store.copied == arrived.code
         HStack(spacing: 12) {
             Image(systemName: copied ? "checkmark.circle.fill" : "timer")
-                .foregroundStyle(Color.accentColor)
+                // Copied is done, so green (hard rule 21).
+                .foregroundStyle(copied ? Color.green : Color.accentColor)
                 .contentTransition(.symbolEffect(.replace))
             VStack(alignment: .leading, spacing: 2) {
                 Text("验证码 \(arrived.code)")
@@ -512,8 +532,8 @@ private struct TempMailList: View {
         List {
             if let error = store.error {
                 Section {
+                    // A plain row with red words, not a red card (hard rule 15).
                     StatusCard(color: .red, title: "出错了", detail: error)
-                        .listRowBackground(Color.red.opacity(0.12))
                 }
             }
             ForEach(live) { address in
@@ -613,23 +633,20 @@ private struct TempMailList: View {
     }
 
     private var empty: some View {
-        GeometryReader { proxy in
-            ContentUnavailableView {
-                Label("还没有临时邮箱", systemImage: "timer")
-            } description: {
-                Text("生成一个随机地址，拿去注册、收验证码，\(lifetime.title)后自动失效。")
-            } actions: {
-                Button("生成") {
-                    Task { await store.make(lasting: lifetime) }
-                }
-                .buttonStyle(.bordered)
-                .buttonBorderShape(.capsule)
-                .disabled(store.isMaking)
+        ContentUnavailableView {
+            Label("还没有临时邮箱", systemImage: "timer")
+        } description: {
+            Text("生成一个随机地址，拿去注册、收验证码，\(lifetime.title)后自动失效。")
+        } actions: {
+            Button("生成") {
+                Task { await store.make(lasting: lifetime) }
             }
-            .frame(maxWidth: .infinity)
-            .padding(.top, proxy.size.height * 0.12)
-            .frame(maxHeight: .infinity, alignment: .top)
+            // Blue with white, not grey with blue: that hardly showed
+            // on the dark sheet (the user's screenshot).
+            .prominentGlassButton()
+            .disabled(store.isMaking)
         }
+        .inUpperThird()
     }
 }
 
@@ -686,8 +703,11 @@ private struct TempAddressRow: View {
             }
         }
         .accessibilityAction(named: "拷贝地址") { store.copy(address.email) }
-        .accessibilityAction(named: code.map { "拷贝验证码 \($0)" } ?? "拷贝验证码") {
-            if let code { store.copy(code, isCode: true) }
+        // Only with a code: without one the action did nothing.
+        .accessibilityActions {
+            if let code {
+                Button("拷贝验证码 \(code)") { store.copy(code, isCode: true) }
+            }
         }
     }
 }
@@ -752,8 +772,11 @@ private struct TempMailRow: View {
                 }
             }
         }
-        .accessibilityAction(named: code.map { "拷贝验证码 \($0)" } ?? "拷贝验证码") {
-            if let code { store.copy(code, isCode: true) }
+        // Only with a code: without one the action did nothing.
+        .accessibilityActions {
+            if let code {
+                Button("拷贝验证码 \(code)") { store.copy(code, isCode: true) }
+            }
         }
     }
 }
