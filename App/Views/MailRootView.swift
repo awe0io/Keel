@@ -290,11 +290,7 @@ struct AccountRootView: View {
             .onChange(of: sceneSession) { takeLink() }
     }
 
-    private var widgetSnapshot: WidgetSnapshot {
-        WidgetSnapshot(
-            accountId: account.config.id, accountEmail: account.config.email, inbox: account.inbox,
-            page: account.inbox.flatMap { account.page($0.id) })
-    }
+    private var widgetSnapshot: WidgetSnapshot { account.widgetSnapshot }
 
     /// Takes a link meant for this account (`RootView` switches accounts
     /// first) and hands it to the mail views, which close their own sheets

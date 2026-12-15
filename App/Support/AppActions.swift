@@ -2,6 +2,7 @@ import KeelCore
 import Observation
 import SwiftUI
 import UIKit
+import UserNotifications
 import WidgetKit
 
 /// A link into the app and the window it came to (its scene session),
@@ -109,7 +110,24 @@ enum QuickActions {
 
 /// Hands the scene delegate below to SwiftUI's scenes: quick actions only
 /// reach a scene delegate.
-final class AppDelegate: NSObject, UIApplicationDelegate {
+final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
+    func application(
+        _ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
+    ) -> Bool {
+        UNUserNotificationCenter.current().delegate = self
+        return true
+    }
+
+    /// A new-mail notification tapped: opens that message.
+    func userNotificationCenter(
+        _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse
+    ) async {
+        guard let link = response.notification.request.content.userInfo["link"] as? String,
+            let url = URL(string: link)
+        else { return }
+        await MainActor.run { AppActions.shared.post(url: url, scene: nil) }
+    }
+
     func application(
         _ application: UIApplication, configurationForConnecting connectingSceneSession: UISceneSession,
         options: UIScene.ConnectionOptions

@@ -1,3 +1,4 @@
+import BackgroundTasks
 import Foundation
 import JMAP
 import KeelCore
@@ -171,6 +172,53 @@ final class AppModel {
             _ = try? await center.requestAuthorization(options: [.alert, .sound, .badge])
         }
         await syncBadge()
+    }
+
+    // MARK: Background refresh
+
+    static let refreshTask = "one.darker.keel.refresh"
+
+    /// Asks the system to wake the app in a while. When is the system's
+    /// call (how often the app is used, battery); not before 15 minutes.
+    static func scheduleBackgroundRefresh() {
+        #if DEBUG
+        if UITestLaunch.current != nil { return }
+        #endif
+        let request = BGAppRefreshTaskRequest(identifier: refreshTask)
+        request.earliestBeginDate = Date().addingTimeInterval(15 * 60)
+        try? BGTaskScheduler.shared.submit(request)
+    }
+
+    /// Woken in the background: every account's inbox, then the widget,
+    /// the badge, and a notification for each new unread message.
+    func refreshInBackground() async {
+        Self.scheduleBackgroundRefresh()
+        var arrived: [(AccountModel, Email)] = []
+        for account in accounts {
+            for email in await account.refreshInBackground() { arrived.append((account, email)) }
+        }
+        if let account { WidgetBridge.publish(account.widgetSnapshot) }
+        await syncBadge()
+        await notify(arrived)
+    }
+
+    /// One notification a message, newest five; a tap opens it.
+    private func notify(_ arrived: [(AccountModel, Email)]) async {
+        guard !arrived.isEmpty else { return }
+        let center = UNUserNotificationCenter.current()
+        guard await center.notificationSettings().alertSetting == .enabled else { return }
+        let newest = arrived.sorted { $0.1.receivedAt > $1.1.receivedAt }.prefix(5)
+        for (account, email) in newest {
+            let content = UNMutableNotificationContent()
+            content.title = email.from?.first?.displayName ?? "新邮件"
+            content.body = email.subject?.isEmpty == false ? email.subject! : (email.preview ?? "")
+            if accounts.count > 1 { content.subtitle = account.config.email }
+            content.sound = .default
+            content.threadIdentifier = account.config.id.uuidString
+            content.userInfo = ["link": AppLink.email(account: account.config.id, id: email.id).url.absoluteString]
+            let request = UNNotificationRequest(identifier: "mail-\(email.id)", content: content, trigger: nil)
+            try? await center.add(request)
+        }
     }
 
     /// Keeps the app icon badge in step with inbox unread counts when allowed.

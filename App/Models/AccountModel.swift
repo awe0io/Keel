@@ -196,7 +196,53 @@ final class AccountModel {
             pushTask = nil
             reconnectTask?.cancel()
             reconnectTask = nil
+            noteLeft()
         }
+    }
+
+    // MARK: Background refresh
+
+    /// Woken in the background: the inbox as it is now, and the unread
+    /// mail that came since the last look (the last time the app went to
+    /// the background, or the last wake). Nothing the first time.
+    func refreshInBackground() async -> [Email] {
+        guard !needsSignIn, !isClosed else { return [] }
+        if service == nil {
+            connect()
+            await connectTask?.value
+        } else {
+            await refreshMailboxes()
+        }
+        guard service != nil, !needsSignIn, let inbox else { return [] }
+        await refreshList(inbox.id)
+        let emails = page(inbox.id)?.emails ?? []
+        defer { markSeenUpTo(emails) }
+        guard let since = notifiedUpTo else { return [] }
+        return emails.filter { !$0.isSeen && $0.receivedAt > since }
+    }
+
+    /// Leaving the app: what is in the inbox now was there to see.
+    func noteLeft() {
+        guard let inbox else { return }
+        markSeenUpTo(page(inbox.id)?.emails ?? [])
+    }
+
+    private func markSeenUpTo(_ emails: [Email]) {
+        guard let newest = emails.map(\.receivedAt).max() else {
+            if notifiedUpTo == nil { notifiedUpTo = Date() }
+            return
+        }
+        if newest > (notifiedUpTo ?? .distantPast) { notifiedUpTo = newest }
+    }
+
+    private var notifiedUpTo: Date? {
+        get { UserDefaults.standard.object(forKey: "notifiedUpTo-\(config.id)") as? Date }
+        set { UserDefaults.standard.set(newValue, forKey: "notifiedUpTo-\(config.id)") }
+    }
+
+    var widgetSnapshot: WidgetSnapshot {
+        WidgetSnapshot(
+            accountId: config.id, accountEmail: config.email, inbox: inbox, page: inbox.flatMap { page($0.id) })
     }
 
     func connect() {
@@ -1230,6 +1276,7 @@ final class AccountModel {
     /// Signing out: the old drafts are the server's business now.
     func forgetStaleDrafts() {
         staleDrafts = []
+        UserDefaults.standard.removeObject(forKey: "notifiedUpTo-\(config.id)")
     }
 
     private func removeStaleDrafts() async {

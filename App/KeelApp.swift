@@ -5,6 +5,7 @@ struct KeelApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @State private var app = AppModel()
     @State private var network = NetworkMonitor()
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {
         WindowGroup {
@@ -14,6 +15,12 @@ struct KeelApp: App {
                 #if DEBUG
                 .preferredColorScheme(UITestLaunch.current?.colorScheme)
                 #endif
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background { AppModel.scheduleBackgroundRefresh() }
+        }
+        .backgroundTask(.appRefresh(AppModel.refreshTask)) {
+            await app.refreshInBackground()
         }
     }
 }
