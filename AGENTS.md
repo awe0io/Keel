@@ -43,7 +43,8 @@
   - 先跑 `KeelKit` 的 `swift test`，CI 先用 `dev-stalwart.sh` 起一个真实 Stalwart，集成测试连它。
   - 再用 XcodeGen 生成工程，PR 上给模拟器编译 App 和 UI 测试（`build-for-testing`，测试挂了也照样编译，一轮看全两边的错）；发版时打 IPA。
   - 先有一个 Linux 上的 Plan 任务决定这一轮干什么，没事干的那轮（晚上没有新改动、PR 上加了别的标签）不占 mac。
-- 预览包（借鉴 T3 Code）：PR 加上标签 `🚀 预览包`，iOS 工作流在编译测试之外再打一个免签 IPA，发成预发布 `pr-<编号>`（不算正式版、不占版本号），链接贴在 PR 的一条评论里；再推提交就换成新的，PR 关掉时 `preview-cleanup.yml` 删掉它。改了动效、手感这类截图看不出来的东西，给 PR 打上这个标签，把预览包链接发给用户试，用户说行了再合并。
+- 预览包（用户定的，2026-12-15 起合集打）：PR 加标签 `🚀 预览包`。所有带这个标签的 PR 合成**一个**合集预览包：`preview-batch.yml` 在 main 最新提交上按编号依次合进它们（叠在下面没打标签的 PR 会一起带上；冲突的、改了 `.github/workflows/` 的跳过并在 PR 下说明），推到分支 `preview-batch`，在那个分支上跑 iOS 工作流（`ios.yml`，带 `preview_batch`）打一个免签 IPA，发成预发布 `preview`（固定链接 `releases/tag/preview`，不算正式版、不占版本号），正文是每个 PR 的“要试”清单（摘自 PR 描述里的 `## 要试` 一节）。带标签的 PR 推新提交、关掉、去标签都会重打；PR 自己的 CI 不再打包。脚本是 `scripts/preview-batch.sh`，四个项目（Keel、Tempo、komari-ios、Beam）同一份，改了一起改。手动：`gh workflow run preview-batch.yml [-f force=true] [-f exclude="68"]`。
+  - 动效、手感这类截图看不出的改动：PR 描述写好 `## 要试`（在哪个页面、做什么操作、应该看到什么），打上标签；包好了把链接和清单一起发给用户，用户回“#71 行、#68 不行”，行的再合并。旧的单个预览包 `pr-<编号>` 由 `preview-cleanup.yml` 在 PR 关掉时删掉。
 - `pr-size.yml` 按改动行数（不算文档）给 PR 打 `size/XS`…`size/XL` 标签。
   - 截图单独一个工作流 `.github/workflows/screenshots.yml`：跑 `scripts/screenshots.sh`，起临时 Stalwart 和演示账号，在 iPhone、iPad 上各截一套浅色和深色，传成 artifact `screenshots`。一轮约 40 分钟，只手动跑（借鉴 T3 Code，合并后不再自动跑）：`gh workflow run screenshots.yml --ref <分支>`。
 - 改了界面就看截图再合并：改完、审查处理完后对分支手动跑一次截图（别每推一次跑一次），`gh run download <run id> -n screenshots -D <目录>`，用读图工具逐张看。界面相关的测试代码只在 `#if DEBUG` 里（`App/Support/UITestLaunch.swift`），发布版不带。
@@ -54,6 +55,6 @@
 
 - squash 合并。CI 绿、Codex 审查意见处理完就合，不用问用户；合并后删分支。
 - 攒着发版（借鉴 T3 Code），不是每合一个发一版：每天日本时间 21:00 自动跑一轮，main 上 `App/`、`KeelWidget/`、`KeelKit/`、`project.yml`、`VERSION` 自上一个正式版以来有改动才打免签 IPA、发 GitHub Release；用户要马上出一版就手动 `gh workflow run ios.yml --ref main`。合并本身不再打包。
-- 版本号是 `x.y.z`，每一位只有一位数（用户定的）：在最新一个正式 Release 上加一，9 往前一位进位（`1.0.9` 之后是 `1.1.0`）；预览包 `pr-*` 不算。`VERSION` 是起点（`1.0.0`），要跳版本就把它改大。`CFBundleVersion` 仍是 CI 运行编号。
+- 版本号是 `x.y.z`，每一位只有一位数（用户定的）：在最新一个正式 Release 上加一，9 往前一位进位（`1.0.9` 之后是 `1.1.0`）；预览包（`preview`、旧的 `pr-*`）不算。`VERSION` 是起点（`1.0.0`），要跳版本就把它改大。`CFBundleVersion` 仍是 CI 运行编号。
 - 免签 IPA 需要自签安装（AltStore / SideStore，或用自己的证书重签）。打包时用 ad-hoc 签名带上 App Group 权限（小组件靠它），AltStore / SideStore 从二进制里读到才会注册这个组；免费 Apple ID 每 7 天最多 10 个 App ID，App 加小组件占 2 个。
 - Release 一出来就把版本号和下载链接发给用户。

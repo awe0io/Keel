@@ -1,0 +1,60 @@
+name: Preview batch
+
+# 合集预览包（用户定的，2026-12-15）：所有打了「🚀 预览包」标签的 PR 合成一个包，
+# 用户装一次、照一份清单试完。说明见 scripts/preview-batch.sh 开头。
+# PR 加上、去掉这个标签，带标签的 PR 推了新提交、关掉、重新打开、转草稿或转正式时，
+# 在 main 上重排一次：合并，推到分支 preview-batch，在那个分支上跑 ios.yml 打包，
+# 发成预发布 preview。也可以手动：
+#
+#   gh workflow run preview-batch.yml [-f force=true] [-f exclude="68 72"]
+on:
+  pull_request_target:
+    types: [labeled, unlabeled, synchronize, reopened, closed, ready_for_review, converted_to_draft]
+  workflow_dispatch:
+    inputs:
+      force:
+        description: 规格没变也重打
+        type: boolean
+        default: false
+      exclude:
+        description: 这次不放进来的 PR 编号（空格分开）
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    name: 排合集
+    # pull_request_target 跑的是 main 上的这个文件和脚本，只做 git 合并，不跑 PR 里的代码。
+    # 去掉标签时事件里的标签列表已经没有它了，所以按事件的 label 判断。
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      ((github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name == '🚀 预览包') ||
+      (github.event.action != 'labeled' && github.event.action != 'unlabeled' && contains(github.event.pull_request.labels.*.name, '🚀 预览包'))
+    runs-on: ubuntu-latest
+    # 新的一轮取消还在等的旧一轮：连着来的几次推送只排一次。
+    concurrency:
+      group: preview-batch-plan
+      cancel-in-progress: true
+    permissions:
+      contents: write
+      actions: write
+      pull-requests: write
+    steps:
+      - name: 等一会儿，攒下连着来的推送
+        if: github.event_name != 'workflow_dispatch'
+        run: sleep 60
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: 合并、推分支、开始构建
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD_WORKFLOW: ios.yml
+          BUILD_INPUTS: -f preview_batch=true
+          FORCE: ${{ inputs.force && '1' || '0' }}
+          EXCLUDE: ${{ inputs.exclude }}
+        run: scripts/preview-batch.sh plan

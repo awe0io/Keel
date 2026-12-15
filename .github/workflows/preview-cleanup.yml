@@ -1,7 +1,8 @@
 name: Preview cleanup
 
-# A pull request's preview build (ios.yml, “🚀 预览包”) goes when the pull
-# request closes, merged or not: the next release carries what merged.
+# The old one-pull-request preview (prerelease pr-<number>, from before the
+# batch preview of preview-batch.yml) goes when its pull request closes.
+# The batch preview itself is rebuilt or deleted by preview-batch.yml.
 on:
   pull_request:
     types: [closed]
