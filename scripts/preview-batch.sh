@@ -276,6 +276,15 @@ publish() {
     fi
     echo "发好了：$page"
 
+    # 发的过程中排合集换掉或删掉了分支：刚发的可能已经过期，马上重排一次，让对的那包顶上来
+    # （定时的那轮也会兜底）。
+    tip=$(gh api "repos/$repo/commits/$branch" --jq .sha 2>/dev/null || true)
+    if [ "$tip" != "$sha" ]; then
+        echo "发的时候分支变成了 ${tip:0:7}（或没了）：重排合集"
+        gh workflow run preview-batch.yml -R "$repo" --ref main || true
+        return
+    fi
+
     for item in ${spec#* }; do
         number=${item%%=*}
         comment "${number#\#}" "📦 **在合集预览包里**（${sha:0:7}，和别的 PR 合在一起打的）：$page
