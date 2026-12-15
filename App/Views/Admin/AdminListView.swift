@@ -31,6 +31,8 @@ struct AdminListView: View {
     @State private var creating = false
     @State private var deleting: String?
     @State private var massAction: ItemAction?
+    /// A mass action under way: not started again until it is done.
+    @State private var runningMassAction = false
     @State private var destination: AdminDestination?
     /// The filter behind the rows on screen. Actions on the whole list use
     /// it, not search text typed since.
@@ -201,6 +203,7 @@ struct AdminListView: View {
                 } label: {
                     Label("对全部", systemImage: "ellipsis")
                 }
+                .disabled(runningMassAction)
             }
         }
         if can(.create) {
@@ -292,7 +295,7 @@ struct AdminListView: View {
     private func refresh(_ id: String) async {
         guard let view, ids.contains(id) else { return }
         // The page's last save lands first.
-        await model.writes[UnsavedAdminEdit.key(viewName, id)]?.value
+        for key in model.editKeys(for: id) { await model.writes[key]?.value }
         // If this fails the row keeps what it showed; pulling down reloads.
         guard let found = try? await model.service.get(
             view.objectName, ids: [id], properties: properties.isEmpty ? nil : properties)
@@ -351,9 +354,10 @@ struct AdminListView: View {
     /// was still on its way (and fails now that the item is gone).
     private func forget(_ deleted: [String]) async {
         for id in deleted {
-            let key = UnsavedAdminEdit.key(viewName, id)
-            await model.writes[key]?.value
-            model.unsaved[key] = nil
+            for key in model.editKeys(for: id) {
+                await model.writes[key]?.value
+                model.unsaved[key] = nil
+            }
         }
     }
 
@@ -370,7 +374,9 @@ struct AdminListView: View {
     }
 
     private func run(massAction action: ItemAction) async {
-        guard let view else { return }
+        guard let view, !runningMassAction else { return }
+        runningMassAction = true
+        defer { runningMassAction = false }
         var kept = 0
         var failure: String?
         do {
@@ -382,7 +388,13 @@ struct AdminListView: View {
                 kept = all.count - doomed.count
                 try await model.service.destroy(view.objectName, ids: doomed)
                 await forget(doomed)
-            case .setProperty: try await model.service.update(view.objectName, ids: all, action.properties)
+            case .setProperty:
+                // Not on what the signed-in account stands on either, where
+                // the change touches a field locked for it.
+                let touched = Set(action.properties.keys)
+                let changed = all.filter { model.lockedFields(view.objectName, id: $0).isDisjoint(with: touched) }
+                kept = all.count - changed.count
+                try await model.service.update(view.objectName, ids: changed, action.properties)
             default: return
             }
             Feedback.success()
@@ -394,7 +406,7 @@ struct AdminListView: View {
         if let failure {
             error = failure
         } else if kept > 0 {
-            error = "留下了 \(kept) 项：你自己的账号，和你的权限靠着的域名、群组、角色，不能在这里删。"
+            error = "留下了 \(kept) 项：你自己的账号，和你的权限靠着的域名、群组、角色，不能在这里\(action.kind == .delete ? "删" : "改")。"
         }
     }
 }

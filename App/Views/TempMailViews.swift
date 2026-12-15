@@ -592,7 +592,8 @@ private struct TempMailList: View {
                         Label("生成临时邮箱", systemImage: "plus")
                     }
                 }
-                .disabled(store.isMaking)
+                // Not before the list is read: the server's limit counts them.
+                .disabled(store.isMaking || store.addresses == nil)
                 .accessibilityIdentifier("make-temp-mail")
             }
         }

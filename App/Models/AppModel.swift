@@ -53,6 +53,22 @@ final class AppModel {
         }
     }
 
+    /// The server forgets the sign-in too, not just this device. Read
+    /// before the keychain item goes; sent on its own, best effort.
+    private func revokeTokens(of config: AccountConfig) {
+        guard case .oauth(let clientId, let snapshot) = config.auth,
+            case .oauth(let tokens)? = try? store.credential(for: config.id)
+        else { return }
+        let metadata = snapshot.metadata
+        Task.detached {
+            let client = OAuthClient()
+            if let refresh = tokens.refreshToken {
+                try? await client.revoke(refresh, hint: "refresh_token", clientId: clientId, metadata: metadata)
+            }
+            try? await client.revoke(tokens.accessToken, hint: "access_token", clientId: clientId, metadata: metadata)
+        }
+    }
+
     private static func removeAttachmentFiles() {
         let temporary = FileManager.default.temporaryDirectory
         let items = (try? FileManager.default.contentsOfDirectory(atPath: temporary.path)) ?? []
@@ -119,6 +135,7 @@ final class AppModel {
         // Closed first: nothing it still has under way writes the cache,
         // the drafts or the tokens back after they are cleared.
         account.stop()
+        revokeTokens(of: account.config)
         account.cache.clear()
         try? account.outbox.save([])
         do {

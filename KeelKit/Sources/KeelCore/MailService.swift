@@ -455,7 +455,7 @@ public actor MailService {
         return emails
     }
 
-    private func limits() async -> CoreCapabilities {
+    func limits() async -> CoreCapabilities {
         (try? await client.currentEndpoints().session.core) ?? CoreCapabilities()
     }
 

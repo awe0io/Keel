@@ -720,6 +720,7 @@ struct AppPasswordsView: View {
                 } label: {
                     Label("新建应用密码", systemImage: "plus")
                 }
+                .disabled(passwords == nil)
             }
         }
         .overlay {

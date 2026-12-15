@@ -151,6 +151,14 @@ struct AdminValueTests {
         #expect(long.listItems == ["a", "c", "k"])
     }
 
+    @Test func aNewVariantDoesNotSendAMaskedSecret() {
+        let before: JSONValue = ["auth": ["@type": "Basic", "user": "a", "secret": "****"]]
+        var draft = AdminDraft(before)
+        // Switched to another kind: the masked secret it carried is left out.
+        draft.current = ["auth": ["@type": "Bearer", "secret": "****", "header": "X"]]
+        #expect(draft.patch == ["auth": ["@type": "Bearer", "header": "X"]])
+    }
+
     @Test func keepsWhatTheServerAddedUnderEditsMadeDuringASave() {
         let one: JSONValue = ["0": ["@type": "AppPassword", "description": "a", "secret": "****"]]
         var draft = AdminDraft(["credentials": one])

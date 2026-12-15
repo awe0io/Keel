@@ -59,6 +59,9 @@ final class AccountModel {
     private(set) var needsManagementGrant = false
     /// Whether `needsManagementGrant` has been worked out for this connection.
     private(set) var managementChecked = false
+    /// The server's metadata could not be read to work it out: not taken
+    /// for "the server has none".
+    private(set) var managementCheckFailed = false
     private(set) var lastSync: Date?
     /// Goes up whenever the server says mail changed, so pages that watch
     /// mail of their own (the temporary address's) know to look again.
@@ -223,8 +226,7 @@ final class AccountModel {
                 features = await service.serverFeatures()
                 // Before the mail: pages that need the grant say so right
                 // away instead of "not on this server" for a few seconds.
-                needsManagementGrant = await lacksManagementGrant()
-                managementChecked = true
+                await checkManagementGrant()
                 // Before the mail: a reply opened meanwhile needs them.
                 if features.management, let hidden = try? await service.maskedEmails() {
                     noteHiddenAddresses(hidden)
@@ -265,10 +267,21 @@ final class AccountModel {
     /// An OAuth token without Stalwart's scope, on a server that grants it.
     /// The session can't say why `urn:stalwart:jmap` is missing, the
     /// server's metadata can.
-    private func lacksManagementGrant() async -> Bool {
+    /// Nil when the metadata could not be read.
+    private func lacksManagementGrant() async -> Bool? {
         guard case .oauth = config.auth, !features.management else { return false }
-        let metadata = try? await OAuthClient().metadata(for: config.baseURL)
-        return metadata?.offersManagement == true
+        guard let metadata = try? await OAuthClient().metadata(for: config.baseURL) else { return nil }
+        return metadata.offersManagement
+    }
+
+    func checkManagementGrant() async {
+        if let lacks = await lacksManagementGrant() {
+            needsManagementGrant = lacks
+            managementCheckFailed = false
+        } else {
+            managementCheckFailed = true
+        }
+        managementChecked = true
     }
 
     /// Tries again later, backing off, while a window is in the foreground.
@@ -335,6 +348,7 @@ final class AccountModel {
         needsSignIn = false
         needsManagementGrant = false
         managementChecked = false
+        managementCheckFailed = false
         connectionError = nil
         // A connection still under way uses the old credentials: drop it,
         // or `connect()` would wait on it and keep them.
@@ -368,10 +382,18 @@ final class AccountModel {
         guard let service, !needsSignIn else { return }
         pushTask = Task { [weak self] in
             var delay: Double = 2
+            var reconnecting = false
             while !Task.isCancelled {
                 do {
                     let stream = try await service.stateChanges()
                     delay = 2
+                    // Back after a drop: catch up on what changed meanwhile,
+                    // now that the stream is open, so nothing falls in a gap
+                    // between the refresh and the new connection.
+                    if reconnecting {
+                        reconnecting = false
+                        Task { await self?.refreshAll() }
+                    }
                     for try await change in stream {
                         self?.handle(change)
                     }
@@ -385,7 +407,7 @@ final class AccountModel {
                 delay = min(delay * 2, 60)
                 // A refresh meanwhile found the credentials rejected.
                 guard !Task.isCancelled, self?.needsSignIn == false else { return }
-                await self?.refreshAll()
+                reconnecting = true
             }
         }
     }
@@ -680,6 +702,8 @@ final class AccountModel {
         if let cached = threadCache[threadId] { return cached }
         guard let service else { throw NotConnected() }
         let emails = try await service.thread(threadId)
+        // A thread holds whole emails: only the last few opened are kept.
+        if threadCache.count >= 50 { threadCache.removeAll() }
         threadCache[threadId] = emails
         return emails
     }

@@ -212,16 +212,23 @@ public struct OAuthClient: Sendable {
         return components.url!
     }
 
-    /// Reads the code out of the redirect, checking `state` and, when the
-    /// server sends it (Stalwart does), `iss` (RFC 9207).
-    public static func code(from callback: URL, state expectedState: String, issuer: String) throws -> String {
+    /// Reads the code out of the redirect, checking `state` and `iss`
+    /// (RFC 9207): when sent, and required when the server says it sends
+    /// it (Stalwart does), so a response without it is not taken.
+    public static func code(
+        from callback: URL, state expectedState: String, issuer: String, requiresIssuer: Bool = false
+    ) throws -> String {
         let items = URLComponents(url: callback, resolvingAgainstBaseURL: false)?.queryItems ?? []
         func value(_ name: String) -> String? { items.first(where: { $0.name == name })?.value }
         if let error = value("error") {
             throw OAuthError.server(code: error, description: value("error_description"))
         }
         guard value("state") == expectedState else { throw OAuthError.stateMismatch }
-        if let iss = value("iss"), iss != issuer { throw OAuthError.issuerMismatch }
+        if let iss = value("iss") {
+            guard iss == issuer else { throw OAuthError.issuerMismatch }
+        } else if requiresIssuer {
+            throw OAuthError.issuerMismatch
+        }
         guard let code = value("code"), !code.isEmpty else { throw OAuthError.missingCode }
         return code
     }
@@ -256,6 +263,19 @@ public struct OAuthClient: Sendable {
             form: ["grant_type": "refresh_token", "refresh_token": refreshToken, "client_id": clientId],
             previousRefreshToken: refreshToken
         )
+    }
+
+    /// Signing out: tells the server the token is no longer wanted
+    /// (RFC 7009). Best effort; an error changes nothing on the device.
+    public func revoke(_ token: String, hint: String, clientId: String, metadata: OAuthMetadata) async throws {
+        guard let endpoint = metadata.revocationEndpoint else { return }
+        var request = URLRequest(url: endpoint)
+        request.httpMethod = "POST"
+        request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        request.httpBody = Data(
+            Self.formEncode(["token": token, "token_type_hint": hint, "client_id": clientId]).utf8)
+        let (_, response) = try await transport.data(for: request, followRedirects: false)
+        guard response.statusCode == 200 else { throw OAuthError.server(code: "http_\(response.statusCode)", description: nil) }
     }
 
     private func tokenRequest(metadata: OAuthMetadata, form: [String: String], previousRefreshToken: String?)

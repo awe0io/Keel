@@ -85,6 +85,12 @@ final class AdminModel {
     }
 
     /// Why this item can't be deleted here; nil when it can.
+    /// Every key an item's edits are kept under: its own list's, and that
+    /// of another view of it a "查看" opened.
+    func editKeys(for id: String) -> [String] {
+        Set(writes.keys).union(unsaved.keys).filter { $0.hasSuffix("#\(id)") }.sorted()
+    }
+
     func protection(_ objectName: String, id: String) -> String? {
         (me ?? AdminSelf(accountId: service.accountId)).protection(objectName, id: id)
     }

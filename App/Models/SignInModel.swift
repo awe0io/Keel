@@ -155,7 +155,9 @@ final class SignInModel {
             let url = oauth.authorizationURL(
                 metadata: metadata, clientId: clientId, pkce: pkce, state: state, loginHint: email)
             let callback = try await authenticate(url)
-            let code = try OAuthClient.code(from: callback, state: state, issuer: metadata.issuer)
+            let code = try OAuthClient.code(
+                from: callback, state: state, issuer: metadata.issuer,
+                requiresIssuer: metadata.authorizationResponseIssParameterSupported == true)
             let tokens = try await oauth.exchange(code: code, pkce: pkce, clientId: clientId, metadata: metadata)
             let client = JMAPClient(
                 sessionURL: found.sessionURL, authenticator: BearerAuthenticator(token: tokens.accessToken))

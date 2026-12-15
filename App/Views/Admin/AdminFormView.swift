@@ -468,6 +468,9 @@ struct AdminCreateForm: View {
     @State private var isWorking = false
     @State private var error: String?
     @State private var finished = false
+    /// The form as sent, before the server's fields were merged in: what
+    /// “再来一次” starts from.
+    @State private var submitted: JSONValue?
 
     init(
         model: AdminModel, viewName: String, objectName: String, type: String?, preset: [String: JSONValue],
@@ -523,6 +526,8 @@ struct AdminCreateForm: View {
             } else if done == nil {
                 Section {
                     Button("再来一次") {
+                        // What was filled in, without what the server added.
+                        value = submitted ?? value
                         finished = false
                         error = nil
                     }
@@ -558,6 +563,7 @@ struct AdminCreateForm: View {
                 done()
                 return
             }
+            submitted = value
             var merged = value.objectValue ?? [:]
             for (key, value) in created { merged[key] = value }
             value = .object(merged)

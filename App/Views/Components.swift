@@ -178,6 +178,8 @@ struct ToastView: View {
         .padding(.horizontal, 16)
         .onTapGesture(perform: dismiss)
         .task(id: toast.id) {
+            // VoiceOver says it: nothing has focus up there.
+            AccessibilityNotification.Announcement(toast.message).post()
             try? await Task.sleep(for: .seconds(5))
             dismiss()
         }
