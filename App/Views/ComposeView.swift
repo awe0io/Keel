@@ -115,11 +115,14 @@ struct ComposeView: View {
             .onChange(of: photos) {
                 let picked = photos
                 photos = []
+                guard !picked.isEmpty else { return }
+                clearAttachError()
                 for item in picked { Task { await attach(item) } }
             }
             .fileImporter(isPresented: $picksFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) {
                 result in
                 guard case .success(let urls) = result else { return }
+                clearAttachError()
                 for url in urls { Task { await attach(url) } }
             }
         }
@@ -207,7 +210,7 @@ struct ComposeView: View {
                 .padding(.trailing, 4)
                 .frame(minHeight: 44)
                 Divider().padding(.leading, 16)
-                if message.attachments.contains(where: { !MailService.isInline($0) }) || !uploading.isEmpty {
+                if message.attachments.contains(where: { !message.isHTMLImage($0) }) || !uploading.isEmpty {
                     attachmentRow
                     Divider().padding(.leading, 16)
                 }
@@ -259,7 +262,7 @@ struct ComposeView: View {
                     .accessibilityLabel("正在上传 \(upload.name)")
                 }
                 // Not the images the kept HTML shows: they go with it.
-                ForEach(message.attachments.filter { !MailService.isInline($0) }, id: \.self) { part in
+                ForEach(message.attachments.filter { !message.isHTMLImage($0) }, id: \.self) { part in
                     HStack(spacing: 6) {
                         Image(systemName: part.symbol).foregroundStyle(.secondary)
                         Text(part.name?.isEmpty == false ? part.name! : "附件").lineLimit(1)
@@ -329,6 +332,11 @@ struct ComposeView: View {
         }
     }
 
+    /// A new selection: what went wrong with the last one is past.
+    private func clearAttachError() {
+        if errorTitle == "没能添加附件" { error = nil }
+    }
+
     /// A file's contents, once its size is known to be within what the
     /// server takes.
     private func readChecked(_ url: URL) async throws -> Data {
@@ -347,12 +355,18 @@ struct ComposeView: View {
         do {
             let (data, name, type) = try await read()
             let part = try await account.upload(data, name: name, type: type)
+            // A failure of another file of the same selection stays shown.
             withAnimation(Motion.standard) { message.attachments.append(part) }
-            error = nil
         } catch {
             Feedback.warning()
+            let line = "“\(name)”：\(error.localizedDescription)"
+            // Each file that failed, not just the last.
+            if errorTitle == "没能添加附件", let earlier = self.error {
+                self.error = earlier + "\n" + line
+            } else {
+                self.error = line
+            }
             errorTitle = "没能添加附件"
-            self.error = "“\(name)”：\(error.localizedDescription)"
         }
     }
 

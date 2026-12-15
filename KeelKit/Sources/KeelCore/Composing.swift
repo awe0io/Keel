@@ -88,6 +88,7 @@ public enum ReplyComposer {
                 var inline = part
                 inline.disposition = "inline"
                 message.attachments.append(inline)
+                message.htmlImages.insert(part.blobId!)
             }
         }
         return message

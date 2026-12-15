@@ -527,12 +527,18 @@ struct ComposingTests {
         draft.bodyValues = ["1": EmailBodyValue(value: "Hello"), "2": EmailBodyValue(value: "<img src=\"cid:logo@x\">")]
         var message = ReplyComposer.resume(draft, identities: [])
         #expect(message.attachments.count == 1)
-        #expect(MailService.isInline(message.attachments[0]))
+        #expect(message.isHTMLImage(message.attachments[0]))
         let kept = try #require(MailService.draftObject(message, mailboxId: "d")["attachments"]?.arrayValue)
         #expect(kept.first?["cid"] == "logo@x")
-        // Edited: the HTML goes, and the image it showed with it.
+        // Edited: the HTML goes, and the image it showed with it; a file
+        // that is inline but not shown by it (a forward's) stays.
         message.body = "Hello again"
         #expect(MailService.draftObject(message, mailboxId: "d")["attachments"] == nil)
+        message.attachments.append(
+            EmailBodyPart(blobId: "file", size: 3, name: "a.png", type: "image/png", disposition: "inline", cid: "<a@x>"))
+        let files = try #require(MailService.draftObject(message, mailboxId: "d")["attachments"]?.arrayValue)
+        #expect(files.count == 1)
+        #expect(files.first?["blobId"] == "file")
     }
 
     @Test func parsesRecipientFields() {

@@ -102,6 +102,14 @@ public struct OutgoingMessage: Sendable, Equatable, Codable {
     /// goes out with it, so the formatting stays; once edited, plain text.
     public var originalHTML: String?
     public var originalText: String?
+    /// Blob ids of the images that HTML shows from its own body: carried
+    /// for it, not files of the message, and gone when it is.
+    public var htmlImages: Set<String> = []
+
+    /// One of `htmlImages`.
+    public func isHTMLImage(_ part: EmailBodyPart) -> Bool {
+        part.blobId.map(htmlImages.contains) ?? false
+    }
 
     /// Whether saving or sending this drops the formatting it came with.
     public var losesFormatting: Bool { originalHTML != nil && body != originalText }
@@ -144,6 +152,7 @@ public struct OutgoingMessage: Sendable, Equatable, Codable {
         messageId = try c.decodeIfPresent(String.self, forKey: .messageId)
         originalHTML = try c.decodeIfPresent(String.self, forKey: .originalHTML)
         originalText = try c.decodeIfPresent(String.self, forKey: .originalText)
+        htmlImages = try c.decodeIfPresent(Set<String>.self, forKey: .htmlImages) ?? []
     }
 
     /// A new Message-ID on the sender's domain.
@@ -792,18 +801,15 @@ public actor MailService {
             && addresses(email.cc) == addresses(message.cc)
             && addresses(email.bcc) == addresses(message.bcc)
             && text(ReplyComposer.plainText(of: email)) == text(message.body)
-            && files(email.attachments ?? []) == files(message.attachments)
-    }
-
-    /// Images an HTML body shows, not files of the message.
-    public static func isInline(_ part: EmailBodyPart) -> Bool {
-        part.disposition?.lowercased() == "inline" && part.cid != nil
+            && files(email.attachments ?? [], skipping: { $0.isInline && $0.cid != nil })
+                == files(message.attachments, skipping: message.isHTMLImage)
     }
 
     /// Attachments by name and size: one swapped for another of the same
-    /// count still counts as a change.
-    private static func files(_ parts: [EmailBodyPart]) -> [String] {
-        parts.filter { !isInline($0) }.map { "\($0.name ?? "")|\($0.size)" }.sorted()
+    /// count still counts as a change. Images shown in an HTML body are not
+    /// counted on either side.
+    private static func files(_ parts: [EmailBodyPart], skipping: (EmailBodyPart) -> Bool) -> [String] {
+        parts.filter { !skipping($0) }.map { "\($0.name ?? "")|\($0.size)" }.sorted()
     }
 
     /// Drops drafts a send replaced and marks the original of a sent reply
@@ -898,7 +904,9 @@ public actor MailService {
         let files = message.attachments.compactMap { part -> JSONValue? in
             guard let blobId = part.blobId else { return nil }
             // Shown by the HTML only: gone with it.
-            if isInline(part), let cid = MessageRenderer.cidKey(part.cid), !inlineCids.contains(cid) { return nil }
+            if message.isHTMLImage(part), !(MessageRenderer.cidKey(part.cid).map(inlineCids.contains) ?? false) {
+                return nil
+            }
             var file: [String: JSONValue] = [
                 "blobId": .string(blobId), "type": .string(part.type), "disposition": "attachment",
             ]
