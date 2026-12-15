@@ -255,8 +255,8 @@ struct LiveTracingView: View {
         span = nil
         status = .running
         Feedback.selection()
-        let keywords = keywords
-        let filters = filters.map { (key: $0.key, value: $0.value) }
+        let keywords = self.keywords
+        let filters = self.filters.map { (key: $0.key, value: $0.value) }
         task = Task {
             // Redraws a few times a second, however fast events come.
             let redraw = Task {
