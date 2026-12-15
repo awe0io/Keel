@@ -297,7 +297,13 @@ struct ComposeView: View {
         let number = message.attachments.count + uploading.count + 1
         var name = "照片 \(number).\(type.preferredFilenameExtension ?? "jpg")"
         await upload(name: name) {
-            guard var data = try await item.loadTransferable(type: Data.self) else { throw CocoaError(.fileReadUnknown) }
+            // As a file first: a long video is not read into memory just to
+            // learn it is too large.
+            guard let picked = try await item.loadTransferable(type: PickedFile.self) else {
+                throw CocoaError(.fileReadUnknown)
+            }
+            defer { try? FileManager.default.removeItem(at: picked.url) }
+            var data = try await readChecked(picked.url)
             var mime = type.preferredMIMEType ?? "application/octet-stream"
             // HEIC is not something every mail app can show: sent as JPEG.
             if type.conforms(to: .heic) || type.conforms(to: .heif),
@@ -316,10 +322,20 @@ struct ComposeView: View {
         await upload(name: name) {
             let scoped = url.startAccessingSecurityScopedResource()
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-            let data = try Data(contentsOf: url)
+            let data = try await readChecked(url)
             let type = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
             return (data, name, type)
         }
+    }
+
+    /// A file's contents, once its size is known to be within what the
+    /// server takes.
+    private func readChecked(_ url: URL) async throws -> Data {
+        let limit = try await account.uploadLimit()
+        if let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size > limit {
+            throw MailError.tooLarge(limit: limit)
+        }
+        return try Data(contentsOf: url, options: .mappedIfSafe)
     }
 
     /// Reads a file and uploads it; on failure the composer says why.
@@ -451,5 +467,20 @@ struct ComposeView: View {
         // Unchanged: wherever it already is (Drafts, this device), it stays.
         guard current != original else { return }
         account.keepDraft(current, replacing: draftId, pending: pendingId)
+    }
+}
+
+/// A photo or video from the picker as a file in tmp (named `Keel-…`, so
+/// a launch clears any left behind), not as data in memory.
+struct PickedFile: Transferable {
+    let url: URL
+
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(importedContentType: .data) { received in
+            let copy = FileManager.default.temporaryDirectory
+                .appending(path: "Keel-\(UUID().uuidString)-\(received.file.lastPathComponent)")
+            try FileManager.default.copyItem(at: received.file, to: copy)
+            return PickedFile(url: copy)
+        }
     }
 }

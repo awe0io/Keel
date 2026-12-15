@@ -719,6 +719,12 @@ final class AccountModel {
         return try await service.email(id, completeBodies: true)
     }
 
+    /// The largest attachment the server takes.
+    func uploadLimit() async throws -> Int {
+        guard let service, !needsSignIn else { throw NotConnected() }
+        return await service.uploadLimit()
+    }
+
     func upload(_ data: Data, name: String, type: String) async throws -> EmailBodyPart {
         guard let service, !needsSignIn else { throw NotConnected() }
         do {

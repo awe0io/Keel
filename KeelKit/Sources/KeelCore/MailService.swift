@@ -902,13 +902,42 @@ public actor MailService {
 
     // MARK: Blobs, quota, push
 
-    /// A file to attach: uploaded now, and sent by its blob id.
+    /// A file to attach: uploaded now, and sent by its blob id. No more
+    /// at once than the server takes (`maxConcurrentUpload`); the rest wait
+    /// their turn instead of being turned away.
     public func upload(_ data: Data, name: String, type: String) async throws -> EmailBodyPart {
-        let limit = await limits().maxSizeUpload
-        guard data.count <= limit else { throw MailError.tooLarge(limit: limit) }
+        let core = await limits()
+        guard data.count <= core.maxSizeUpload else { throw MailError.tooLarge(limit: core.maxSizeUpload) }
+        await takeUploadSlot(max(1, core.maxConcurrentUpload))
+        defer { freeUploadSlot() }
         let uploaded = try await client.upload(data, contentType: type, accountId: accountId)
         return EmailBodyPart(
             blobId: uploaded.blobId, size: uploaded.size, name: name, type: type, disposition: "attachment")
+    }
+
+    /// The largest file the server takes, to check before reading one.
+    public func uploadLimit() async -> Int {
+        await limits().maxSizeUpload
+    }
+
+    private var uploadsRunning = 0
+    private var uploadsWaiting: [CheckedContinuation<Void, Never>] = []
+
+    private func takeUploadSlot(_ limit: Int) async {
+        if uploadsRunning < limit {
+            uploadsRunning += 1
+            return
+        }
+        // Handed the slot of an upload that finished.
+        await withCheckedContinuation { uploadsWaiting.append($0) }
+    }
+
+    private func freeUploadSlot() {
+        if uploadsWaiting.isEmpty {
+            uploadsRunning -= 1
+        } else {
+            uploadsWaiting.removeFirst().resume()
+        }
     }
 
     public func blob(_ part: EmailBodyPart) async throws -> Data {
