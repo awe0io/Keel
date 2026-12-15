@@ -194,7 +194,7 @@ final class AppModel {
     func refreshInBackground() async {
         Self.scheduleBackgroundRefresh()
         var arrived: [(AccountModel, Email)] = []
-        var checked: [(AccountModel, Date?)] = []
+        var checked: [(AccountModel, AccountModel.Watermark?)] = []
         for account in accounts {
             let found = await account.refreshInBackground()
             arrived += found.arrived.map { (account, $0) }
