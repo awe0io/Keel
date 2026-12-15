@@ -219,7 +219,10 @@ final class AccountModel {
         await refreshList(inbox.id)
         let listed = page(inbox.id)?.emails.map(\.receivedAt) ?? []
         guard let since = notifiedUpTo else { return ([], listed.max() ?? Date()) }
-        guard let found = try? await service.emails(receivedSince: since, in: inbox.id, limit: 20) else {
+        // Unread ones only, so mail read elsewhere meanwhile does not crowd
+        // the newest unread out of the twenty.
+        guard let found = try? await service.emails(receivedSince: since, in: inbox.id, unreadOnly: true, limit: 20)
+        else {
             return ([], nil)
         }
         let arrived = found.filter { !$0.isSeen && $0.receivedAt > since }
@@ -766,6 +769,14 @@ final class AccountModel {
     func fullEmail(_ id: String) async throws -> Email? {
         guard let service else { throw NotConnected() }
         return try await service.email(id, completeBodies: true)
+    }
+
+    /// One message from the server, waiting for the connection when it is
+    /// still being made (a notification tapped at launch). Nil when it is gone.
+    func fetchEmail(_ id: String) async -> Email? {
+        if service == nil { await connectTask?.value }
+        guard let service, !needsSignIn else { return nil }
+        return try? await service.email(id)
     }
 
     /// The largest attachment the server takes.

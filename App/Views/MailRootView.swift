@@ -140,7 +140,7 @@ struct MailRootView: View {
             case .inbox:
                 showInbox()
             case .email(_, let id):
-                open(id)
+                await open(id)
             case .newTempAddress:
                 makeTempAddress()
             }
@@ -166,13 +166,19 @@ struct MailRootView: View {
     /// there unless it went since. Then the inbox opens instead. Opened
     /// here, not by the list, which iPhone may not show on the way; the
     /// list only drops a search or filter that would hide it.
-    private func open(_ id: String) {
-        guard let inbox = account.inbox?.id,
-            let email = account.page(inbox)?.emails.first(where: { $0.id == id })
-        else { return showInbox() }
-        revealRequest = id
-        opened = OpenedEmail(email: email, mailboxId: inbox)
-        selectedEmail = id
+    /// A notification's message may not be the one its conversation shows
+    /// in the list (the list has one row a conversation), or not be on the
+    /// page at all: then it is read from the server, once connected.
+    private func open(_ id: String) async {
+        var found = account.inbox.flatMap { account.page($0.id) }?.emails.first { $0.id == id }
+        if found == nil { found = await account.fetchEmail(id) }
+        guard let inbox = account.inbox?.id, let email = found else { return showInbox() }
+        let mailbox = email.mailboxIds[inbox] == true ? inbox : (account.home(of: email) ?? inbox)
+        // The list's row for its conversation, to mark as selected.
+        let row = account.page(inbox)?.emails.first { $0.threadId == email.threadId }?.id ?? id
+        revealRequest = row
+        opened = OpenedEmail(email: email, mailboxId: mailbox)
+        selectedEmail = row
         if selectedMailbox != inbox {
             keepsOpened = true
             selectedMailbox = inbox

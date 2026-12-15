@@ -317,10 +317,12 @@ public actor MailService {
     /// mailbox) alone, which the server knows at once; its full-text index
     /// of recipients lags behind delivery.
     public func emails(
-        receivedSince date: Date, in mailboxId: String? = nil, position: Int = 0, limit: Int = 50
+        receivedSince date: Date, in mailboxId: String? = nil, unreadOnly: Bool = false, position: Int = 0,
+        limit: Int = 50
     ) async throws -> [Email] {
         var filter: [String: JSONValue] = ["after": .string(JMAPCoding.formatDate(date))]
         if let mailboxId { filter["inMailbox"] = .string(mailboxId) }
+        if unreadOnly { filter["notKeyword"] = "$seen" }
         var builder = RequestBuilder()
         let query = builder.call(
             "Email/query",
