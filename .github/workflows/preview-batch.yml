@@ -7,8 +7,11 @@ name: Preview batch
 # 发成预发布 preview。也可以手动：
 #
 #   gh workflow run preview-batch.yml [-f force=true] [-f exclude="68 72"]
+# 用 pull_request，不用 pull_request_target：GitHub 默认不许公开仓库用后者（启动就失败）。
+# pull_request 读的是 PR 合进 main 的那个合并提交里的工作流，所以这个文件合进 main 之前
+# 开的 PR 也会触发；同仓库的 PR 拿得到写权限。脚本仍从 main 检出，不跑 PR 里的代码。
 on:
-  pull_request_target:
+  pull_request:
     types: [labeled, unlabeled, synchronize, reopened, closed, ready_for_review, converted_to_draft]
   workflow_dispatch:
     inputs:
@@ -27,12 +30,13 @@ permissions:
 jobs:
   plan:
     name: 排合集
-    # pull_request_target 跑的是 main 上的这个文件和脚本，只做 git 合并，不跑 PR 里的代码。
-    # 只有加、去别的标签不排。没打标签的 PR 推送也排：它可能叠在带标签的 PR 下面、
+    # 别人 fork 来的 PR 不排（令牌没有写权限）。只有加、去别的标签不排。没打标签的 PR 推送也排：它可能叠在带标签的 PR 下面、
     # 被带进了合集。每一轮都从头算整个合集，合集没变就什么都不做，所以多排几次没关系。
     if: >-
-      (github.event.action != 'labeled' && github.event.action != 'unlabeled') ||
-      github.event.label.name == '🚀 预览包'
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.pull_request.head.repo.full_name == github.repository &&
+       ((github.event.action != 'labeled' && github.event.action != 'unlabeled') ||
+        github.event.label.name == '🚀 预览包'))
     runs-on: ubuntu-latest
     # 新的一轮取消还在等的旧一轮：连着来的几次推送只排一次。
     concurrency:
