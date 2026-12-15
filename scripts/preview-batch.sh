@@ -169,13 +169,19 @@ plan() {
         published=$(gh release view "$tag" -R "$repo" --json body --jq .body 2>/dev/null | sed -n 's/^规格：//p' || true)
         if [ "$published" = "$spec" ]; then
             echo "已经发出去的就是这一包，不重打"
+            # 中间可能已经开始打别的组合（比如加了 B 又去掉）：停掉，删掉分支，
+            # 它就算打完也不会发（publish 只认分支还指着自己的构建）。
+            cancel_runs
+            git push -q origin --delete "$branch" 2>/dev/null || true
             update_skipped_notes ${skipped[@]+"${skipped[@]}"}
             return
         fi
         # 这一包正在打（分支上是它，而且有构建在排队或在跑）。上次推了分支却没开成构建，
         # 或者构建失败了，就再推一次、再开一次。
+        # 分支可能还没有（第一包，或删过）：读不到就当没有。
+        tip= current=
         read -r tip current < <(gh api "repos/$repo/commits/$branch" \
-            --jq '"\(.sha) \(.commit.message | split("\n") | map(select(startswith("规格："))) | first // "" | ltrimstr("规格："))"' 2>/dev/null || true)
+            --jq '"\(.sha) \(.commit.message | split("\n") | map(select(startswith("规格："))) | first // "" | ltrimstr("规格："))"' 2>/dev/null || true) || true
         if [ -n "${tip:-}" ] && [ "$current" = "$spec" ] &&
             [ "$(gh api -X GET "repos/$repo/actions/runs" -f branch="$branch" -f head_sha="$tip" \
                 --jq '[.workflow_runs[] | select(.status != "completed")] | length')" -gt 0 ]; then
