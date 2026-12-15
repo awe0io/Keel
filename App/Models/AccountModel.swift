@@ -384,8 +384,10 @@ final class AccountModel {
             var delay: Double = 2
             var reconnecting = false
             while !Task.isCancelled {
+                var opened = false
                 do {
                     let stream = try await service.stateChanges()
+                    opened = true
                     delay = 2
                     // Back after a drop: catch up on what changed meanwhile,
                     // now that the stream is open, so nothing falls in a gap
@@ -401,7 +403,10 @@ final class AccountModel {
                     self?.needsSignIn = true
                     return
                 } catch {
-                    // Dropped connection: back off and reconnect.
+                    // Dropped connection: back off and reconnect. If the
+                    // stream can't open at all (a proxy that blocks it), poll
+                    // instead at the same pace, so new mail still shows.
+                    if !opened, reconnecting { Task { await self?.refreshAll() } }
                 }
                 try? await Task.sleep(for: .seconds(delay))
                 delay = min(delay * 2, 60)

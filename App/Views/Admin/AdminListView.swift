@@ -295,7 +295,7 @@ struct AdminListView: View {
     private func refresh(_ id: String) async {
         guard let view, ids.contains(id) else { return }
         // The page's last save lands first.
-        for key in model.editKeys(for: id) { await model.writes[key]?.value }
+        for key in model.editKeys(for: id, of: view.objectName) { await model.writes[key]?.value }
         // If this fails the row keeps what it showed; pulling down reloads.
         guard let found = try? await model.service.get(
             view.objectName, ids: [id], properties: properties.isEmpty ? nil : properties)
@@ -353,8 +353,9 @@ struct AdminListView: View {
     /// Deleted items are not listed as unsaved, even when a save of one
     /// was still on its way (and fails now that the item is gone).
     private func forget(_ deleted: [String]) async {
+        let objectName = view?.objectName ?? viewName
         for id in deleted {
-            for key in model.editKeys(for: id) {
+            for key in model.editKeys(for: id, of: objectName) {
                 await model.writes[key]?.value
                 model.unsaved[key] = nil
             }
