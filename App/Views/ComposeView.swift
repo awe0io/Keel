@@ -207,7 +207,7 @@ struct ComposeView: View {
                 .padding(.trailing, 4)
                 .frame(minHeight: 44)
                 Divider().padding(.leading, 16)
-                if !message.attachments.isEmpty || !uploading.isEmpty {
+                if message.attachments.contains(where: { !MailService.isInline($0) }) || !uploading.isEmpty {
                     attachmentRow
                     Divider().padding(.leading, 16)
                 }
@@ -258,7 +258,8 @@ struct ComposeView: View {
                     .accessibilityElement(children: .combine)
                     .accessibilityLabel("正在上传 \(upload.name)")
                 }
-                ForEach(message.attachments, id: \.self) { part in
+                // Not the images the kept HTML shows: they go with it.
+                ForEach(message.attachments.filter { !MailService.isInline($0) }, id: \.self) { part in
                     HStack(spacing: 6) {
                         Image(systemName: part.symbol).foregroundStyle(.secondary)
                         Text(part.name?.isEmpty == false ? part.name! : "附件").lineLimit(1)

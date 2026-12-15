@@ -515,6 +515,26 @@ struct ComposingTests {
         #expect(html?.contains("Appendix") == true)
     }
 
+    @Test func keepsTheImagesAnHTMLDraftShows() throws {
+        var draft = Email(
+            id: "d1", threadId: "t", mailboxIds: ["d": true], keywords: ["$draft": true], receivedAt: Date(),
+            from: [EmailAddress(email: "tester@example.org")], subject: "Plan")
+        draft.textBody = [EmailBodyPart(partId: "1", type: "text/plain")]
+        draft.htmlBody = [
+            EmailBodyPart(partId: "2", type: "text/html"),
+            EmailBodyPart(partId: "3", blobId: "img", size: 5, name: "logo.png", type: "image/png", cid: "<logo@x>"),
+        ]
+        draft.bodyValues = ["1": EmailBodyValue(value: "Hello"), "2": EmailBodyValue(value: "<img src=\"cid:logo@x\">")]
+        var message = ReplyComposer.resume(draft, identities: [])
+        #expect(message.attachments.count == 1)
+        #expect(MailService.isInline(message.attachments[0]))
+        let kept = try #require(MailService.draftObject(message, mailboxId: "d")["attachments"]?.arrayValue)
+        #expect(kept.first?["cid"] == "logo@x")
+        // Edited: the HTML goes, and the image it showed with it.
+        message.body = "Hello again"
+        #expect(MailService.draftObject(message, mailboxId: "d")["attachments"] == nil)
+    }
+
     @Test func parsesRecipientFields() {
         let parsed = AddressFormatter.parse("Alice Chen <alice@example.org>, bob@example.net；\"Li, Carol\" <carol@example.com>")
         #expect(parsed == [

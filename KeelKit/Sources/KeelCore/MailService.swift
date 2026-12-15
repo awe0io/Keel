@@ -795,10 +795,15 @@ public actor MailService {
             && files(email.attachments ?? []) == files(message.attachments)
     }
 
+    /// Images an HTML body shows, not files of the message.
+    public static func isInline(_ part: EmailBodyPart) -> Bool {
+        part.disposition?.lowercased() == "inline" && part.cid != nil
+    }
+
     /// Attachments by name and size: one swapped for another of the same
     /// count still counts as a change.
     private static func files(_ parts: [EmailBodyPart]) -> [String] {
-        parts.map { "\($0.name ?? "")|\($0.size)" }.sorted()
+        parts.filter { !isInline($0) }.map { "\($0.name ?? "")|\($0.size)" }.sorted()
     }
 
     /// Drops drafts a send replaced and marks the original of a sent reply
@@ -892,6 +897,8 @@ public actor MailService {
         }()
         let files = message.attachments.compactMap { part -> JSONValue? in
             guard let blobId = part.blobId else { return nil }
+            // Shown by the HTML only: gone with it.
+            if isInline(part), let cid = MessageRenderer.cidKey(part.cid), !inlineCids.contains(cid) { return nil }
             var file: [String: JSONValue] = [
                 "blobId": .string(blobId), "type": .string(part.type), "disposition": "attachment",
             ]

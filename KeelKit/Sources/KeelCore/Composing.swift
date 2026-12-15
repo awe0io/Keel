@@ -80,6 +80,15 @@ public enum ReplyComposer {
         if let html = html(of: draft) {
             message.originalHTML = html
             message.originalText = message.body
+            // Images the HTML shows that sit in its body rather than among
+            // the files: carried along, inline, so they still show.
+            let carried = Set(message.attachments.compactMap(\.blobId))
+            for part in draft.htmlBody ?? [] where part.isImage && part.blobId != nil && part.cid != nil {
+                guard !carried.contains(part.blobId!) else { continue }
+                var inline = part
+                inline.disposition = "inline"
+                message.attachments.append(inline)
+            }
         }
         return message
     }
