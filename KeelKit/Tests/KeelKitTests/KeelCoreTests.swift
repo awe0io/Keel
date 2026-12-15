@@ -500,6 +500,21 @@ struct ComposingTests {
         #expect(edited["bodyValues"]?["html"] == nil)
     }
 
+    @Test func keepsAPlainAppendixOfAnHTMLDraft() {
+        var draft = Email(
+            id: "d1", threadId: "t", mailboxIds: ["d": true], keywords: ["$draft": true], receivedAt: Date(),
+            from: [EmailAddress(email: "tester@example.org")], subject: "Plan")
+        draft.textBody = [EmailBodyPart(partId: "1", type: "text/plain")]
+        draft.htmlBody = [EmailBodyPart(partId: "2", type: "text/html"), EmailBodyPart(partId: "3", type: "text/plain")]
+        draft.bodyValues = [
+            "1": EmailBodyValue(value: "Hello"), "2": EmailBodyValue(value: "<p>Hello</p>"),
+            "3": EmailBodyValue(value: "Appendix"),
+        ]
+        let html = ReplyComposer.resume(draft, identities: []).originalHTML
+        #expect(html?.hasPrefix("<p>Hello</p>") == true)
+        #expect(html?.contains("Appendix") == true)
+    }
+
     @Test func parsesRecipientFields() {
         let parsed = AddressFormatter.parse("Alice Chen <alice@example.org>, bob@example.net；\"Li, Carol\" <carol@example.com>")
         #expect(parsed == [

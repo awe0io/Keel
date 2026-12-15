@@ -84,14 +84,19 @@ public enum ReplyComposer {
         return message
     }
 
-    /// The HTML body of an email, if it has one.
+    /// The HTML body of an email, if it has one. Plain-text segments
+    /// among its HTML ones (an appendix) stay, in order, as HTML, as the
+    /// reader shows them.
     static func html(of email: Email) -> String? {
         let values = email.bodyValues ?? [:]
-        let parts = (email.htmlBody ?? []).compactMap { part -> String? in
-            guard part.type.lowercased() == "text/html", let id = part.partId else { return nil }
-            return values[id]?.value
+        let parts = email.htmlBody ?? []
+        guard parts.contains(where: { $0.type.lowercased() == "text/html" }) else { return nil }
+        let fragments = parts.compactMap { part -> String? in
+            let type = part.type.lowercased()
+            guard type.hasPrefix("text/"), let id = part.partId, let value = values[id]?.value else { return nil }
+            return type == "text/html" ? value : MessageRenderer.plainTextToHTML(value)
         }
-        return parts.isEmpty ? nil : parts.joined(separator: "\n")
+        return fragments.isEmpty ? nil : fragments.joined(separator: "\n")
     }
 
     public static func replySubject(_ subject: String) -> String {
