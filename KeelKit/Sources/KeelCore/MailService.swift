@@ -883,13 +883,19 @@ public actor MailService {
         // Files already on the server go by blob id; nothing is uploaded again.
         // With the HTML kept, the images it shows by Content-ID stay inline
         // under that ID; otherwise every file is a plain attachment.
-        let keptHTML = message.losesFormatting ? nil : message.originalHTML?.lowercased()
+        // Read as the reader reads them: any case, percent-encoded or not.
+        let inlineCids: Set<String> = {
+            guard !message.losesFormatting, let html = message.originalHTML else { return [] }
+            let keys = message.attachments.compactMap { MessageRenderer.cidKey($0.cid) }
+            let urls = Dictionary(keys.map { ($0, "") }, uniquingKeysWith: { first, _ in first })
+            return MessageRenderer.replacingCids(in: html, with: urls).1
+        }()
         let files = message.attachments.compactMap { part -> JSONValue? in
             guard let blobId = part.blobId else { return nil }
             var file: [String: JSONValue] = [
                 "blobId": .string(blobId), "type": .string(part.type), "disposition": "attachment",
             ]
-            if let keptHTML, let cid = MessageRenderer.cidKey(part.cid), keptHTML.contains("cid:\(cid)") {
+            if let cid = MessageRenderer.cidKey(part.cid), inlineCids.contains(cid) {
                 file["disposition"] = "inline"
                 file["cid"] = .string(part.cid!.trimmingCharacters(in: CharacterSet(charactersIn: "<> ")))
             }

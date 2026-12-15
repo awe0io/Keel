@@ -481,7 +481,7 @@ struct ComposingTests {
         #expect(!reloaded.losesFormatting)
         // An image the HTML shows stays inline under its Content-ID.
         var withImage = message
-        withImage.originalHTML = "<p>Hello <img src=\"cid:Logo@x\"></p>"
+        withImage.originalHTML = "<p>Hello <img src=\"cid:Logo%40x\"></p>"
         withImage.attachments = [
             EmailBodyPart(blobId: "b1", size: 3, name: "logo.png", type: "image/png", cid: "<logo@x>"),
             EmailBodyPart(blobId: "b2", size: 4, name: "plan.pdf", type: "application/pdf"),
