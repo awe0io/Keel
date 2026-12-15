@@ -715,11 +715,11 @@ struct MessageListView: View {
         .tint(.orange)
     }
 
-    @ViewBuilder
     private func deletesForever(_ email: Email) -> Bool {
         account.mailbox(id: context(email))?.role == "trash"
     }
 
+    @ViewBuilder
     private func trailingActions(_ email: Email) -> some View {
         let source = context(email)
         let role = account.mailbox(id: source)?.role
