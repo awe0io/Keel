@@ -158,7 +158,8 @@ public struct DeliveryReport: Sendable, Equatable {
             return
         }
         for (suffix, state) in Self.outcomes where type.hasSuffix(suffix) {
-            let kind = String(type.dropLast(suffix.count))
+            let stem = String(type.dropLast(suffix.count))
+            let kind = Self.lookups[stem] ?? stem
             settle(kind, state: state, stage: stage)
             return
         }
@@ -169,6 +170,10 @@ public struct DeliveryReport: Sendable, Equatable {
         if kind == "connection" { step.detail = stage.remoteIp }
         groups[groups.count - 1].steps.append(step)
     }
+
+    /// "Not found" drops the step's verb: `tlsaNotFound` answers
+    /// `tlsaLookupStart`.
+    private static let lookups = ["tlsa": "tlsaLookup", "mtaSts": "mtaStsFetch", "tlsRpt": "tlsRptLookup"]
 
     private static let outcomes: [(String, State)] = [
         ("Success", .succeeded), ("Completed", .succeeded), ("Error", .failed), ("NotFound", .absent),

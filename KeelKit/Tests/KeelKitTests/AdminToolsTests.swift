@@ -128,6 +128,17 @@ struct DeliveryTestTests {
         #expect(report.failure(address: false)?.detail == "Connection reset")
     }
 
+    @Test func settlesALookupThatFoundNothing() {
+        let report = DeliveryReport([
+            DeliveryStage(type: "mtaStsFetchStart"),
+            DeliveryStage(type: "mtaStsNotFound", elapsed: 3),
+            DeliveryStage(type: "tlsRptLookupStart"),
+            DeliveryStage(type: "tlsRptNotFound", elapsed: 3),
+        ])
+        #expect(report.groups[0].steps.map(\.kind) == ["mtaStsFetch", "tlsRptLookup"])
+        #expect(report.groups[0].steps.allSatisfy { $0.state == .absent })
+    }
+
     @Test func stopsWhatWasGoing() {
         var report = DeliveryReport([DeliveryStage(type: "mxLookupStart")])
         #expect(report.current?.kind == "mxLookup")
