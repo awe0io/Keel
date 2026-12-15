@@ -1,6 +1,9 @@
 import JMAP
 import KeelCore
+import PhotosUI
 import SwiftUI
+import UIKit
+import UniformTypeIdentifiers
 
 /// Writing a message. No cancel button: pulling the sheet down keeps what was
 /// written as a draft, on the device first and then on the server.
@@ -19,10 +22,24 @@ struct ComposeView: View {
     /// A try ended without the server's answer: it may have gone out.
     @State private var unanswered = false
     @State private var error: String?
+    @State private var errorTitle = "没能发送"
+    /// Files on their way up: shown with a spinner, and no sending yet.
+    @State private var uploading: [Upload] = []
+    @State private var picksPhotos = false
+    @State private var photos: [PhotosPickerItem] = []
+    @State private var picksFiles = false
+    /// The fields above the body, as tall as they are: at large text sizes
+    /// they scroll in at most half the height, so the body keeps room.
+    @State private var headerHeight: CGFloat = 0
     @FocusState private var focus: Field?
     @Environment(\.dismiss) private var dismiss
 
     enum Field { case to, cc, bcc, subject, body }
+
+    struct Upload: Identifiable {
+        let id = UUID()
+        let name: String
+    }
 
     private let original: OutgoingMessage
     /// The device copy this continues, when the draft never reached the server.
@@ -52,17 +69,81 @@ struct ComposeView: View {
 
     private var canSend: Bool {
         let current = current
-        return !isSending && !current.recipients.isEmpty
+        return !isSending && uploading.isEmpty && !current.recipients.isEmpty
             && current.recipients.allSatisfy { AddressFormatter.isValid($0.email) }
     }
 
     var body: some View {
         NavigationStack {
+            GeometryReader { proxy in
+                VStack(spacing: 0) {
+                    ScrollView {
+                        header
+                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headerHeight = $0 }
+                    }
+                    .scrollBounceBehavior(.basedOnSize)
+                    .frame(height: min(headerHeight, proxy.size.height * 0.5))
+                    TextEditor(text: $message.body)
+                        .focused($focus, equals: .body)
+                        .scrollContentBackground(.hidden)
+                        .padding(.horizontal, 11)
+                        .padding(.top, 4)
+                        .accessibilityLabel("正文")
+                }
+            }
+            // What is on screen is what goes out: no edits after tapping send.
+            .disabled(isSending)
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button {
+                        Task { await send() }
+                    } label: {
+                        if isSending {
+                            ProgressView()
+                        } else {
+                            Label("发送", systemImage: "arrow.up")
+                        }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .buttonBorderShape(.circle)
+                    .disabled(!canSend)
+                }
+            }
+            .photosPicker(isPresented: $picksPhotos, selection: $photos, matching: .any(of: [.images, .videos]))
+            .onChange(of: photos) {
+                let picked = photos
+                photos = []
+                guard !picked.isEmpty else { return }
+                clearAttachError()
+                for item in picked { Task { await attach(item) } }
+            }
+            .fileImporter(isPresented: $picksFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) {
+                result in
+                guard case .success(let urls) = result else { return }
+                clearAttachError()
+                for url in urls { Task { await attach(url) } }
+            }
+        }
+        // Pulling the sheet down mid-send would save a second copy of a
+        // message that is about to go out.
+        // Nor mid-upload: the draft kept would be missing that file.
+        .interactiveDismissDisabled(isSending || !uploading.isEmpty)
+        .onAppear {
+            focus = to.isEmpty ? .to : .body
+        }
+        .onDisappear(perform: keepDraft)
+    }
+
+    /// Everything above the body.
+    private var header: some View {
             VStack(spacing: 0) {
                 if let error {
-                    StatusCard(color: .red, title: "没能发送", detail: error)
+                    // A plain grey block with red words, not a red card.
+                    StatusCard(color: .red, title: errorTitle, detail: error)
                         .padding(12)
-                        .background(Color.red.opacity(0.12), in: RoundedRectangle(cornerRadius: 16))
+                        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                         .padding(.horizontal, 16)
                         .padding(.vertical, 8)
                 }
@@ -106,48 +187,43 @@ struct ComposeView: View {
                         .focused($focus, equals: .subject)
                         .submitLabel(.next)
                         .onSubmit { focus = .body }
+                        .accessibilityLabel("主题")
+                    Menu {
+                        Button {
+                            picksPhotos = true
+                        } label: {
+                            Label("照片或视频", systemImage: "photo.on.rectangle")
+                        }
+                        Button {
+                            picksFiles = true
+                        } label: {
+                            Label("文件", systemImage: "folder")
+                        }
+                    } label: {
+                        Image(systemName: "paperclip")
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel("添加附件")
                 }
-                .padding(.horizontal, 16)
+                .padding(.leading, 16)
+                .padding(.trailing, 4)
                 .frame(minHeight: 44)
                 Divider().padding(.leading, 16)
-                if !message.attachments.isEmpty {
+                if message.attachments.contains(where: { !message.isHTMLImage($0) }) || !uploading.isEmpty {
                     attachmentRow
                     Divider().padding(.leading, 16)
                 }
-                TextEditor(text: $message.body)
-                    .focused($focus, equals: .body)
-                    .scrollContentBackground(.hidden)
-                    .padding(.horizontal, 11)
-                    .padding(.top, 4)
-            }
-            // What is on screen is what goes out: no edits after tapping send.
-            .disabled(isSending)
-            .navigationTitle(title)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button {
-                        Task { await send() }
-                    } label: {
-                        if isSending {
-                            ProgressView()
-                        } else {
-                            Label("发送", systemImage: "arrow.up")
-                        }
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .buttonBorderShape(.circle)
-                    .disabled(!canSend)
+                if message.losesFormatting {
+                    Text("这封草稿原来带格式。改了正文后会存成纯文本，格式会去掉。")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 8)
+                    Divider().padding(.leading, 16)
                 }
             }
-        }
-        // Pulling the sheet down mid-send would save a second copy of a
-        // message that is about to go out.
-        .interactiveDismissDisabled(isSending)
-        .onAppear {
-            focus = to.isEmpty ? .to : .body
-        }
-        .onDisappear(perform: keepDraft)
     }
 
     private func addressRow(_ label: String, text: Binding<String>, field: Field) -> some View {
@@ -160,6 +236,7 @@ struct ComposeView: View {
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .focused($focus, equals: field)
+                    .accessibilityLabel(label)
             }
             .padding(.horizontal, 16)
             .frame(minHeight: 44)
@@ -167,11 +244,25 @@ struct ComposeView: View {
         }
     }
 
-    /// Files carried over from the original or the draft, each removable.
+    /// The files: carried over from the original or the draft, or added
+    /// here, each removable; ones still uploading with a spinner.
     private var attachmentRow: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                ForEach(message.attachments, id: \.self) { part in
+                ForEach(uploading) { upload in
+                    HStack(spacing: 6) {
+                        ProgressView().controlSize(.small)
+                        Text(upload.name).lineLimit(1)
+                    }
+                    .font(.subheadline)
+                    .padding(.horizontal, 12)
+                    .frame(height: 32)
+                    .background(Color(.secondarySystemBackground), in: Capsule())
+                    .accessibilityElement(children: .combine)
+                    .accessibilityLabel("正在上传 \(upload.name)")
+                }
+                // Not the images the kept HTML shows: they go with it.
+                ForEach(message.attachments.filter { !message.isHTMLImage($0) }, id: \.self) { part in
                     HStack(spacing: 6) {
                         Image(systemName: part.symbol).foregroundStyle(.secondary)
                         Text(part.name?.isEmpty == false ? part.name! : "附件").lineLimit(1)
@@ -181,22 +272,102 @@ struct ComposeView: View {
                         Button {
                             withAnimation(Motion.standard) { message.attachments.removeAll { $0 == part } }
                         } label: {
+                            // 44 to tap, though the capsule is 32 tall.
                             Image(systemName: "xmark.circle.fill")
                                 .foregroundStyle(.secondary)
-                                .frame(width: 32, height: 32)
+                                .frame(width: 44, height: 44)
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .padding(.vertical, -6)
+                        .padding(.trailing, -6)
                         .accessibilityLabel("移除 \(part.name ?? "附件")")
                     }
                     .font(.subheadline)
                     .padding(.leading, 12)
+                    .frame(height: 32)
                     .background(Color(.secondarySystemBackground), in: Capsule())
                 }
             }
             .padding(.horizontal, 16)
+            .padding(.vertical, 6)
         }
-        .padding(.vertical, 6)
+    }
+
+    // MARK: Attaching
+
+    private func attach(_ item: PhotosPickerItem) async {
+        let type = item.supportedContentTypes.first ?? .jpeg
+        let number = message.attachments.count + uploading.count + 1
+        var name = "照片 \(number).\(type.preferredFilenameExtension ?? "jpg")"
+        await upload(name: name) {
+            // As a file first: a long video is not read into memory just to
+            // learn it is too large.
+            guard let picked = try await item.loadTransferable(type: PickedFile.self) else {
+                throw CocoaError(.fileReadUnknown)
+            }
+            defer { try? FileManager.default.removeItem(at: picked.url) }
+            var data = try await readChecked(picked.url)
+            var mime = type.preferredMIMEType ?? "application/octet-stream"
+            // HEIC is not something every mail app can show: sent as JPEG.
+            if type.conforms(to: .heic) || type.conforms(to: .heif),
+                let jpeg = UIImage(data: data)?.jpegData(compressionQuality: 0.9)
+            {
+                data = jpeg
+                mime = "image/jpeg"
+                name = "照片 \(number).jpg"
+            }
+            return (data, name, mime)
+        }
+    }
+
+    private func attach(_ url: URL) async {
+        let name = url.lastPathComponent
+        await upload(name: name) {
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            let data = try await readChecked(url)
+            let type = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
+            return (data, name, type)
+        }
+    }
+
+    /// A new selection: what went wrong with the last one is past.
+    private func clearAttachError() {
+        if errorTitle == "没能添加附件" { error = nil }
+    }
+
+    /// A file's contents, once its size is known to be within what the
+    /// server takes.
+    private func readChecked(_ url: URL) async throws -> Data {
+        let limit = try await account.uploadLimit()
+        if let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size > limit {
+            throw MailError.tooLarge(limit: limit)
+        }
+        return try Data(contentsOf: url, options: .mappedIfSafe)
+    }
+
+    /// Reads a file and uploads it; on failure the composer says why.
+    private func upload(name: String, read: () async throws -> (Data, String, String)) async {
+        let pending = Upload(name: name)
+        withAnimation(Motion.standard) { uploading.append(pending) }
+        defer { withAnimation(Motion.standard) { uploading.removeAll { $0.id == pending.id } } }
+        do {
+            let (data, name, type) = try await read()
+            let part = try await account.upload(data, name: name, type: type)
+            // A failure of another file of the same selection stays shown.
+            withAnimation(Motion.standard) { message.attachments.append(part) }
+        } catch {
+            Feedback.warning()
+            let line = "“\(name)”：\(error.localizedDescription)"
+            // Each file that failed, not just the last.
+            if errorTitle == "没能添加附件", let earlier = self.error {
+                self.error = earlier + "\n" + line
+            } else {
+                self.error = line
+            }
+            errorTitle = "没能添加附件"
+        }
     }
 
     @ViewBuilder
@@ -281,6 +452,7 @@ struct ComposeView: View {
                     unanswered = false
                     message.messageId = OutgoingMessage.newMessageId(from: message.from)
                     Feedback.warning()
+                    errorTitle = "没能发送"
                     self.error = "改动之前的那一版其实已经发出去了。要把改过的这一版也发出去，再点一次发送。"
                     return
                 }
@@ -293,6 +465,7 @@ struct ComposeView: View {
             // Saved but not sent: the next try replaces that copy.
             if case MailError.notSubmitted(_, let saved?) = error { draftId = saved }
             Feedback.warning()
+            errorTitle = "没能发送"
             self.error = error.localizedDescription
         }
     }
@@ -309,5 +482,20 @@ struct ComposeView: View {
         // Unchanged: wherever it already is (Drafts, this device), it stays.
         guard current != original else { return }
         account.keepDraft(current, replacing: draftId, pending: pendingId)
+    }
+}
+
+/// A photo or video from the picker as a file in tmp (named `Keel-…`, so
+/// a launch clears any left behind), not as data in memory.
+struct PickedFile: Transferable {
+    let url: URL
+
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(importedContentType: .data) { received in
+            let copy = FileManager.default.temporaryDirectory
+                .appending(path: "Keel-\(UUID().uuidString)-\(received.file.lastPathComponent)")
+            try FileManager.default.copyItem(at: received.file, to: copy)
+            return PickedFile(url: copy)
+        }
     }
 }

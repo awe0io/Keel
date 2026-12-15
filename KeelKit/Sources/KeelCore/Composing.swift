@@ -77,7 +77,36 @@ public enum ReplyComposer {
         // Kept, so sending it looks in Sent first: a try whose answer got
         // lost may have left this copy behind.
         message.messageId = draft.messageId?.first
+        if let html = html(of: draft) {
+            message.originalHTML = html
+            message.originalText = message.body
+            // Images the HTML shows that sit in its body rather than among
+            // the files: carried along, inline, so they still show.
+            let carried = Set(message.attachments.compactMap(\.blobId))
+            for part in draft.htmlBody ?? [] where part.isImage && part.blobId != nil && part.cid != nil {
+                guard !carried.contains(part.blobId!) else { continue }
+                var inline = part
+                inline.disposition = "inline"
+                message.attachments.append(inline)
+                message.htmlImages.insert(part.blobId!)
+            }
+        }
         return message
+    }
+
+    /// The HTML body of an email, if it has one. Plain-text segments
+    /// among its HTML ones (an appendix) stay, in order, as HTML, as the
+    /// reader shows them.
+    static func html(of email: Email) -> String? {
+        let values = email.bodyValues ?? [:]
+        let parts = email.htmlBody ?? []
+        guard parts.contains(where: { $0.type.lowercased() == "text/html" }) else { return nil }
+        let fragments = parts.compactMap { part -> String? in
+            let type = part.type.lowercased()
+            guard type.hasPrefix("text/"), let id = part.partId, let value = values[id]?.value else { return nil }
+            return type == "text/html" ? value : MessageRenderer.plainTextToHTML(value)
+        }
+        return fragments.isEmpty ? nil : fragments.joined(separator: "\n")
     }
 
     public static func replySubject(_ subject: String) -> String {

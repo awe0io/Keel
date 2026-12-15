@@ -17,7 +17,7 @@ struct MessageBodyView: UIViewRepresentable {
         Coordinator(parent: self)
     }
 
-    func makeUIView(context: Context) -> WKWebView {
+    func makeUIView(context: Context) -> BodyWebView {
         let configuration = WKWebViewConfiguration()
         // The email's own JavaScript never runs; the sizing script below is
         // the app's and still does.
@@ -26,7 +26,12 @@ struct MessageBodyView: UIViewRepresentable {
         configuration.dataDetectorTypes = [.link, .phoneNumber]
         configuration.setURLSchemeHandler(context.coordinator.blobs, forURLScheme: MessageRenderer.blobScheme)
 
-        let webView = WKWebView(frame: .zero, configuration: configuration)
+        let webView = BodyWebView(frame: .zero, configuration: configuration)
+        // Rotated, or the iPad window resized: fitted to the new width.
+        webView.onWidthChange = { [weak coordinator = context.coordinator, weak webView] in
+            guard let coordinator, let webView else { return }
+            coordinator.fit(webView)
+        }
         webView.isOpaque = false
         webView.backgroundColor = .clear
         webView.scrollView.backgroundColor = .clear
@@ -38,7 +43,7 @@ struct MessageBodyView: UIViewRepresentable {
         return webView
     }
 
-    func updateUIView(_ webView: WKWebView, context: Context) {
+    func updateUIView(_ webView: BodyWebView, context: Context) {
         context.coordinator.parent = self
         context.coordinator.blobs.allowed = blobs
         context.coordinator.load(html, in: webView)
@@ -88,6 +93,10 @@ struct MessageBodyView: UIViewRepresentable {
             """
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            fit(webView)
+        }
+
+        func fit(_ webView: WKWebView) {
             webView.evaluateJavaScript(Self.fitScript) { [weak self] result, _ in
                 if let height = result as? Double {
                     Task { @MainActor in self?.setHeight(CGFloat(height)) }
@@ -162,5 +171,20 @@ final class BlobSchemeHandler: NSObject, WKURLSchemeHandler {
         let key = ObjectIdentifier(urlSchemeTask)
         tasks[key]?.cancel()
         tasks[key] = nil
+    }
+}
+
+/// Tells when its width changes, so a wide email is fitted again.
+final class BodyWebView: WKWebView {
+    var onWidthChange: (() -> Void)?
+    private var width: CGFloat = 0
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let now = bounds.width
+        guard abs(now - width) > 1 else { return }
+        let first = width == 0
+        width = now
+        if !first { onWidthChange?() }
     }
 }

@@ -461,6 +461,100 @@ struct ComposingTests {
         #expect(draft.hasTruncatedBody)
     }
 
+    @Test func keepsAnHTMLDraftsFormattingUntilTheTextIsEdited() throws {
+        var draft = Email(
+            id: "d1", threadId: "t", mailboxIds: ["d": true], keywords: ["$draft": true], receivedAt: Date(),
+            from: [EmailAddress(email: "tester@example.org")], subject: "Plan")
+        draft.textBody = [EmailBodyPart(partId: "1", type: "text/plain")]
+        draft.htmlBody = [EmailBodyPart(partId: "2", type: "text/html")]
+        draft.bodyValues = ["1": EmailBodyValue(value: "Hello"), "2": EmailBodyValue(value: "<p><b>Hello</b></p>")]
+        var message = ReplyComposer.resume(draft, identities: [])
+        #expect(message.originalHTML == "<p><b>Hello</b></p>")
+        #expect(!message.losesFormatting)
+        // Untouched: the HTML goes back with it.
+        let kept = MailService.draftObject(message, mailboxId: "d")
+        #expect(kept["htmlBody"] != nil)
+        #expect(kept["bodyValues"]?["html"]?["value"] == "<p><b>Hello</b></p>")
+        // Kept on the device, it still has its HTML.
+        let reloaded = try JSONDecoder().decode(OutgoingMessage.self, from: JSONEncoder().encode(message))
+        #expect(reloaded.originalHTML == message.originalHTML)
+        #expect(!reloaded.losesFormatting)
+        // An image the HTML shows stays inline under its Content-ID.
+        var withImage = message
+        withImage.originalHTML = "<p>Hello <img src=\"cid:Logo%40x\"></p>"
+        withImage.attachments = [
+            EmailBodyPart(blobId: "b1", size: 3, name: "logo.png", type: "image/png", cid: "<logo@x>"),
+            EmailBodyPart(blobId: "b2", size: 4, name: "plan.pdf", type: "application/pdf"),
+        ]
+        let files = try #require(MailService.draftObject(withImage, mailboxId: "d")["attachments"]?.arrayValue)
+        #expect(files.count == 2)
+        #expect(files.first?["disposition"] == "inline")
+        #expect(files.first?["cid"] == "logo@x")
+        #expect(files.last?["disposition"] == "attachment")
+        #expect(files.last?["cid"] == nil)
+        // Its sent copy, image inline as it went out, is the same message:
+        // a retry finds it instead of sending it twice.
+        var sent = Email(
+            id: "s1", threadId: "t", mailboxIds: ["s": true], receivedAt: Date(),
+            from: [EmailAddress(email: "tester@example.org")], subject: "Plan")
+        sent.textBody = [EmailBodyPart(partId: "1", type: "text/plain")]
+        sent.bodyValues = ["1": EmailBodyValue(value: "Hello")]
+        sent.attachments = [
+            EmailBodyPart(blobId: "c1", size: 3, name: "logo.png", type: "image/png", disposition: "inline", cid: "<logo@x>"),
+            EmailBodyPart(blobId: "c2", size: 4, name: "plan.pdf", type: "application/pdf", disposition: "attachment"),
+        ]
+        #expect(MailService.isSame(withImage, as: sent))
+        sent.attachments?.removeLast()
+        #expect(!MailService.isSame(withImage, as: sent))
+        // Edited: plain text only, and the composer says so.
+        message.body = "Hello again"
+        #expect(message.losesFormatting)
+        let edited = MailService.draftObject(message, mailboxId: "d")
+        #expect(edited["htmlBody"] == nil)
+        #expect(edited["bodyValues"]?["html"] == nil)
+    }
+
+    @Test func keepsAPlainAppendixOfAnHTMLDraft() {
+        var draft = Email(
+            id: "d1", threadId: "t", mailboxIds: ["d": true], keywords: ["$draft": true], receivedAt: Date(),
+            from: [EmailAddress(email: "tester@example.org")], subject: "Plan")
+        draft.textBody = [EmailBodyPart(partId: "1", type: "text/plain")]
+        draft.htmlBody = [EmailBodyPart(partId: "2", type: "text/html"), EmailBodyPart(partId: "3", type: "text/plain")]
+        draft.bodyValues = [
+            "1": EmailBodyValue(value: "Hello"), "2": EmailBodyValue(value: "<p>Hello</p>"),
+            "3": EmailBodyValue(value: "Appendix"),
+        ]
+        let html = ReplyComposer.resume(draft, identities: []).originalHTML
+        #expect(html?.hasPrefix("<p>Hello</p>") == true)
+        #expect(html?.contains("Appendix") == true)
+    }
+
+    @Test func keepsTheImagesAnHTMLDraftShows() throws {
+        var draft = Email(
+            id: "d1", threadId: "t", mailboxIds: ["d": true], keywords: ["$draft": true], receivedAt: Date(),
+            from: [EmailAddress(email: "tester@example.org")], subject: "Plan")
+        draft.textBody = [EmailBodyPart(partId: "1", type: "text/plain")]
+        draft.htmlBody = [
+            EmailBodyPart(partId: "2", type: "text/html"),
+            EmailBodyPart(partId: "3", blobId: "img", size: 5, name: "logo.png", type: "image/png", cid: "<logo@x>"),
+        ]
+        draft.bodyValues = ["1": EmailBodyValue(value: "Hello"), "2": EmailBodyValue(value: "<img src=\"cid:logo@x\">")]
+        var message = ReplyComposer.resume(draft, identities: [])
+        #expect(message.attachments.count == 1)
+        #expect(message.isHTMLImage(message.attachments[0]))
+        let kept = try #require(MailService.draftObject(message, mailboxId: "d")["attachments"]?.arrayValue)
+        #expect(kept.first?["cid"] == "logo@x")
+        // Edited: the HTML goes, and the image it showed with it; a file
+        // that is inline but not shown by it (a forward's) stays.
+        message.body = "Hello again"
+        #expect(MailService.draftObject(message, mailboxId: "d")["attachments"] == nil)
+        message.attachments.append(
+            EmailBodyPart(blobId: "file", size: 3, name: "a.png", type: "image/png", disposition: "inline", cid: "<a@x>"))
+        let files = try #require(MailService.draftObject(message, mailboxId: "d")["attachments"]?.arrayValue)
+        #expect(files.count == 1)
+        #expect(files.first?["blobId"] == "file")
+    }
+
     @Test func parsesRecipientFields() {
         let parsed = AddressFormatter.parse("Alice Chen <alice@example.org>, bob@example.net；\"Li, Carol\" <carol@example.com>")
         #expect(parsed == [

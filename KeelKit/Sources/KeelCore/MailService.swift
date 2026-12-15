@@ -97,6 +97,22 @@ public struct OutgoingMessage: Sendable, Equatable, Codable {
     /// try and kept for every retry, so a send whose answer got lost can be
     /// found in Sent instead of going out twice.
     public var messageId: String?
+    /// A draft written as HTML elsewhere (webmail): its HTML, and the text
+    /// the composer showed for it. While that text is not edited, the HTML
+    /// goes out with it, so the formatting stays; once edited, plain text.
+    public var originalHTML: String?
+    public var originalText: String?
+    /// Blob ids of the images that HTML shows from its own body: carried
+    /// for it, not files of the message, and gone when it is.
+    public var htmlImages: Set<String> = []
+
+    /// One of `htmlImages`.
+    public func isHTMLImage(_ part: EmailBodyPart) -> Bool {
+        part.blobId.map(htmlImages.contains) ?? false
+    }
+
+    /// Whether saving or sending this drops the formatting it came with.
+    public var losesFormatting: Bool { originalHTML != nil && body != originalText }
 
     public init(
         identityId: String? = nil, from: EmailAddress, to: [EmailAddress] = [], cc: [EmailAddress] = [],
@@ -134,6 +150,9 @@ public struct OutgoingMessage: Sendable, Equatable, Codable {
         forwarding = try c.decodeIfPresent(String.self, forKey: .forwarding)
         attachments = try c.decodeIfPresent([EmailBodyPart].self, forKey: .attachments) ?? []
         messageId = try c.decodeIfPresent(String.self, forKey: .messageId)
+        originalHTML = try c.decodeIfPresent(String.self, forKey: .originalHTML)
+        originalText = try c.decodeIfPresent(String.self, forKey: .originalText)
+        htmlImages = try c.decodeIfPresent(Set<String>.self, forKey: .htmlImages) ?? []
     }
 
     /// A new Message-ID on the sender's domain.
@@ -158,6 +177,8 @@ public enum MailError: Error, Sendable, Equatable, LocalizedError {
     /// The message was saved but not sent. `draftId` is the version now in
     /// Drafts, for the composer to replace on the next try.
     case notSubmitted(reason: String, draftId: String?)
+    /// A file bigger than the server takes in one upload, in bytes.
+    case tooLarge(limit: Int)
 
     public var errorDescription: String? {
         switch self {
@@ -166,6 +187,8 @@ public enum MailError: Error, Sendable, Equatable, LocalizedError {
         case .noIdentity: return "没有可以用来发信的地址，请在 Stalwart 里给账号加一个邮箱地址"
         case .rejected(let error): return error.description ?? "服务器拒绝了这个操作（\(error.type)）"
         case .notSubmitted(let reason, _): return reason
+        case .tooLarge(let limit):
+            return "文件太大，服务器一次最多收 \(ByteCountFormatter.string(fromByteCount: Int64(limit), countStyle: .file))"
         }
     }
 }
@@ -778,7 +801,32 @@ public actor MailService {
             && addresses(email.cc) == addresses(message.cc)
             && addresses(email.bcc) == addresses(message.bcc)
             && text(ReplyComposer.plainText(of: email)) == text(message.body)
-            && (email.attachments ?? []).count == message.attachments.count
+            && files(email.attachments ?? [], skipping: { $0.isInline && $0.cid != nil })
+                == files(message.attachments, skipping: { !sendsAsAttachment($0, of: message) })
+    }
+
+    /// Content-IDs (as `MessageRenderer.cidKey` reads them) of the files the
+    /// kept HTML shows: these go out inline.
+    static func inlineCids(of message: OutgoingMessage) -> Set<String> {
+        guard !message.losesFormatting, let html = message.originalHTML else { return [] }
+        let keys = message.attachments.compactMap { MessageRenderer.cidKey($0.cid) }
+        let urls = Dictionary(keys.map { ($0, "") }, uniquingKeysWith: { first, _ in first })
+        return MessageRenderer.replacingCids(in: html, with: urls).1
+    }
+
+    /// Whether `draftObject` sends a file as a plain attachment: not
+    /// inline under the HTML, and not dropped with it.
+    private static func sendsAsAttachment(_ part: EmailBodyPart, of message: OutgoingMessage) -> Bool {
+        guard part.blobId != nil else { return false }
+        let inline = MessageRenderer.cidKey(part.cid).map(inlineCids(of: message).contains) ?? false
+        return !inline && !message.isHTMLImage(part)
+    }
+
+    /// Attachments by name and size: one swapped for another of the same
+    /// count still counts as a change. Images shown inline are not counted
+    /// on either side: each side by the same rule as it goes out.
+    private static func files(_ parts: [EmailBodyPart], skipping: (EmailBodyPart) -> Bool) -> [String] {
+        parts.filter { !skipping($0) }.map { "\($0.name ?? "")|\($0.size)" }.sorted()
     }
 
     /// Drops drafts a send replaced and marks the original of a sent reply
@@ -848,6 +896,12 @@ public actor MailService {
             "textBody": [["partId": "text", "type": "text/plain"]],
             "bodyValues": ["text": ["value": .string(message.body)]],
         ]
+        if let html = message.originalHTML, !message.losesFormatting {
+            draft["htmlBody"] = [["partId": "html", "type": "text/html"]]
+            draft["bodyValues"] = [
+                "text": ["value": .string(message.body)], "html": ["value": .string(html)],
+            ]
+        }
         if !message.to.isEmpty { draft["to"] = addresses(message.to) }
         if !message.cc.isEmpty { draft["cc"] = addresses(message.cc) }
         if !message.bcc.isEmpty { draft["bcc"] = addresses(message.bcc) }
@@ -855,11 +909,23 @@ public actor MailService {
         if let references = message.references, !references.isEmpty { draft["references"] = .strings(references) }
         if let messageId = message.messageId { draft["messageId"] = .strings([messageId]) }
         // Files already on the server go by blob id; nothing is uploaded again.
+        // With the HTML kept, the images it shows by Content-ID stay inline
+        // under that ID; otherwise every file is a plain attachment.
+        // Read as the reader reads them: any case, percent-encoded or not.
+        let inlineCids = Self.inlineCids(of: message)
         let files = message.attachments.compactMap { part -> JSONValue? in
             guard let blobId = part.blobId else { return nil }
+            // Shown by the HTML only: gone with it.
+            if message.isHTMLImage(part), !(MessageRenderer.cidKey(part.cid).map(inlineCids.contains) ?? false) {
+                return nil
+            }
             var file: [String: JSONValue] = [
                 "blobId": .string(blobId), "type": .string(part.type), "disposition": "attachment",
             ]
+            if let cid = MessageRenderer.cidKey(part.cid), inlineCids.contains(cid) {
+                file["disposition"] = "inline"
+                file["cid"] = .string(part.cid!.trimmingCharacters(in: CharacterSet(charactersIn: "<> ")))
+            }
             if let name = part.name, !name.isEmpty { file["name"] = .string(name) }
             return .object(file)
         }
@@ -868,6 +934,44 @@ public actor MailService {
     }
 
     // MARK: Blobs, quota, push
+
+    /// A file to attach: uploaded now, and sent by its blob id. No more
+    /// at once than the server takes (`maxConcurrentUpload`); the rest wait
+    /// their turn instead of being turned away.
+    public func upload(_ data: Data, name: String, type: String) async throws -> EmailBodyPart {
+        let core = await limits()
+        guard data.count <= core.maxSizeUpload else { throw MailError.tooLarge(limit: core.maxSizeUpload) }
+        await takeUploadSlot(max(1, core.maxConcurrentUpload))
+        defer { freeUploadSlot() }
+        let uploaded = try await client.upload(data, contentType: type, accountId: accountId)
+        return EmailBodyPart(
+            blobId: uploaded.blobId, size: uploaded.size, name: name, type: type, disposition: "attachment")
+    }
+
+    /// The largest file the server takes, to check before reading one.
+    public func uploadLimit() async -> Int {
+        await limits().maxSizeUpload
+    }
+
+    private var uploadsRunning = 0
+    private var uploadsWaiting: [CheckedContinuation<Void, Never>] = []
+
+    private func takeUploadSlot(_ limit: Int) async {
+        if uploadsRunning < limit {
+            uploadsRunning += 1
+            return
+        }
+        // Handed the slot of an upload that finished.
+        await withCheckedContinuation { uploadsWaiting.append($0) }
+    }
+
+    private func freeUploadSlot() {
+        if uploadsWaiting.isEmpty {
+            uploadsRunning -= 1
+        } else {
+            uploadsWaiting.removeFirst().resume()
+        }
+    }
 
     public func blob(_ part: EmailBodyPart) async throws -> Data {
         guard let blobId = part.blobId else { throw JMAPError.missingResponse("blobId") }

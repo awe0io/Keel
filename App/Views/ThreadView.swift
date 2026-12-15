@@ -31,7 +31,7 @@ struct ThreadView: View {
                 if let error {
                     StatusCard(color: .red, title: "没能打开这封邮件", detail: error)
                         .padding(12)
-                        .background(Color.red.opacity(0.12), in: RoundedRectangle(cornerRadius: 16))
+                        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                         .padding(.horizontal, 16)
                 } else if emails.isEmpty {
                     ProgressView()
@@ -276,36 +276,47 @@ private struct MessageView: View {
         .quickLookPreview($previewURL)
     }
 
+    /// The sender line folds the message; the recipients line under it is
+    /// its own control, not inside that one (a tap there opened both).
     private var header: some View {
-        Button(action: toggle) {
-            HStack(alignment: .top, spacing: 12) {
+        HStack(alignment: .top, spacing: 12) {
+            Button(action: toggle) {
                 Avatar(address: email.from?.first)
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(alignment: .firstTextBaseline) {
-                        Text(email.from?.first?.displayName ?? "无发件人")
-                            .font(.body.weight(.semibold))
-                            .lineLimit(1)
-                        Spacer(minLength: 8)
-                        Text(MailDateFormatter.listString(for: email.receivedAt))
-                            .font(.subheadline)
-                            .monospacedDigit()
-                            .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Button(action: toggle) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(alignment: .firstTextBaseline) {
+                            Text(email.from?.first?.displayName ?? "无发件人")
+                                .font(.body.weight(.semibold))
+                                .lineLimit(1)
+                            Spacer(minLength: 8)
+                            Text(MailDateFormatter.listString(for: email.receivedAt))
+                                .font(.subheadline)
+                                .monospacedDigit()
+                                .foregroundStyle(.secondary)
+                        }
+                        if !isExpanded {
+                            Text(email.preview ?? "")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
                     }
-                    if isExpanded {
-                        recipientsLine
-                    } else {
-                        Text(email.preview ?? "")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint(isExpanded ? "轻点两下收起这封" : "轻点两下展开这封")
+                if isExpanded {
+                    recipientsLine
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
     }
 
     @ViewBuilder
@@ -324,18 +335,28 @@ private struct MessageView: View {
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
+            .contentShape(Rectangle())
             .onTapGesture { showsRecipients = false }
+            .accessibilityElement(children: .combine)
+            .accessibilityAction(named: "收起收件人") { showsRecipients = false }
         } else {
             let names = (to + cc).map { me.contains($0.email.lowercased()) ? "我" : $0.displayName }
             let summary: String = {
                 guard let first = names.first else { return "无收件人" }
                 return names.count == 1 ? "发给 \(first)" : "发给 \(first) 和另外 \(names.count - 1) 人"
             }()
-            Text(summary)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .onTapGesture { showsRecipients = true }
+            Button {
+                showsRecipients = true
+            } label: {
+                Text(summary)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("轻点两下显示全部收件人")
         }
     }
 
@@ -377,7 +398,9 @@ private struct MessageView: View {
                 .buttonStyle(.plain)
             }
         }
-        .background(Color.keelSurface, in: RoundedRectangle(cornerRadius: 16))
+        // Grey, not the grouped-list surface: the reader is white in light
+        // mode, and a white block on it had no edge.
+        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .padding(.horizontal, 16)
         .padding(.bottom, 12)
     }

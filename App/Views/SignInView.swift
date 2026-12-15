@@ -230,6 +230,15 @@ struct SignInView: View {
                 } else {
                     heading("找到你的 Stalwart 了", serverLine)
                 }
+                if let elsewhere = loginPageElsewhere {
+                    // The token will go to the mail server, but the sign-in
+                    // page is on another host: worth a look before typing a
+                    // password there.
+                    Label("登录页在 \(elsewhere)，不是 \(model.found?.sessionURL.host() ?? "")。确认是你的服务器再继续。", systemImage: "exclamationmark.triangle.fill")
+                        .font(.footnote)
+                        .foregroundStyle(.blue)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
                 if let error = model.error { errorLine(error) }
             case .username:
                 heading("用户名是？", "Stalwart 里的登录名和邮箱不一样时才需要填。")
@@ -401,6 +410,16 @@ struct SignInView: View {
         case .method: return model.found != nil
         case .password: return model.canSignInWithPassword
         }
+    }
+
+    /// The OAuth sign-in page's host (where the password is typed), when
+    /// it is not the mail server's.
+    private var loginPageElsewhere: String? {
+        guard let found = model.found, let endpoint = found.oauth?.authorizationEndpoint,
+            let page = endpoint.host()?.lowercased(), let server = found.sessionURL.host()?.lowercased(),
+            page != server
+        else { return nil }
+        return page
     }
 
     private var primaryButton: some View {
