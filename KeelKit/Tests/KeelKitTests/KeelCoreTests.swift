@@ -588,6 +588,12 @@ struct OAuthTests {
         #expect(throws: OAuthError.server(code: "access_denied", description: nil)) {
             try OAuthClient.code(from: denied, state: "s1", issuer: issuer)
         }
+        // A server that says it sends `iss`: a redirect without it is refused.
+        let noIssuer = try #require(URL(string: "keel://oauth?code=abc&state=s1"))
+        #expect(try OAuthClient.code(from: noIssuer, state: "s1", issuer: issuer) == "abc")
+        #expect(throws: OAuthError.issuerMismatch) {
+            try OAuthClient.code(from: noIssuer, state: "s1", issuer: issuer, requiresIssuer: true)
+        }
     }
 
     @Test func refreshesOnceForConcurrentFailures() async throws {

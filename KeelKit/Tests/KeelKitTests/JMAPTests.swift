@@ -427,4 +427,15 @@ struct CredentialTests {
         #expect(!Origin.same(base, URL(string: "https://mail.example.org:8443/jmap/")!))
         #expect(!Origin.same(base, URL(string: "https://example.org/jmap/")!))
     }
+
+    @Test func redirectsKeepCredentialsOnTheirSite() {
+        let api = URL(string: "https://mail.example.org/jmap/")!
+        // With credentials: followed on the same site, stopped elsewhere.
+        #expect(CredentialRedirects.follows(from: api, to: URL(string: "https://mail.example.org/jmap/api/")!, credentialed: true))
+        #expect(!CredentialRedirects.follows(from: api, to: URL(string: "https://evil.example/")!, credentialed: true))
+        #expect(!CredentialRedirects.follows(from: api, to: URL(string: "http://mail.example.org/jmap/")!, credentialed: true))
+        #expect(!CredentialRedirects.follows(from: api, to: nil, credentialed: true))
+        // Without: anywhere.
+        #expect(CredentialRedirects.follows(from: api, to: URL(string: "https://cdn.example/")!, credentialed: false))
+    }
 }

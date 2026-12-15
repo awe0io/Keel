@@ -232,8 +232,10 @@ struct AccountRootView: View {
                 tempMail.isShowingAddresses = showsTempMail
                 if showsTempMail { tempMail.dismissArrived() }
             }
-            .task(id: account.service != nil && account.features.management) {
-                guard account.service != nil, account.features.management else { return }
+            // Only while on screen: in the background it would keep waking
+            // the radio for nothing.
+            .task(id: "\(account.service != nil)-\(account.features.management)-\(scenePhase == .active)") {
+                guard account.service != nil, account.features.management, scenePhase == .active else { return }
                 await tempMail.load()
                 await tempMail.loadMail(full: true)
                 var ticks = 0
@@ -250,7 +252,10 @@ struct AccountRootView: View {
                 }
             }
             .onChange(of: account.mailChanges) {
-                // Something moved or went: look at all of it again.
+                // Something moved or went: look at all of it again. With only
+                // expired addresses nothing new can come, unless their
+                // mail is on screen.
+                guard !tempMail.live.isEmpty || showsTempMail else { return }
                 Task { await tempMail.loadMail(full: true) }
             }
             .onChange(of: scenePhase, initial: true) { _, phase in

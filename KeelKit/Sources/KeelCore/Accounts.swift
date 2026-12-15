@@ -62,10 +62,16 @@ public struct AccountConfig: Codable, Sendable, Hashable, Identifiable {
 
     /// The same account on the same server (signed in again, perhaps another
     /// way): same host and port, same account name.
+    /// `https://host` and `https://host:443` are the same server.
     public func isSameAccount(as other: AccountConfig) -> Bool {
-        sessionURL.host()?.lowercased() == other.sessionURL.host()?.lowercased()
-            && sessionURL.port == other.sessionURL.port
+        sessionURL.scheme?.lowercased() == other.sessionURL.scheme?.lowercased()
+            && sessionURL.host()?.lowercased() == other.sessionURL.host()?.lowercased()
+            && Self.port(of: sessionURL) == Self.port(of: other.sessionURL)
             && displayName.caseInsensitiveCompare(other.displayName) == .orderedSame
+    }
+
+    private static func port(of url: URL) -> Int? {
+        url.port ?? (url.scheme?.lowercased() == "https" ? 443 : url.scheme?.lowercased() == "http" ? 80 : nil)
     }
 }
 

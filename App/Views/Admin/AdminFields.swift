@@ -350,7 +350,8 @@ struct AdminNumberField: View {
         LabeledContent(label) {
             HStack(spacing: 8) {
                 TextField(label, text: $text, prompt: Text(nullable ? "不设" : "0"))
-                    .keyboardType(format == .float || !units.isEmpty ? .decimalPad : .numberPad)
+                    // The number pads have no minus sign; some settings take one.
+                    .keyboardType(.numbersAndPunctuation)
                     .multilineTextAlignment(.trailing)
                     .monospacedDigit()
                     .focused($focused)

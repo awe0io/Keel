@@ -63,18 +63,22 @@ private final class RedirectBlocker: NSObject, URLSessionTaskDelegate, @unchecke
 /// Follows redirects, except one that would carry the `Authorization`
 /// header to another site: URLSession keeps the header on every hop. That
 /// one stops, and the caller sees the 3xx.
-private final class CredentialRedirects: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+final class CredentialRedirects: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     func urlSession(
         _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
         newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void
     ) {
         let from = task.originalRequest?.url ?? response.url
         let credentialed = task.originalRequest?.value(forHTTPHeaderField: "Authorization") != nil
-        if credentialed, let from, let to = request.url, !Origin.same(from, to) {
-            completionHandler(nil)
-        } else {
-            completionHandler(request)
-        }
+        completionHandler(Self.follows(from: from, to: request.url, credentialed: credentialed) ? request : nil)
+    }
+
+    /// Whether a redirect is followed: always without credentials, with
+    /// them only to the same origin.
+    static func follows(from: URL?, to: URL?, credentialed: Bool) -> Bool {
+        guard credentialed else { return true }
+        guard let from, let to else { return false }
+        return Origin.same(from, to)
     }
 }
 

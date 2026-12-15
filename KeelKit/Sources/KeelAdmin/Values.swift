@@ -279,9 +279,23 @@ public struct AdminDraft: Sendable, Equatable {
                 diff(old[key] ?? .null, new[key] ?? .null, path: path + "/" + escape(key), into: &changes)
             }
         } else if after != .string(maskedSecret) {
-            changes[path] = after
+            // A new variant goes whole, but not with a secret it carried
+            // over still masked: "****" would be saved as the secret.
+            changes[path] = withoutMasks(after)
         }
     }
+
+    /// The value with every masked secret left out.
+    static func withoutMasks(_ value: JSONValue) -> JSONValue {
+        switch value {
+        case .array(let items): return .array(items.filter { !containsMaskItself($0) }.map(withoutMasks))
+        case .object(let object):
+            return .object(object.filter { $0.value != .string(maskedSecret) }.mapValues(withoutMasks))
+        default: return value
+        }
+    }
+
+    private static func containsMaskItself(_ value: JSONValue) -> Bool { value == .string(maskedSecret) }
 
     /// JSON pointer escaping (RFC 6901).
     static func escape(_ key: String) -> String {

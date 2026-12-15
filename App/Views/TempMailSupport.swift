@@ -94,6 +94,16 @@ struct ManagementGate<Content: View>: View {
             } else {
                 ProgressView()
             }
+        } else if account.managementCheckFailed {
+            ContentUnavailableView {
+                Label("读不到服务器的授权信息", systemImage: "wifi.exclamationmark")
+            } description: {
+                Text("可能是网络不稳，稍后再试。")
+            } actions: {
+                Button("重试") { Task { await account.checkManagementGrant() } }
+                    .prominentGlassButton()
+            }
+            .inUpperThird()
         } else {
             EmptyState(title: "服务器没开放\(feature)", systemImage: systemImage, detail: "要 Stalwart 1.2 以上的服务器。")
         }

@@ -126,7 +126,19 @@ public struct AdminService: Sendable {
     }
 
     /// Items by id, with the given properties (all when nil).
+    /// Many ids go in batches of what the server takes in one get.
     public func get(_ objectName: String, ids: [String]?, properties: [String]? = nil) async throws -> [JSONValue] {
+        guard let ids else { return try await getBatch(objectName, ids: nil, properties: properties) }
+        let size = max(1, await limits().maxObjectsInGet)
+        var list: [JSONValue] = []
+        for start in stride(from: 0, to: ids.count, by: size) {
+            let chunk = Array(ids[start..<min(start + size, ids.count)])
+            list += try await getBatch(objectName, ids: chunk, properties: properties)
+        }
+        return list
+    }
+
+    private func getBatch(_ objectName: String, ids: [String]?, properties: [String]?) async throws -> [JSONValue] {
         var request = builder()
         var arguments: [String: JSONValue] = [
             "accountId": .string(accountId), "ids": ids.map { .strings($0) } ?? .null,
@@ -134,6 +146,11 @@ public struct AdminService: Sendable {
         if let properties { arguments["properties"] = .strings(Array(Set(properties + ["id"])).sorted()) }
         let call = request.call("\(objectName)/get", arguments, as: AdminGetResponse.self)
         return try await client.send(request).get(call).list
+    }
+
+    /// The server's limits on one request, the defaults if unknown.
+    private func limits() async -> CoreCapabilities {
+        (try? await client.currentEndpoints().session.core) ?? CoreCapabilities()
     }
 
     /// One item with every property; `singleton` for singletons.
@@ -165,6 +182,7 @@ public struct AdminService: Sendable {
 
     /// Sets the same properties on many items, in batches the server takes.
     public func update(_ objectName: String, ids: [String], _ patch: [String: JSONValue], batch: Int = 100) async throws {
+        let batch = max(1, min(batch, await limits().maxObjectsInSet))
         for start in stride(from: 0, to: ids.count, by: batch) {
             let chunk = ids[start..<min(start + batch, ids.count)]
             let update = JSONValue.object(Dictionary(uniqueKeysWithValues: chunk.map { ($0, JSONValue.object(patch)) }))
@@ -174,6 +192,7 @@ public struct AdminService: Sendable {
     }
 
     public func destroy(_ objectName: String, ids: [String], batch: Int = 100) async throws {
+        let batch = max(1, min(batch, await limits().maxObjectsInSet))
         for start in stride(from: 0, to: ids.count, by: batch) {
             let chunk = Array(ids[start..<min(start + batch, ids.count)])
             let response = try await set(objectName, ["destroy": .strings(chunk)])

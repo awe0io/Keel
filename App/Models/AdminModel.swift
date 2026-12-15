@@ -84,6 +84,17 @@ final class AdminModel {
         access.map { !ServerHomeView.visible($0).isEmpty } ?? false
     }
 
+    /// Every key an item's edits are kept under: its own list's, and that
+    /// of another view of it a "查看" opened. Ids repeat across object
+    /// types, so only views of the same object count.
+    func editKeys(for id: String, of objectName: String) -> [String] {
+        Set(writes.keys).union(unsaved.keys).filter { key in
+            guard key.hasSuffix("#\(id)") else { return false }
+            let viewName = String(key.dropLast(id.count + 1))
+            return (schema?.resolve(viewName)?.objectName ?? viewName) == objectName
+        }.sorted()
+    }
+
     /// Why this item can't be deleted here; nil when it can.
     func protection(_ objectName: String, id: String) -> String? {
         (me ?? AdminSelf(accountId: service.accountId)).protection(objectName, id: id)

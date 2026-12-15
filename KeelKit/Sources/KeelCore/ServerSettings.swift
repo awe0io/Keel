@@ -159,7 +159,7 @@ extension MailService {
     }
 
     /// Removes the temporary addresses Keel made that expired before
-    /// `cutoff`, in one request, and returns their ids. Expired ones still
+    /// `cutoff`, and returns their ids. Expired ones still
     /// count against the server's limit.
     @discardableResult
     public func clearExpiredTemporaryAddresses(
@@ -173,7 +173,10 @@ extension MailService {
         }
         let ids = all.filter { TempMail.isOurs($0) && ($0.expiresAt ?? cutoff) < cutoff }.map(\.id)
         guard !ids.isEmpty else { return [] }
-        try await manage("MaskedEmail", ["destroy": .strings(ids)])
+        // In as many requests as the server's limit asks for.
+        for chunk in Self.chunks(ids, size: await limits().maxObjectsInSet) {
+            try await manage("MaskedEmail", ["destroy": .strings(chunk)])
+        }
         return Set(ids)
     }
 

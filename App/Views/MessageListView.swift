@@ -440,7 +440,7 @@ struct MessageListView: View {
                 !found.emails.contains(where: { $0.id == selectedId }),
                 let openRow = filtered?.emails.first(where: { $0.id == selectedId })
                     ?? (pinnedRow?.id == selectedId ? pinnedRow : nil),
-                !account.pendingDestroyThreads.contains(openRow.threadId)
+                !isPendingDeleteHere(openRow.threadId)
             {
                 let mainPage = account.page(mailboxId)
                 let stillInMailbox: Bool
@@ -453,7 +453,7 @@ struct MessageListView: View {
                     stillInMailbox = try await account.containsThread(openRow.threadId, in: mailboxId)
                 }
                 guard generation == filterGeneration, filter == active else { return }
-                if stillInMailbox, selection == selectedId, !account.pendingDestroyThreads.contains(openRow.threadId) {
+                if stillInMailbox, selection == selectedId, !isPendingDeleteHere(openRow.threadId) {
                     var kept = openRow
                     if let updated = mainPage?.emails.first(where: { $0.id == kept.id }) {
                         kept.keywords = updated.keywords
@@ -713,6 +713,12 @@ struct MessageListView: View {
             Label(email.isFlagged ? "取消旗标" : "旗标", systemImage: email.isFlagged ? "flag.slash" : "flag")
         }
         .tint(.orange)
+    }
+
+    /// Waiting to be deleted for good: only ever from Trash. The same
+    /// thread elsewhere (a copy in the inbox) stays.
+    private func isPendingDeleteHere(_ threadId: String) -> Bool {
+        mailbox?.role == "trash" && account.pendingDestroyThreads.contains(threadId)
     }
 
     private func deletesForever(_ email: Email) -> Bool {

@@ -289,7 +289,9 @@ struct AdminValueTests {
             draft.current = ["store": ["@type": "FileSystem", "secretKey": .string(maskedSecret), "path": "/x"]]
             return draft
         }()
-        #expect(draft.patch == ["store": ["@type": "FileSystem", "secretKey": .string(maskedSecret), "path": "/x"]])
+        // Whole, but without the masked secret: "****" would be saved as
+        // the new kind's key (docs/ADMIN.md).
+        #expect(draft.patch == ["store": ["@type": "FileSystem", "path": "/x"]])
     }
 
     @Test func leavesMaskedSecretsOutOfNewItems() {
