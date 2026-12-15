@@ -13,6 +13,10 @@ name: Preview batch
 on:
   pull_request:
     types: [labeled, unlabeled, synchronize, reopened, closed, ready_for_review, converted_to_draft]
+  # 兜底：PR 和 base 冲突时没有合并提交，pull_request 根本不触发，合集会停在它的旧版本上。
+  # 每半小时从头算一次，合集没变就什么都不做（只占几十秒 Linux）。
+  schedule:
+    - cron: "*/30 * * * *"
   workflow_dispatch:
     inputs:
       force:
@@ -33,7 +37,7 @@ jobs:
     # 别人 fork 来的 PR 不排（令牌没有写权限）。只有加、去别的标签不排。没打标签的 PR 推送也排：它可能叠在带标签的 PR 下面、
     # 被带进了合集。每一轮都从头算整个合集，合集没变就什么都不做，所以多排几次没关系。
     if: >-
-      github.event_name == 'workflow_dispatch' ||
+      github.event_name != 'pull_request' ||
       (github.event.pull_request.head.repo.full_name == github.repository &&
        ((github.event.action != 'labeled' && github.event.action != 'unlabeled') ||
         github.event.label.name == '🚀 预览包'))
@@ -48,7 +52,7 @@ jobs:
       pull-requests: write
     steps:
       - name: 等一会儿，攒下连着来的推送
-        if: github.event_name != 'workflow_dispatch'
+        if: github.event_name == 'pull_request'
         run: sleep 60
       - uses: actions/checkout@v7
         with:
@@ -61,4 +65,7 @@ jobs:
           BUILD_INPUTS: -f preview_batch=true
           FORCE: ${{ inputs.force && '1' || '0' }}
           EXCLUDE: ${{ inputs.exclude }}
-        run: scripts/preview-batch.sh plan
+        # 引入这个工作流的 PR 上，main 还没有脚本：跳过。
+        run: |
+          if [ ! -f scripts/preview-batch.sh ]; then echo "main 上还没有 scripts/preview-batch.sh"; exit 0; fi
+          scripts/preview-batch.sh plan
