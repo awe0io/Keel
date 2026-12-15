@@ -20,6 +20,9 @@ struct ComposeRequest: Identifiable {
 struct OpenedEmail: Equatable {
     var email: Email
     var mailboxId: String
+    /// Opened from a notification, not from a row: it stays open when the
+    /// list changes without it (it may never have been on the page).
+    var fromOutside = false
 }
 
 /// Mailboxes → list → reader, three columns on iPad and a stack on iPhone.
@@ -175,10 +178,10 @@ struct MailRootView: View {
         guard let inbox = account.inbox?.id, let email = found else { return showInbox() }
         let mailbox = email.mailboxIds[inbox] == true ? inbox : (account.home(of: email) ?? inbox)
         // The list's row for its conversation, to mark as selected.
-        let row = account.page(inbox)?.emails.first { $0.threadId == email.threadId }?.id ?? id
+        let row = account.page(inbox)?.emails.first { $0.threadId == email.threadId }?.id
         revealRequest = row
-        opened = OpenedEmail(email: email, mailboxId: mailbox)
-        selectedEmail = row
+        opened = OpenedEmail(email: email, mailboxId: mailbox, fromOutside: row == nil)
+        selectedEmail = row ?? id
         if selectedMailbox != inbox {
             keepsOpened = true
             selectedMailbox = inbox

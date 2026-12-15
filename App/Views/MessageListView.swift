@@ -194,7 +194,9 @@ struct MessageListView: View {
             }
             .onChange(of: rows) {
                 // The open email left this list (archived, deleted): close it.
-                if let selection, !rows.contains(where: { $0.id == selection }), results == nil, !isSearching, !isFiltering {
+                if let selection, !rows.contains(where: { $0.id == selection }), results == nil, !isSearching, !isFiltering,
+                    opened?.fromOutside != true
+                {
                     self.selection = nil
                 }
             }
