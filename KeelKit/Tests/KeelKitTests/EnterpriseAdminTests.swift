@@ -107,7 +107,10 @@ struct DashboardTests {
             MetricSeries(label: "Ham", target: MetricTarget(metrics: ["ham"])),
             MetricSeries(label: "Spam", target: MetricTarget(metrics: ["spam"])),
         ]
-        #expect(MetricMath.ranking(ranking, samples).map(\.label) == ["Spam", "Ham"])
+        // A tie keeps the schema's order.
+        #expect(MetricMath.ranking(ranking, samples).map(\.label) == ["Ham", "Spam"])
+        let more = samples + [MetricSample(kind: .counter, metric: "spam", count: 1, timestamp: at(110))]
+        #expect(MetricMath.ranking(ranking, more).map(\.label) == ["Spam", "Ham"])
     }
 
     @Test func readsLiveBatches() {

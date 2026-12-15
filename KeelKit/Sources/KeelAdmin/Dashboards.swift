@@ -442,9 +442,12 @@ public enum MetricMath {
         return (value(item.target, samples) ?? 0) / denominator
     }
 
-    /// A ranking's rows, largest first.
+    /// A ranking's rows, largest first; equal ones in the schema's order.
     public static func ranking(_ item: DashboardItem, _ samples: [MetricSample]) -> [(label: String, value: Double)] {
-        item.series.map { ($0.label, value($0.target, samples) ?? 0) }.sorted { $0.value > $1.value }
+        item.series.enumerated()
+            .map { (index: $0, label: $1.label, value: value($1.target, samples) ?? 0) }
+            .sorted { ($0.value, -$0.index) > ($1.value, -$1.index) }
+            .map { ($0.label, $0.value) }
     }
 }
 

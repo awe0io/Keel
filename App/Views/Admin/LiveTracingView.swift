@@ -63,6 +63,8 @@ struct LiveTracingView: View {
     @State private var span: String?
     @State private var status = Status.idle
     @State private var task: Task<Void, Never>?
+    /// The event whose page is open on top: the stream keeps going under it.
+    @State private var opened: TraceEvent?
     @State private var addingFilter = false
     @FocusState private var editing: Bool
     @Environment(\.scenePhase) private var scenePhase
@@ -131,11 +133,17 @@ struct LiveTracingView: View {
                 }
                 Section {
                     ForEach(shown) { event in
-                        NavigationLink {
-                            TraceEventView(event: event, schema: model.schema) { span = $0 }
+                        Button {
+                            opened = event
                         } label: {
-                            TraceEventRow(event: event, label: eventLabel(event.event))
+                            HStack {
+                                TraceEventRow(event: event, label: eventLabel(event.event))
+                                Image(systemName: "chevron.right")
+                                    .font(.footnote.weight(.semibold))
+                                    .foregroundStyle(.tertiary)
+                            }
                         }
+                        .foregroundStyle(.primary)
                     }
                 } header: {
                     HStack {
@@ -160,6 +168,11 @@ struct LiveTracingView: View {
         }
         .navigationTitle("实时追踪")
         .navigationBarTitleDisplayMode(.inline)
+        .navigationDestination(item: $opened) { event in
+            TraceEventView(event: event, schema: model.schema) { span = $0 }
+        }
+        // Gone for good, not just under an event's page: the stream ends.
+        .onDisappear { if opened == nil { task?.cancel() } }
         .overlay(alignment: .bottom) {
             if paused && !waiting.isEmpty {
                 Button {
@@ -200,7 +213,6 @@ struct LiveTracingView: View {
             }
             .presentationDetents([.medium])
         }
-        .onDisappear { task?.cancel() }
         .onChange(of: scenePhase) { _, phase in
             if phase == .background && isRunning {
                 task?.cancel()

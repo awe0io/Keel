@@ -19,6 +19,7 @@ struct DashboardView: View {
     @State private var window = MetricPeriod.day.window(endingAt: Date())
     @State private var historyError: String?
     @State private var loadedHistory = false
+    @State private var loadedScope: String?
     @State private var live: [String: MetricSample] = [:]
     @State private var liveError: String?
     @State private var reload = 0
@@ -238,12 +239,24 @@ struct DashboardView: View {
 
     // MARK: Loading
 
-    private var historyKey: String {
-        "\(dashboard?.id ?? "")|\(period.rawValue)|\(nodeId.map(String.init) ?? "all")|\(reload)"
+    /// What the history is of: the page, the period and the node.
+    private var historyScope: String {
+        "\(dashboard?.id ?? "")|\(period.rawValue)|\(nodeId.map(String.init) ?? "all")"
     }
+
+    private var historyKey: String { "\(historyScope)|\(reload)" }
 
     private func loadHistory() async {
         guard let dashboard, access?.readsMetricHistory == true else { return }
+        // Another page, period or node: what showed was for the old one.
+        // A refresh of the same keeps it until the new numbers come.
+        let scope = historyScope
+        if scope != loadedScope {
+            history = []
+            loadedHistory = false
+            historyError = nil
+            loadedScope = scope
+        }
         let metrics = dashboard.items.reduce(into: Set<String>()) { $0.formUnion($1.historyMetrics) }
         // Readings are on the hour: the window ends at the next one, so
         // each bucket holds whole hours.
@@ -287,7 +300,12 @@ struct DashboardView: View {
             } catch {
                 guard !Task.isCancelled else { return }
                 liveError = Self.describe(error, what: "实时数据")
-                if case JMAPError.http(403, _) = error { return }
+                // Refused: asking again won't help, and failed sign-ins
+                // can get the address banned.
+                switch error {
+                case JMAPError.http(403, _), JMAPError.unauthorized: return
+                default: break
+                }
             }
             try? await Task.sleep(for: .seconds(15))
         }
@@ -474,9 +492,13 @@ private struct ChartTile: View {
             Chart(points.filter { $0.value != nil }) { point in
                 switch item.chartKind {
                 case .bar:
-                    BarMark(x: .value("时间", point.date, unit: unit), y: .value("值", point.value ?? 0))
-                        .foregroundStyle(by: .value("系列", point.series))
-                        .position(by: .value("系列", item.stacked ? "" : point.series))
+                    // As wide as its bucket (three hours over a week), not a calendar unit.
+                    BarMark(
+                        xStart: .value("开始", point.date.addingTimeInterval(-bucketWidth / 2)),
+                        xEnd: .value("结束", point.date.addingTimeInterval(bucketWidth / 2)),
+                        y: .value("值", point.value ?? 0)
+                    )
+                    .foregroundStyle(by: .value("系列", point.series))
                 case .area:
                     AreaMark(
                         x: .value("时间", point.date), y: .value("值", point.value ?? 0),
@@ -519,7 +541,9 @@ private struct ChartTile: View {
         .modifier(TileBackground())
     }
 
-    private var unit: Calendar.Component { period == .day ? .hour : .day }
+    private var bucketWidth: TimeInterval {
+        window.upperBound.timeIntervalSince(window.lowerBound) / Double(period.buckets)
+    }
 
     private func tick(_ date: Date) -> String {
         period == .day
