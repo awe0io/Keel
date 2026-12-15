@@ -125,7 +125,8 @@ struct ComposeView: View {
         }
         // Pulling the sheet down mid-send would save a second copy of a
         // message that is about to go out.
-        .interactiveDismissDisabled(isSending)
+        // Nor mid-upload: the draft kept would be missing that file.
+        .interactiveDismissDisabled(isSending || !uploading.isEmpty)
         .onAppear {
             focus = to.isEmpty ? .to : .body
         }

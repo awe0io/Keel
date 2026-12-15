@@ -142,6 +142,8 @@ public struct OutgoingMessage: Sendable, Equatable, Codable {
         forwarding = try c.decodeIfPresent(String.self, forKey: .forwarding)
         attachments = try c.decodeIfPresent([EmailBodyPart].self, forKey: .attachments) ?? []
         messageId = try c.decodeIfPresent(String.self, forKey: .messageId)
+        originalHTML = try c.decodeIfPresent(String.self, forKey: .originalHTML)
+        originalText = try c.decodeIfPresent(String.self, forKey: .originalText)
     }
 
     /// A new Message-ID on the sender's domain.
@@ -790,7 +792,13 @@ public actor MailService {
             && addresses(email.cc) == addresses(message.cc)
             && addresses(email.bcc) == addresses(message.bcc)
             && text(ReplyComposer.plainText(of: email)) == text(message.body)
-            && (email.attachments ?? []).count == message.attachments.count
+            && files(email.attachments ?? []) == files(message.attachments)
+    }
+
+    /// Attachments by name and size: one swapped for another of the same
+    /// count still counts as a change.
+    private static func files(_ parts: [EmailBodyPart]) -> [String] {
+        parts.map { "\($0.name ?? "")|\($0.size)" }.sorted()
     }
 
     /// Drops drafts a send replaced and marks the original of a sent reply
@@ -873,11 +881,18 @@ public actor MailService {
         if let references = message.references, !references.isEmpty { draft["references"] = .strings(references) }
         if let messageId = message.messageId { draft["messageId"] = .strings([messageId]) }
         // Files already on the server go by blob id; nothing is uploaded again.
+        // With the HTML kept, the images it shows by Content-ID stay inline
+        // under that ID; otherwise every file is a plain attachment.
+        let keptHTML = message.losesFormatting ? nil : message.originalHTML?.lowercased()
         let files = message.attachments.compactMap { part -> JSONValue? in
             guard let blobId = part.blobId else { return nil }
             var file: [String: JSONValue] = [
                 "blobId": .string(blobId), "type": .string(part.type), "disposition": "attachment",
             ]
+            if let keptHTML, let cid = MessageRenderer.cidKey(part.cid), keptHTML.contains("cid:\(cid)") {
+                file["disposition"] = "inline"
+                file["cid"] = .string(part.cid!.trimmingCharacters(in: CharacterSet(charactersIn: "<> ")))
+            }
             if let name = part.name, !name.isEmpty { file["name"] = .string(name) }
             return .object(file)
         }

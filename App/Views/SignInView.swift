@@ -412,10 +412,11 @@ struct SignInView: View {
         }
     }
 
-    /// The OAuth sign-in page's host, when it is not the mail server's.
+    /// The OAuth sign-in page's host (where the password is typed), when
+    /// it is not the mail server's.
     private var loginPageElsewhere: String? {
-        guard let found = model.found, let issuer = found.oauth.flatMap({ URL(string: $0.issuer) }),
-            let page = issuer.host()?.lowercased(), let server = found.sessionURL.host()?.lowercased(),
+        guard let found = model.found, let endpoint = found.oauth?.authorizationEndpoint,
+            let page = endpoint.host()?.lowercased(), let server = found.sessionURL.host()?.lowercased(),
             page != server
         else { return nil }
         return page

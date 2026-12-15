@@ -461,7 +461,7 @@ struct ComposingTests {
         #expect(draft.hasTruncatedBody)
     }
 
-    @Test func keepsAnHTMLDraftsFormattingUntilTheTextIsEdited() {
+    @Test func keepsAnHTMLDraftsFormattingUntilTheTextIsEdited() throws {
         var draft = Email(
             id: "d1", threadId: "t", mailboxIds: ["d": true], keywords: ["$draft": true], receivedAt: Date(),
             from: [EmailAddress(email: "tester@example.org")], subject: "Plan")
@@ -475,6 +475,23 @@ struct ComposingTests {
         let kept = MailService.draftObject(message, mailboxId: "d")
         #expect(kept["htmlBody"] != nil)
         #expect(kept["bodyValues"]?["html"]?["value"] == "<p><b>Hello</b></p>")
+        // Kept on the device, it still has its HTML.
+        let reloaded = try JSONDecoder().decode(OutgoingMessage.self, from: JSONEncoder().encode(message))
+        #expect(reloaded.originalHTML == message.originalHTML)
+        #expect(!reloaded.losesFormatting)
+        // An image the HTML shows stays inline under its Content-ID.
+        var withImage = message
+        withImage.originalHTML = "<p>Hello <img src=\"cid:Logo@x\"></p>"
+        withImage.attachments = [
+            EmailBodyPart(blobId: "b1", size: 3, name: "logo.png", type: "image/png", cid: "<logo@x>"),
+            EmailBodyPart(blobId: "b2", size: 4, name: "plan.pdf", type: "application/pdf"),
+        ]
+        let files = try #require(MailService.draftObject(withImage, mailboxId: "d")["attachments"]?.arrayValue)
+        #expect(files.count == 2)
+        #expect(files.first?["disposition"] == "inline")
+        #expect(files.first?["cid"] == "logo@x")
+        #expect(files.last?["disposition"] == "attachment")
+        #expect(files.last?["cid"] == nil)
         // Edited: plain text only, and the composer says so.
         message.body = "Hello again"
         #expect(message.losesFormatting)

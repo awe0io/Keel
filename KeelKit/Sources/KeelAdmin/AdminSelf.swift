@@ -105,11 +105,7 @@ public struct AdminSelf: Sendable, Equatable {
         switch objectName {
         case "x:Account" where id == accountId:
             // Also how it signs in: its name and its passwords.
-            // Enterprise: moved to another directory, it signs in there.
-            return [
-                "roles", "permissions", "memberGroupIds", "domainId", "name", "credentials", "memberTenantId",
-                "directoryId",
-            ]
+            return ["roles", "permissions", "memberGroupIds", "domainId", "name", "credentials", "memberTenantId"]
         case "x:Account" where groupIds.contains(id):
             return ["roles", "permissions"]
         case "x:Role" where roleIds.contains(id):
