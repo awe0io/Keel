@@ -63,6 +63,12 @@ targets:
               - keel
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: true
+        # Background refresh: the widget, the badge and new-mail
+        # notifications stay current while the app is closed (#55, #4).
+        UIBackgroundModes:
+          - fetch
+        BGTaskSchedulerPermittedIdentifiers:
+          - one.darker.keel.refresh
         NSAppTransportSecurity:
           # Plain HTTP only for a server on the local network (development).
           NSAllowsLocalNetworking: true

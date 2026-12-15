@@ -62,7 +62,8 @@ iPad 可以开多个窗口，共用一个 `AccountModel`。每个窗口报告自
 
 ## 小组件和快捷操作
 
-- 小组件（`KeelWidget/`，WidgetKit 扩展）自己不连服务器，只读 App 写下的快照：屏幕上那个账号的收件箱未读数和第一页最新 6 封（`WidgetSnapshot`，`KeelCore`）。`AccountRootView` 在快照变化时写进 App Group 里的 `widget.json`（`WidgetBridge`），再让小组件重画。所以账号在前台时一直同步收件箱第一页（不管列表开没开），推送来了小组件跟着变；App 不在前台时停在最后一次看到的样子（还没有后台刷新）。退出最后一个账号写一份“已退出”。
+- 小组件（`KeelWidget/`，WidgetKit 扩展）自己不连服务器，只读 App 写下的快照：屏幕上那个账号的收件箱未读数和第一页最新 6 封（`WidgetSnapshot`，`KeelCore`）。`AccountRootView` 在快照变化时写进 App Group 里的 `widget.json`（`WidgetBridge`），再让小组件重画。所以账号在前台时一直同步收件箱第一页（不管列表开没开），推送来了小组件跟着变；App 不在前台时靠系统的后台刷新（`BGAppRefreshTask` `one.darker.keel.refresh`，SwiftUI `.backgroundTask(.appRefresh)`）：进后台时排一次，最早 15 分钟后，什么时候醒由系统决定；醒来每个账号连上、取收件箱第一页，写快照、更新角标，再按下面的规则发新邮件通知，然后排下一次。退出最后一个账号写一份“已退出”。
+- 新邮件通知是本地通知，不走 APNs（免签包拿不到推送权限，Stalwart 也只推 Web Push）：每个账号记一个时间 `notifiedUpTo-<账号 id>`（UserDefaults），离开 App 时和每次后台刷新后推到收件箱里最新一封的时间；后台醒来时比它新的未读信各发一条（最多 5 条，标题发件人、正文主题，多账号时副标题写账号），点了用 `keel://email` 打开那封。第一次没有记录时只记下、不发。没开通知权限就不发。
 - App Group 是 `group.one.darker.keel`。免签 IPA 在 CI 里用 ad-hoc 签名把这个权限带进 App 和扩展；AltStore / SideStore 用自己的 Apple ID 重签时会把组名后面加上团队 ID，新名字记在 Info.plist 的 `ALTAppGroups`。`AppGroup` 依次试配置的名字、`ALTAppGroups`、描述文件里授权的同名组，用第一个 iOS 给得出容器的。都没有时小组件显示“打开 Keel 一次”，App 照常用。
 - 进 App 的链接统一是 `keel://`（`AppLink`）：`inbox`、`email?account=&id=`、`compose`、`search`、`temp-mail`。小组件点整块进收件箱、点一封信直接打开它；主屏图标长按的快捷操作（写邮件、搜索邮件、生成临时邮箱）的 type 就是同一个链接。快捷操作只有 scene delegate 收得到，所以 `AppDelegate` 给 SwiftUI 的场景挂了 `SceneDelegate`；链接两边都可能收到，`AppActions` 一秒内同一个只认一次。链接带着收到它的窗口（scene session），iPad 开着几个窗口时只由那个窗口处理（`SceneSessionReader` 让每个窗口知道自己的 session）。
 - 链接先放进 `AppActions.pending`，界面准备好了再取（冷启动时也不丢）：`RootView` 先切到链接里的账号，`AccountRootView` 处理临时邮箱（打开 Sheet，连上后生成并拷贝），其余交给 `MailRootView`（先关掉设置、服务器管理的 Sheet，再选中收件箱、打开那封信或搜索栏，生成临时邮箱也从这里走）。写信页、登录页这类关不掉的 Sheet 开着时（`Presentation.showsSheet`），写邮件和生成临时邮箱都不动，不在看不见的地方新建地址、改剪贴板。小组件里的某封信由 `MailRootView` 直接打开（iPhone 上一路跳到阅读页，列表可能不在屏幕上），列表只按 `revealRequest` 清掉会把它藏起来的搜索和筛选，也不会因为它不在当前结果里就关掉它。

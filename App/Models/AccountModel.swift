@@ -196,7 +196,106 @@ final class AccountModel {
             pushTask = nil
             reconnectTask?.cancel()
             reconnectTask = nil
+            noteLeft()
         }
+    }
+
+    // MARK: Background refresh
+
+    /// Where notifying got to: the newest time handled, and which messages
+    /// at that very second were (another can arrive in the same second).
+    struct Watermark: Equatable {
+        var date: Date
+        var ids: Set<String>
+
+        /// The newest of these messages and those of them at that time.
+        init?(_ emails: [Email]) {
+            guard let newest = emails.map(\.receivedAt).max() else { return nil }
+            date = newest
+            ids = Set(emails.filter { $0.receivedAt == newest }.map(\.id))
+        }
+
+        init(date: Date, ids: Set<String> = []) {
+            self.date = date
+            self.ids = ids
+        }
+
+        /// Now, to the whole second as the server's times are: mail that
+        /// arrives later in this same second still counts as new.
+        static var now: Watermark {
+            Watermark(date: Date(timeIntervalSince1970: Date().timeIntervalSince1970.rounded(.down)))
+        }
+
+        /// Mail not handled yet: later, or at the same second but not seen.
+        func isNew(_ email: Email) -> Bool {
+            email.receivedAt > date || (email.receivedAt == date && !ids.contains(email.id))
+        }
+    }
+
+    /// Woken in the background: the inbox as it is now, and the unread
+    /// mail that came since the last look (the last time the app went to
+    /// the background, or the last wake), each message on its own, not one
+    /// a thread. Nothing the first time. `upTo` is for `markNotified` once
+    /// the notifications are out; nil when the check failed.
+    func refreshInBackground() async -> (arrived: [Email], upTo: Watermark?) {
+        guard !needsSignIn, !isClosed else { return ([], nil) }
+        if service == nil {
+            connect()
+            await connectTask?.value
+        } else {
+            await refreshMailboxes()
+        }
+        guard let service, !needsSignIn, let inbox else { return ([], nil) }
+        await refreshList(inbox.id)
+        let listed = page(inbox.id)?.emails ?? []
+        guard let since = notifiedUpTo else { return ([], Watermark(listed) ?? Watermark.now) }
+        // From a second before: "after" is strict and times are to the
+        // second, so mail in the watermark's own second is asked for too.
+        // Unread ones only, so mail read elsewhere meanwhile does not crowd
+        // the newest unread out of the twenty.
+        guard
+            let found = try? await service.emails(
+                receivedSince: since.date.addingTimeInterval(-1), in: inbox.id, unreadOnly: true, limit: 20)
+        else {
+            return ([], nil)
+        }
+        let arrived = found.filter { !$0.isSeen && since.isNew($0) }
+        return (arrived, Watermark(found + listed))
+    }
+
+    /// Leaving the app: what is in the inbox now was there to see.
+    func noteLeft() {
+        guard let inbox else { return }
+        markNotified(upTo: Watermark(page(inbox.id)?.emails ?? []) ?? Watermark.now)
+    }
+
+    /// Mail up to the watermark has been seen or notified; only what is new
+    /// to it counts next time.
+    func markNotified(upTo mark: Watermark?) {
+        // Signed out: its watermarks are gone and stay gone.
+        guard let mark, !isClosed else { return }
+        guard let current = notifiedUpTo, mark.date <= current.date else {
+            notifiedUpTo = mark
+            return
+        }
+        if mark.date == current.date { notifiedUpTo = Watermark(date: mark.date, ids: current.ids.union(mark.ids)) }
+    }
+
+    private var notifiedUpTo: Watermark? {
+        get {
+            guard let date = UserDefaults.standard.object(forKey: "notifiedUpTo-\(config.id)") as? Date else { return nil }
+            let ids = UserDefaults.standard.stringArray(forKey: "notifiedIds-\(config.id)") ?? []
+            return Watermark(date: date, ids: Set(ids))
+        }
+        set {
+            UserDefaults.standard.set(newValue?.date, forKey: "notifiedUpTo-\(config.id)")
+            UserDefaults.standard.set(newValue.map { Array($0.ids) }, forKey: "notifiedIds-\(config.id)")
+        }
+    }
+
+    var widgetSnapshot: WidgetSnapshot {
+        WidgetSnapshot(
+            accountId: config.id, accountEmail: config.email, inbox: inbox, page: inbox.flatMap { page($0.id) })
     }
 
     func connect() {
@@ -719,6 +818,14 @@ final class AccountModel {
         return try await service.email(id, completeBodies: true)
     }
 
+    /// One message from the server, waiting for the connection when it is
+    /// still being made (a notification tapped at launch). Nil when it is gone.
+    func fetchEmail(_ id: String) async -> Email? {
+        if service == nil { await connectTask?.value }
+        guard let service, !needsSignIn else { return nil }
+        return try? await service.email(id)
+    }
+
     /// The largest attachment the server takes.
     func uploadLimit() async throws -> Int {
         guard let service, !needsSignIn else { throw NotConnected() }
@@ -1230,6 +1337,8 @@ final class AccountModel {
     /// Signing out: the old drafts are the server's business now.
     func forgetStaleDrafts() {
         staleDrafts = []
+        UserDefaults.standard.removeObject(forKey: "notifiedUpTo-\(config.id)")
+        UserDefaults.standard.removeObject(forKey: "notifiedIds-\(config.id)")
     }
 
     private func removeStaleDrafts() async {

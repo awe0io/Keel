@@ -312,16 +312,23 @@ public actor MailService {
     }
 
     /// Every email received since `date`, newest first, each on its own
-    /// (not one per thread), from all mailboxes: a temporary address's mail
-    /// may land in junk. Filtered on the date alone, which the server knows
-    /// at once; its full-text index of recipients lags behind delivery.
-    public func emails(receivedSince date: Date, position: Int = 0, limit: Int = 50) async throws -> [Email] {
+    /// (not one per thread), from all mailboxes unless one is given: a
+    /// temporary address's mail may land in junk. Filtered on the date (and
+    /// mailbox) alone, which the server knows at once; its full-text index
+    /// of recipients lags behind delivery.
+    public func emails(
+        receivedSince date: Date, in mailboxId: String? = nil, unreadOnly: Bool = false, position: Int = 0,
+        limit: Int = 50
+    ) async throws -> [Email] {
+        var filter: [String: JSONValue] = ["after": .string(JMAPCoding.formatDate(date))]
+        if let mailboxId { filter["inMailbox"] = .string(mailboxId) }
+        if unreadOnly { filter["notKeyword"] = "$seen" }
         var builder = RequestBuilder()
         let query = builder.call(
             "Email/query",
             [
                 "accountId": .string(accountId),
-                "filter": ["after": .string(JMAPCoding.formatDate(date))],
+                "filter": .object(filter),
                 "sort": [["property": "receivedAt", "isAscending": false]],
                 "position": .int(position),
                 "limit": .int(limit),
