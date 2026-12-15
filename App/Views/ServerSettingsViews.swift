@@ -690,6 +690,9 @@ struct AppPasswordsView: View {
                 }
             }
             Section {
+                if passwords?.isEmpty == true {
+                    Text("还没有应用密码，点右上角的“+”新建。").foregroundStyle(.secondary)
+                }
                 ForEach(passwords ?? []) { password in
                     VStack(alignment: .leading, spacing: 2) {
                         Text(password.description.isEmpty ? "未命名" : password.description)

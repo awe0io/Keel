@@ -117,7 +117,7 @@ struct UndoBar: View {
         .floatingGlass(in: Capsule())
         .padding(.horizontal, 16)
         .padding(.bottom, 8)
-        .transition(.move(edge: .bottom).combined(with: .opacity))
+        .slideTransition(from: .bottom)
     }
 }
 
@@ -158,7 +158,7 @@ struct OfflineBar: View {
         .floatingGlass(in: Capsule())
         .padding(.horizontal, 16)
         .padding(.bottom, 8)
-        .transition(.move(edge: .bottom).combined(with: .opacity))
+        .slideTransition(from: .bottom)
     }
 }
 
@@ -181,7 +181,7 @@ struct ToastView: View {
             try? await Task.sleep(for: .seconds(5))
             dismiss()
         }
-        .transition(.move(edge: .top).combined(with: .opacity))
+        .slideTransition(from: .top)
         .accessibilityAddTraits(.isButton)
     }
 }
@@ -197,5 +197,22 @@ extension EmailBodyPart {
         if type.hasPrefix("video/") { return "film" }
         if type.contains("calendar") { return "calendar" }
         return "doc"
+    }
+}
+
+/// Bars and banners slide in from their edge; with Reduce Motion they
+/// only fade.
+private struct SlideTransition: ViewModifier {
+    let edge: Edge
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        content.transition(reduceMotion ? .opacity : .move(edge: edge).combined(with: .opacity))
+    }
+}
+
+extension View {
+    func slideTransition(from edge: Edge) -> some View {
+        modifier(SlideTransition(edge: edge))
     }
 }

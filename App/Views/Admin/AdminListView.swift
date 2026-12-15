@@ -221,10 +221,10 @@ struct AdminListView: View {
         } else if loaded && ids.isEmpty && error == nil {
             if !search.isEmpty {
                 ContentUnavailableView.search(text: search)
+                    .inUpperThird()
+                    .allowsHitTesting(false)
             } else {
-                ContentUnavailableView(
-                    "这里还是空的", systemImage: "tray",
-                    description: Text(can(.create) ? "点右上角的“+”添加。" : ""))
+                EmptyState(title: "这里还是空的", systemImage: "tray", detail: can(.create) ? "点右上角的“+”添加。" : nil)
             }
         }
     }

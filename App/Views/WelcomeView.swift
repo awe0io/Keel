@@ -19,7 +19,7 @@ struct WelcomeView: View {
                     .opacity(appeared ? 1 : 0)
                 VStack(spacing: 8) {
                     Text("Keel")
-                        .font(.system(size: 34, weight: .bold))
+                        .font(.largeTitle.weight(.bold))
                     Text("专为 Stalwart 打造的邮件客户端")
                         .font(.body)
                         .foregroundStyle(.secondary)

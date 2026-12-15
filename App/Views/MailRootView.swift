@@ -452,19 +452,28 @@ struct MailboxListView: View {
 private struct MailboxRow: View {
     let node: MailboxNode
 
+    /// Sent and Trash keep their unread mail to themselves: no count shown
+    /// or read out.
+    private var unread: Int? {
+        let count = node.mailbox.unreadEmails
+        guard count > 0, node.mailbox.role != "sent", node.mailbox.role != "trash" else { return nil }
+        return count
+    }
+
     var body: some View {
         HStack {
             Label(node.title, systemImage: node.symbol)
                 .padding(.leading, CGFloat(node.depth) * 16)
             Spacer()
-            if node.mailbox.unreadEmails > 0, node.mailbox.role != "sent", node.mailbox.role != "trash" {
-                Text("\(node.mailbox.unreadEmails)")
+            if let unread {
+                Text("\(unread)")
                     .font(.subheadline)
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
             }
         }
         .accessibilityElement(children: .combine)
-        .accessibilityValue(node.mailbox.unreadEmails > 0 ? "\(node.mailbox.unreadEmails) 封未读" : "")
+        .accessibilityValue(unread.map { "\($0) 封未读" } ?? "")
     }
 }

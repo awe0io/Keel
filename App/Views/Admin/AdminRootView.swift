@@ -138,6 +138,7 @@ struct AdminPageView: View {
             ContentUnavailableView(
                 "这项设置请在网页后台改", systemImage: "network.slash",
                 description: Text("改错了会连不上服务器，到时候手机上就改不回来了。"))
+                .inUpperThird()
                 .navigationTitle(title)
                 .navigationBarTitleDisplayMode(.inline)
         } else if let access = model.access, let view = access.schema.resolve(viewName) {
@@ -160,6 +161,7 @@ struct AdminPageView: View {
         ContentUnavailableView(
             "Keel 还打不开这一页", systemImage: "hammer",
             description: Text("可以先在 Stalwart 的网页后台里操作。"))
+            .inUpperThird()
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
     }

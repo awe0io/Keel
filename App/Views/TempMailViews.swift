@@ -494,7 +494,7 @@ struct CodeBanner: View {
             try? await Task.sleep(for: .seconds(30))
             withAnimation(Motion.standard) { store.dismissArrived(arrived) }
         }
-        .transition(.move(edge: .top).combined(with: .opacity))
+        .slideTransition(from: .top)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("验证码 \(arrived.code)，发到 \(name)")
         .accessibilityAddTraits(.isButton)
@@ -860,7 +860,7 @@ private struct TempAddressPage: View {
             content(address)
         } else {
             // Discarded, here or elsewhere.
-            ContentUnavailableView("这个地址已作废", systemImage: "timer")
+            EmptyState(title: "这个地址已作废", systemImage: "timer")
         }
     }
 
