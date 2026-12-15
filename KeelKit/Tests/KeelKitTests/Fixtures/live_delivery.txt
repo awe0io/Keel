@@ -1,0 +1,93 @@
+event: event
+data: [{"type":"mxLookupStart","domain":"gmail.com"}]
+
+event: event
+data: [{"type":"mxLookupSuccess","mxs":[{"exchanges":["gmail-smtp-in.l.google.com."],"preference":5},{"exchanges":["alt1.gmail-smtp-in.l.google.com."],"preference":10},{"exchanges":["alt2.gmail-smtp-in.l.google.com."],"preference":20},{"exchanges":["alt3.gmail-smtp-in.l.google.com."],"preference":30},{"exchanges":["alt4.gmail-smtp-in.l.google.com."],"preference":40}],"elapsed":0}]
+
+event: event
+data: [{"type":"mtaStsFetchStart"}]
+
+event: event
+data: [{"type":"mtaStsFetchSuccess","policy":{"id":"20190429T010101","mode":"enforce","mx":[{"equals":"smtp.google.com"},{"equals":"gmail-smtp-in.l.google.com"},{"startsWith":"gmail-smtp-in.l.google.com"}],"max_age":86400},"elapsed":0}]
+
+event: event
+data: [{"type":"tlsRptLookupStart"}]
+
+event: event
+data: [{"type":"tlsRptLookupSuccess","rua":[{"type":"mail","email":"sts-reports@google.com"}],"elapsed":0}]
+
+event: event
+data: [{"type":"deliveryAttemptStart","hostname":"gmail-smtp-in.l.google.com"}]
+
+event: event
+data: [{"type":"mtaStsVerifySuccess"}]
+
+event: event
+data: [{"type":"ipLookupStart"}]
+
+event: event
+data: [{"type":"ipLookupSuccess","remoteIps":["142.251.169.26","2404:6800:400b:c015::1a"],"elapsed":0}]
+
+event: event
+data: [{"type":"tlsaLookupStart"}]
+
+event: event
+data: [{"type":"tlsaNotFound","elapsed":0,"reason":"MX records are not DNSSEC signed, DANE does not apply"}]
+
+event: event
+data: [{"type":"connectionStart","remoteIp":"142.251.169.26"}]
+
+event: event
+data: [{"type":"connectionError","elapsed":90001,"reason":"Connection timeout"}]
+
+event: event
+data: [{"type":"connectionStart","remoteIp":"2404:6800:400b:c015::1a"}]
+
+event: event
+data: [{"type":"connectionSuccess","elapsed":10}]
+
+event: event
+data: [{"type":"readGreetingStart"}]
+
+event: event
+data: [{"type":"readGreetingSuccess","elapsed":128}]
+
+event: event
+data: [{"type":"ehloStart"}]
+
+event: event
+data: [{"type":"ehloSuccess","elapsed":130}]
+
+event: event
+data: [{"type":"startTlsStart"}]
+
+event: event
+data: [{"type":"startTlsSuccess","elapsed":139}]
+
+event: event
+data: [{"type":"ehloStart"}]
+
+event: event
+data: [{"type":"ehloSuccess","elapsed":127}]
+
+event: event
+data: [{"type":"mailFromStart"}]
+
+event: event
+data: [{"type":"mailFromSuccess","elapsed":127}]
+
+event: event
+data: [{"type":"rcptToStart"}]
+
+event: event
+data: [{"type":"rcptToSuccess","elapsed":128}]
+
+event: event
+data: [{"type":"quitStart"}]
+
+event: event
+data: [{"type":"quitCompleted","elapsed":128}]
+
+event: event
+data: [{"type":"completed"}]
+

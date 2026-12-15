@@ -79,13 +79,16 @@ struct ServerHomeView: View {
             Entry(
                 view: "x:DmarcExternalReport", title: "域名认证报告", detail: "各家邮箱的检查结果",
                 symbol: "checkmark.shield", color: .blue),
+            Entry(
+                view: AdminAccess.deliveryTest, title: "投递测试", detail: "能不能发到某个域名",
+                symbol: "paperplane.circle.fill", color: .teal),
         ]),
     ]
 
     /// The groups with only what this account may open.
     static func visible(_ access: AdminAccess) -> [(group: EntryGroup, entries: [Entry])] {
         groups.compactMap { group in
-            let entries = group.entries.filter { access.isVisible($0.view) }
+            let entries = group.entries.filter { access.isVisible($0.view, native: AdminModel.native) }
             return entries.isEmpty ? nil : (group, entries)
         }
     }

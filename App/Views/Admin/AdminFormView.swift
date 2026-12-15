@@ -166,6 +166,23 @@ struct AdminFormView: View {
                     }
                 }
             }
+            if viewName == "x:Domain", draft != nil {
+                Section {
+                    NavigationLink {
+                        DomainDNSView(model: model, id: id, domain: title)
+                    } label: {
+                        HStack {
+                            Text("DNS 记录")
+                            Spacer()
+                            if let zone = draft?.current["dnsZoneFile"]?.stringValue {
+                                Text("\(DNSZone.parse(zone).count) 条")
+                                    .monospacedDigit()
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
+            }
             if let view, draft != nil {
                 AdminFieldSections(
                     model: model, viewName: viewName, objectName: view.objectName, value: current, creating: false,

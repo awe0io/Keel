@@ -88,9 +88,10 @@
 
 通用页面画不了下面这些，要单独写：
 
-- **仪表盘**：历史数据用 `x:Metric` 查询，实时数据走推送流。
-- **实时追踪**：先用 `/api/token/…` 换一个临时令牌，再连 `/api/live/…` 的事件流。
-- **投递测试**：`/api/token/delivery` 换令牌，再连 `/api/live/delivery/<目标>`。
+- **仪表盘**、**实时追踪**：不做。历史数据 `x:Metric`、`/api/live/metrics`、`/api/live/tracing` 只有企业版有，社区版上 `/api/token/tracing`、`/api/token/metrics` 是 404。
+- **投递测试**（`DeliveryTestView`，后台首页“排查问题”和全部设置里的 `CustomComponent/LiveDelivery`）：`GET /api/live/delivery/<域名或地址>?timeout=<秒>`，直接带登录凭据（`/api/token/delivery` 换来的临时令牌只是给不能带请求头的网页 EventSource 用的）。权限 `liveDeliveryTest`。返回 SSE，每帧 `data: [{"type": "mxLookupStart", …}]`，最后 `{"type":"completed"}`；`timeout` 是每次连接的超时，IPv4 的 25 端口不通时要等满它才换 IPv6。目标不合法时是 400 加 problem JSON。`DeliveryReport` 把 `…Start` 和随后的 `…Success / …Error / …NotFound` 合成一步；测地址要 `rcptToSuccess` 才算能投递，测域名到 `ehloSuccess`。真实数据见 `Fixtures/live_delivery.txt`。
+- **域名的 DNS 记录**（`DomainDNSView`）：`x:Domain` 的只读字段 `dnsZoneFile` 是服务器按当前设置生成的整份区域文件（`name. IN TYPE data`，TXT 可能是多段引号）。`DNSZone.parse` 解析，按用途分组；域名详情页最上面一行和列表长按的“查看区域文件”（`x:Domain/DomainZone`）都进这一页。
+- **非文字的列表筛选**（`AdminFilterBar`）：列表 `filters` 里 enum、objectId、date、integer 做成搜索栏下的一排胶囊。写法照网页后台（`listFilter.ts`）：enum、objectId 直接 `{字段: 值}`；date、integer 加后缀 `IsGreaterThan`、`IsGreaterThanOrEqual`、`IsLessThan`、`IsLessThanOrEqual`。列表已经固定的字段、没权限或企业版的对象（`memberTenantId` → `x:Tenant`）不出胶囊。
 - **动作**（`x:Action`）：重载设置、重载证书、重载封禁列表、DMARC 排查、垃圾邮件分类测试、清缓存、暂停 / 恢复队列。`x:Action/set` 一创建就执行，结果在 `created` 里。这一项通用页面能画，结果展示要专门做。
 
 接口细节动手时在临时服务器上核实，补进这份文档。
@@ -136,5 +137,5 @@
    - 单例表单。
    - 新建（先选变体）。
    - 截图测试覆盖几页有代表性的。
-3. 自定义组件：动作结果、仪表盘、实时追踪、投递测试、域名 DNS 记录。
+3. 自定义组件：动作结果、投递测试、域名 DNS 记录（仪表盘、实时追踪只有企业版，不做）。
 4. 中文对照表（已做）。

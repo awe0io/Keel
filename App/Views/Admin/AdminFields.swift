@@ -508,6 +508,8 @@ struct AdminObjectPicker: View {
     let multiple: Bool
     let nullable: Bool
     let editable: Bool
+    /// The first row's name when nothing is chosen ("全部" for a filter).
+    var noneLabel = "无"
 
     @State private var ids: [String] = []
     @State private var items: [String: JSONValue] = [:]
@@ -552,7 +554,7 @@ struct AdminObjectPicker: View {
                     selection = .null
                     dismiss()
                 } label: {
-                    row("无", selected: selection.isNull)
+                    row(noneLabel, selected: selection.isNull)
                 }
                 .disabled(!editable)
             }
@@ -619,6 +621,10 @@ struct AdminObjectPicker: View {
             if members.contains(id) { members.remove(id) } else { members.insert(id) }
             selection = .idSet(members)
         } else {
+            // Its name, for whatever shows the choice (a filter chip).
+            if let item = items[id] {
+                model.remember(viewName, id: id, label: AdminItemRow.title(for: item, model: model, viewName: viewName))
+            }
             selection = .string(id)
             dismiss()
         }

@@ -380,6 +380,56 @@ public actor JMAPClient {
         }
     }
 
+    /// Server-sent events from a path outside JMAP on the account's own
+    /// server, such as Stalwart's `/api/live/…`. As with `fetch`, a 401
+    /// here may mean no permission, so it does not end the session.
+    /// `idleTimeout` is how long it may go without a byte.
+    public func events(path: String, idleTimeout: TimeInterval) async throws
+        -> AsyncThrowingStream<ServerSentEvent, Error>
+    {
+        guard let url = URL(string: path, relativeTo: sessionURL)?.absoluteURL, Origin.same(url, sessionURL) else {
+            throw JMAPError.transport("地址不对：\(path)")
+        }
+        if closed { throw JMAPError.cancelled }
+        if rejected { throw JMAPError.unauthorized }
+        var request = URLRequest(url: url)
+        request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+        request.timeoutInterval = idleTimeout
+        let header = try await authorizationHeader()
+        if closed { throw JMAPError.cancelled }
+        request.setValue(header, forHTTPHeaderField: "Authorization")
+        let (lines, response) = try await transport.lines(for: request)
+        if closed { throw JMAPError.cancelled }
+        switch response.statusCode {
+        case 200..<300: break
+        case 300..<400: throw Self.offSite
+        case 401: throw JMAPError.unauthorized
+        default:
+            // The error body is short JSON (a problem); read it for its detail.
+            var body = ""
+            for try await line in lines {
+                body += line
+                if body.count > 4096 { break }
+            }
+            let problem = try? JMAPCoding.decoder.decode(ProblemDetails.self, from: Data(body.utf8))
+            throw JMAPError.http(status: response.statusCode, problem: problem)
+        }
+        return AsyncThrowingStream { continuation in
+            let task = Task {
+                var parser = EventSourceParser()
+                do {
+                    for try await line in lines {
+                        if let event = parser.feed(line) { continuation.yield(event) }
+                    }
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: error)
+                }
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+
     /// GETs a path outside JMAP, such as Stalwart's `/api/schema`: on the
     /// account's server with its credentials, anywhere else (a schema
     /// redirected to a CDN) without. With `followRedirects: false` a 3xx is
