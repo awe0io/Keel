@@ -28,11 +28,11 @@ jobs:
   plan:
     name: 排合集
     # pull_request_target 跑的是 main 上的这个文件和脚本，只做 git 合并，不跑 PR 里的代码。
-    # 去掉标签时事件里的标签列表已经没有它了，所以按事件的 label 判断。
+    # 只有加、去别的标签不排。没打标签的 PR 推送也排：它可能叠在带标签的 PR 下面、
+    # 被带进了合集。每一轮都从头算整个合集，合集没变就什么都不做，所以多排几次没关系。
     if: >-
-      github.event_name == 'workflow_dispatch' ||
-      ((github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name == '🚀 预览包') ||
-      (github.event.action != 'labeled' && github.event.action != 'unlabeled' && contains(github.event.pull_request.labels.*.name, '🚀 预览包'))
+      (github.event.action != 'labeled' && github.event.action != 'unlabeled') ||
+      github.event.label.name == '🚀 预览包'
     runs-on: ubuntu-latest
     # 新的一轮取消还在等的旧一轮：连着来的几次推送只排一次。
     concurrency:

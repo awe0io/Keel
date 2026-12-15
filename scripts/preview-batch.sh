@@ -55,18 +55,22 @@ cancel_runs() {
     done
 }
 
-# 要合的 PR，按编号从小到大：“编号 提交 分支 base”。带标签的，加上它们叠在上面的那条链
-# （#68 叠在没打标签的 #67 上，合 #68 就带进了 #67，清单里也得有 #67）。
+# 要合的 PR：“编号 提交 分支 base”。带标签的，加上它们叠在上面的那条链（#68 叠在没打
+# 标签的 #67 上，合 #68 就带进了 #67，清单里也得有 #67）。被叠的排在叠在它上面的前面
+# （按层数，同一层按编号），这样下面那个没进来时，上面的也能跟着跳过。
+# 列 PR 失败就整个失败：不能当成“没有 PR”去删现有的包。
 batch_prs() {
     declare -A number_of=() line_of=() take=()
-    local number sha head base labelled
-    while read -r number sha head base labelled; do
-        number_of[$head]=$number
-        line_of[$number]="$number $sha $head $base"
-        [ "$labelled" = true ] && take[$number]=1
-    done < <(gh pr list -R "$repo" --state open --limit 200 \
+    local list number sha head base labelled depth
+    list=$(gh pr list -R "$repo" --state open --limit 200 \
         --json number,headRefOid,headRefName,baseRefName,isDraft,isCrossRepository,labels \
         --jq ".[] | select((.isDraft | not) and (.isCrossRepository | not)) | \"\\(.number) \\(.headRefOid) \\(.headRefName) \\(.baseRefName) \\([.labels[].name] | index(\"$label\") != null)\"")
+    while read -r number sha head base labelled; do
+        [ -n "$number" ] || continue
+        number_of[$head]=$number
+        line_of[$number]="$number $sha $head $base"
+        if [ "$labelled" = true ]; then take[$number]=1; fi
+    done <<< "$list"
     for number in "${!take[@]}"; do
         base=$(cut -d' ' -f4 <<< "${line_of[$number]}")
         while [ -n "${number_of[$base]:-}" ] && [ -z "${take[${number_of[$base]}]:-}" ]; do
@@ -74,7 +78,31 @@ batch_prs() {
             base=$(cut -d' ' -f4 <<< "${line_of[${number_of[$base]}]}")
         done
     done
-    for number in "${!take[@]}"; do echo "${line_of[$number]}"; done | sort -n
+    for number in "${!take[@]}"; do
+        depth=0
+        base=$(cut -d' ' -f4 <<< "${line_of[$number]}")
+        while [ -n "${number_of[$base]:-}" ] && [ "$depth" -lt 50 ]; do
+            depth=$((depth + 1))
+            base=$(cut -d' ' -f4 <<< "${line_of[${number_of[$base]}]}")
+        done
+        echo "$depth ${line_of[$number]}"
+    done | sort -k1,1n -k2,2n | cut -d' ' -f2-
+}
+
+# 正文里“没进来”那一节换成现在的（合集本身没变、不重打时用）。
+update_skipped_notes() {
+    local body section
+    body=$(gh release view "$tag" -R "$repo" --json body --jq .body 2>/dev/null) || return 0
+    section=$(for line in "$@"; do echo "- $line"; done)
+    if [ -n "$section" ]; then section="### 没进来
+$section"; fi
+    SECTION=$section awk '
+        /^### 没进来/ { drop = 1; next }
+        /^规格：/ { if (ENVIRON["SECTION"] != "") printf "%s\n\n", ENVIRON["SECTION"]; drop = 0 }
+        drop { next }
+        { print }
+    ' <<< "$body" > "$tmp/preview-batch-notes.md"
+    gh release edit "$tag" -R "$repo" --notes-file "$tmp/preview-batch-notes.md" >/dev/null
 }
 
 plan() {
@@ -85,6 +113,8 @@ plan() {
     local main_sha
     main_sha=$(git rev-parse HEAD)
 
+    local candidates
+    candidates=$(batch_prs)
     local spec="main=${main_sha:0:12}" included=() skipped=() skipped_heads=" "
     local number sha head base reason
     while read -r number sha head base; do
@@ -104,12 +134,12 @@ plan() {
                 continue
             else
                 git merge --abort
-                reason="和 main 或编号更小的 PR 冲突，rebase 一下"
+                reason="和 main 或先合进来的 PR 冲突，rebase 一下"
             fi
         fi
         skipped+=("#$number $reason")
         skipped_heads="$skipped_heads$head "
-    done < <(batch_prs)
+    done <<< "$candidates"
 
     echo "规格：$spec"
     local line
@@ -119,23 +149,39 @@ plan() {
         git log --oneline "$main_sha..HEAD"
         return
     fi
+    # 没进来的每次都在 PR 下说明（合集本身没变、不重打时也要说）。
+    for line in ${skipped[@]+"${skipped[@]}"}; do
+        number=${line%% *}
+        comment "${number#\#}" "📦 **没进合集预览包**：${line#* }。" || true
+    done
+
     if [ ${#included[@]} -eq 0 ]; then
         echo "没有能合的 PR：删掉合集预览包"
         cancel_runs
         gh release delete "$tag" -R "$repo" --cleanup-tag --yes 2>/dev/null || true
         git push -q origin --delete "$branch" 2>/dev/null || true
-        for line in ${skipped[@]+"${skipped[@]}"}; do
-            number=${line%% *}
-            comment "${number#\#}" "📦 **没进合集预览包**：${line#* }。" || true
-        done
         return
     fi
 
-    local current
-    current=$(gh api "repos/$repo/commits/$branch" --jq .commit.message 2>/dev/null | sed -n 's/^规格：//p' || true)
-    if [ "$current" = "$spec" ] && [ "${FORCE:-0}" != 1 ]; then
-        echo "和分支上现有的规格一样，不重打"
-        return
+    if [ "${FORCE:-0}" != 1 ]; then
+        # 已经发出去的就是这一包：只更新“没进来”。
+        local published tip current
+        published=$(gh release view "$tag" -R "$repo" --json body --jq .body 2>/dev/null | sed -n 's/^规格：//p' || true)
+        if [ "$published" = "$spec" ]; then
+            echo "已经发出去的就是这一包，不重打"
+            update_skipped_notes ${skipped[@]+"${skipped[@]}"}
+            return
+        fi
+        # 这一包正在打（分支上是它，而且有构建在排队或在跑）。上次推了分支却没开成构建，
+        # 或者构建失败了，就再推一次、再开一次。
+        read -r tip current < <(gh api "repos/$repo/commits/$branch" \
+            --jq '"\(.sha) \(.commit.message | split("\n") | map(select(startswith("规格："))) | first // "" | ltrimstr("规格："))"' 2>/dev/null || true)
+        if [ -n "${tip:-}" ] && [ "$current" = "$spec" ] &&
+            [ "$(gh api -X GET "repos/$repo/actions/runs" -f branch="$branch" -f head_sha="$tip" \
+                --jq '[.workflow_runs[] | select(.status != "completed")] | length')" -gt 0 ]; then
+            echo "这一包正在打，不重开"
+            return
+        fi
     fi
 
     {
@@ -230,10 +276,6 @@ publish() {
 
 装上照页面里本 PR 那一节试。任何一个 PR 再推提交，整包都会重打。" || true
     done
-    while read -r line; do
-        [ -n "$line" ] || continue
-        comment "${line%% *}" "📦 **没进合集预览包**：${line#* }。" || true
-    done < <(sed -n 's/^没进来：#//p' <<< "$message")
 }
 
 case "${1:-}" in
