@@ -220,6 +220,12 @@ final class AccountModel {
             self.ids = ids
         }
 
+        /// Now, to the whole second as the server's times are: mail that
+        /// arrives later in this same second still counts as new.
+        static var now: Watermark {
+            Watermark(date: Date(timeIntervalSince1970: Date().timeIntervalSince1970.rounded(.down)))
+        }
+
         /// Mail not handled yet: later, or at the same second but not seen.
         func isNew(_ email: Email) -> Bool {
             email.receivedAt > date || (email.receivedAt == date && !ids.contains(email.id))
@@ -242,7 +248,7 @@ final class AccountModel {
         guard let service, !needsSignIn, let inbox else { return ([], nil) }
         await refreshList(inbox.id)
         let listed = page(inbox.id)?.emails ?? []
-        guard let since = notifiedUpTo else { return ([], Watermark(listed) ?? Watermark(date: Date())) }
+        guard let since = notifiedUpTo else { return ([], Watermark(listed) ?? Watermark.now) }
         // From a second before: "after" is strict and times are to the
         // second, so mail in the watermark's own second is asked for too.
         // Unread ones only, so mail read elsewhere meanwhile does not crowd
@@ -260,7 +266,7 @@ final class AccountModel {
     /// Leaving the app: what is in the inbox now was there to see.
     func noteLeft() {
         guard let inbox else { return }
-        markNotified(upTo: Watermark(page(inbox.id)?.emails ?? []) ?? Watermark(date: Date()))
+        markNotified(upTo: Watermark(page(inbox.id)?.emails ?? []) ?? Watermark.now)
     }
 
     /// Mail up to the watermark has been seen or notified; only what is new
