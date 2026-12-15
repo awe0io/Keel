@@ -166,7 +166,9 @@ plan() {
     if [ "${FORCE:-0}" != 1 ]; then
         # 已经发出去的就是这一包：只更新“没进来”。
         local published tip current
-        published=$(gh release view "$tag" -R "$repo" --json body --jq .body 2>/dev/null | sed -n 's/^规格：//p' || true)
+        # 预发布里确实有 IPA 才算发出去了（替换安装包时先删后传，传失败就只剩正文）。
+        published=$(gh release view "$tag" -R "$repo" --json body,assets \
+            --jq 'select([.assets[].name | endswith(".ipa")] | any) | .body' 2>/dev/null | sed -n 's/^规格：//p' || true)
         if [ "$published" = "$spec" ]; then
             echo "已经发出去的就是这一包，不重打"
             # 中间可能已经开始打别的组合（比如加了 B 又去掉）：停掉，删掉分支，
