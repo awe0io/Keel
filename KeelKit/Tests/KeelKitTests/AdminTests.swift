@@ -152,7 +152,7 @@ struct AdminValueTests {
     }
 
     @Test func aNewVariantDoesNotSendAMaskedSecret() {
-        let before: JSONValue = ["auth": ["@type": "Basic", "user": "a", "secret": "****"]]
+        let before: [String: JSONValue] = ["auth": ["@type": "Basic", "user": "a", "secret": "****"]]
         var draft = AdminDraft(before)
         // Switched to another kind: the masked secret it carried is left out.
         draft.current = ["auth": ["@type": "Bearer", "secret": "****", "header": "X"]]
