@@ -204,35 +204,38 @@ final class AccountModel {
 
     /// Woken in the background: the inbox as it is now, and the unread
     /// mail that came since the last look (the last time the app went to
-    /// the background, or the last wake). Nothing the first time.
-    func refreshInBackground() async -> [Email] {
-        guard !needsSignIn, !isClosed else { return [] }
+    /// the background, or the last wake), each message on its own, not one
+    /// a thread. Nothing the first time. `upTo` is for `markNotified` once
+    /// the notifications are out; nil when the check failed.
+    func refreshInBackground() async -> (arrived: [Email], upTo: Date?) {
+        guard !needsSignIn, !isClosed else { return ([], nil) }
         if service == nil {
             connect()
             await connectTask?.value
         } else {
             await refreshMailboxes()
         }
-        guard service != nil, !needsSignIn, let inbox else { return [] }
+        guard let service, !needsSignIn, let inbox else { return ([], nil) }
         await refreshList(inbox.id)
-        let emails = page(inbox.id)?.emails ?? []
-        defer { markSeenUpTo(emails) }
-        guard let since = notifiedUpTo else { return [] }
-        return emails.filter { !$0.isSeen && $0.receivedAt > since }
+        let listed = page(inbox.id)?.emails.map(\.receivedAt) ?? []
+        guard let since = notifiedUpTo else { return ([], listed.max() ?? Date()) }
+        guard let found = try? await service.emails(receivedSince: since, in: inbox.id, limit: 20) else {
+            return ([], nil)
+        }
+        let arrived = found.filter { !$0.isSeen && $0.receivedAt > since }
+        return (arrived, (found.map(\.receivedAt) + listed).max())
     }
 
     /// Leaving the app: what is in the inbox now was there to see.
     func noteLeft() {
         guard let inbox else { return }
-        markSeenUpTo(page(inbox.id)?.emails ?? [])
+        markNotified(upTo: page(inbox.id)?.emails.map(\.receivedAt).max() ?? Date())
     }
 
-    private func markSeenUpTo(_ emails: [Email]) {
-        guard let newest = emails.map(\.receivedAt).max() else {
-            if notifiedUpTo == nil { notifiedUpTo = Date() }
-            return
-        }
-        if newest > (notifiedUpTo ?? .distantPast) { notifiedUpTo = newest }
+    /// Mail up to `date` has been seen or notified; only later mail is new.
+    func markNotified(upTo date: Date?) {
+        guard let date else { return }
+        if date > (notifiedUpTo ?? .distantPast) { notifiedUpTo = date }
     }
 
     private var notifiedUpTo: Date? {

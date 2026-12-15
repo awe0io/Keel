@@ -194,12 +194,18 @@ final class AppModel {
     func refreshInBackground() async {
         Self.scheduleBackgroundRefresh()
         var arrived: [(AccountModel, Email)] = []
+        var checked: [(AccountModel, Date?)] = []
         for account in accounts {
-            for email in await account.refreshInBackground() { arrived.append((account, email)) }
+            let found = await account.refreshInBackground()
+            arrived += found.arrived.map { (account, $0) }
+            checked.append((account, found.upTo))
         }
         if let account { WidgetBridge.publish(account.widgetSnapshot) }
         await syncBadge()
         await notify(arrived)
+        // Only now: if the system ends the wake first, the next one tells
+        // of the same mail again (under the same ids, so no duplicates).
+        for (account, upTo) in checked { account.markNotified(upTo: upTo) }
     }
 
     /// One notification a message, newest five; a tap opens it.
@@ -216,7 +222,7 @@ final class AppModel {
             content.sound = .default
             content.threadIdentifier = account.config.id.uuidString
             content.userInfo = ["link": AppLink.email(account: account.config.id, id: email.id).url.absoluteString]
-            let request = UNNotificationRequest(identifier: "mail-\(email.id)", content: content, trigger: nil)
+            let request = UNNotificationRequest(identifier: "mail-\(account.config.id.uuidString)-\(email.id)", content: content, trigger: nil)
             try? await center.add(request)
         }
     }
