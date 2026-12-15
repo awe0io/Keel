@@ -269,6 +269,8 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
+      # 发完发现分支变了，要重排合集（preview-batch.yml）。
+      actions: write
     env:
       GH_TOKEN: ${{ github.token }}
       VERSION: ${{ needs.build.outputs.version }}

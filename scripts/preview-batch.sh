@@ -166,7 +166,9 @@ plan() {
     if [ "${FORCE:-0}" != 1 ]; then
         # 已经发出去的就是这一包：只更新“没进来”。
         local published tip current
-        published=$(gh release view "$tag" -R "$repo" --json body --jq .body 2>/dev/null | sed -n 's/^规格：//p' || true)
+        # 预发布里确实有 IPA 才算发出去了（替换安装包时先删后传，传失败就只剩正文）。
+        published=$(gh release view "$tag" -R "$repo" --json body,assets \
+            --jq 'select([.assets[].name | endswith(".ipa")] | any) | .body' 2>/dev/null | sed -n 's/^规格：//p' || true)
         if [ "$published" = "$spec" ]; then
             echo "已经发出去的就是这一包，不重打"
             # 中间可能已经开始打别的组合（比如加了 B 又去掉）：停掉，删掉分支，
@@ -264,6 +266,10 @@ publish() {
     file="$(dirname "$ipa")/$(basename "$ipa" | sed -E 's/-.*//')-preview-unsigned.ipa"
     [ "$ipa" = "$file" ] || mv "$ipa" "$file"
     if gh release view "$tag" -R "$repo" >/dev/null 2>&1; then
+        # 先把旧规格作废：传完包、改正文前断了的话，下一轮不会把新包当成旧的那包。
+        gh release edit "$tag" -R "$repo" --notes "正在换成新的一包（${sha:0:7}）……
+
+规格：更新中"
         gh release upload "$tag" "$file" -R "$repo" --clobber
         gh release edit "$tag" -R "$repo" --title "合集预览包（${sha:0:7}）" --notes-file "$notes"
     else
@@ -275,6 +281,15 @@ publish() {
             --latest=false
     fi
     echo "发好了：$page"
+
+    # 发的过程中排合集换掉或删掉了分支：刚发的可能已经过期，马上重排一次，让对的那包顶上来
+    # （定时的那轮也会兜底）。
+    tip=$(gh api "repos/$repo/commits/$branch" --jq .sha 2>/dev/null || true)
+    if [ "$tip" != "$sha" ]; then
+        echo "发的时候分支变成了 ${tip:0:7}（或没了）：重排合集"
+        gh workflow run preview-batch.yml -R "$repo" --ref main || true
+        return
+    fi
 
     for item in ${spec#* }; do
         number=${item%%=*}
