@@ -189,23 +189,56 @@ final class AppModel {
         try? BGTaskScheduler.shared.submit(request)
     }
 
-    /// Woken in the background: every account's inbox, then the widget,
-    /// the badge, and a notification for each new unread message.
+    /// How long a wake waits on the accounts: the system gives about 30
+    /// seconds, and what was found has to go out before it is up.
+    static let backgroundBudget: Duration = .seconds(20)
+
+    /// Woken in the background: every account's inbox at once, then the
+    /// widget, the badge, and a notification for each new unread message.
+    /// An account still loading when the budget is up is left for the next
+    /// wake, so one stalled server does not hold the others back.
     func refreshInBackground() async {
         Self.scheduleBackgroundRefresh()
+        enum Outcome: Sendable {
+            case checked(AccountModel, (arrived: [Email], upTo: AccountModel.Watermark?))
+            case timeUp
+        }
         var arrived: [(AccountModel, Email)] = []
         var checked: [(AccountModel, AccountModel.Watermark?)] = []
-        for account in accounts {
-            let found = await account.refreshInBackground()
-            arrived += found.arrived.map { (account, $0) }
-            checked.append((account, found.upTo))
+        let accounts = accounts
+        let budget = Self.backgroundBudget
+        await withTaskGroup(of: Outcome.self) { group in
+            for account in accounts {
+                group.addTask { @MainActor in .checked(account, await account.refreshInBackground()) }
+            }
+            group.addTask {
+                try? await Task.sleep(for: budget)
+                return .timeUp
+            }
+            var waiting = accounts.count
+            while waiting > 0, let outcome = await group.next() {
+                switch outcome {
+                case .checked(let account, let found):
+                    arrived += found.arrived.map { (account, $0) }
+                    checked.append((account, found.upTo))
+                    waiting -= 1
+                case .timeUp:
+                    waiting = 0
+                }
+            }
+            group.cancelAll()
         }
         if let account { WidgetBridge.publish(account.widgetSnapshot) }
         await syncBadge()
         await notify(arrived)
         // Only now: if the system ends the wake first, the next one tells
         // of the same mail again (under the same ids, so no duplicates).
-        for (account, upTo) in checked { account.markNotified(upTo: upTo) }
+        for (account, upTo) in checked where isSignedIn(account) { account.markNotified(upTo: upTo) }
+    }
+
+    /// Still one of the accounts: not signed out while a wake was busy.
+    private func isSignedIn(_ account: AccountModel) -> Bool {
+        !account.isClosed && accounts.contains { $0 === account }
     }
 
     /// One notification a message, newest five; a tap opens it.
@@ -213,8 +246,9 @@ final class AppModel {
         guard !arrived.isEmpty else { return }
         let center = UNUserNotificationCenter.current()
         guard await center.notificationSettings().alertSetting == .enabled else { return }
-        let newest = arrived.sorted { $0.1.receivedAt > $1.1.receivedAt }.prefix(5)
-        for (account, email) in newest {
+        // Checked after every wait: a signed-out account's mail stays quiet.
+        let newest = arrived.filter { isSignedIn($0.0) }.sorted { $0.1.receivedAt > $1.1.receivedAt }.prefix(5)
+        for (account, email) in newest where isSignedIn(account) {
             let content = UNMutableNotificationContent()
             content.title = email.from?.first?.displayName ?? "新邮件"
             content.body = email.subject?.isEmpty == false ? email.subject! : (email.preview ?? "")

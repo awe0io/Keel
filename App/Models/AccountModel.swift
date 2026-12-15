@@ -272,7 +272,8 @@ final class AccountModel {
     /// Mail up to the watermark has been seen or notified; only what is new
     /// to it counts next time.
     func markNotified(upTo mark: Watermark?) {
-        guard let mark else { return }
+        // Signed out: its watermarks are gone and stay gone.
+        guard let mark, !isClosed else { return }
         guard let current = notifiedUpTo, mark.date <= current.date else {
             notifiedUpTo = mark
             return
