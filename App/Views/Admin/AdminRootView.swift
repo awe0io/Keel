@@ -17,8 +17,7 @@ struct AdminAllSettingsView: View {
         List {
             if let error = model.error {
                 Section {
-                    StatusCard(color: .orange, title: "打不开服务器管理", detail: error)
-                        .listRowBackground(Color.orange.opacity(0.12))
+                    StatusCard(color: .red, title: "打不开服务器管理", detail: error)
                     Button("重试") { Task { await model.load() } }
                 }
             }

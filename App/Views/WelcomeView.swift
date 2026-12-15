@@ -40,12 +40,9 @@ struct WelcomeView: View {
                     Feedback.selection()
                     onStart()
                 } label: {
-                    Text("登录")
-                        .font(.body.weight(.semibold))
-                        .frame(maxWidth: .infinity, minHeight: 50)
+                    Text("登录").submitLabel()
                 }
-                .buttonStyle(.borderedProminent)
-                .buttonBorderShape(.capsule)
+                .prominentGlassButton()
                 .accessibilityIdentifier("welcome-sign-in")
 
                 Text("直连你的 Stalwart 服务器，收发邮件与管理后台")

@@ -427,7 +427,7 @@ struct TempMailEntryRow: View {
             Text(left < 60 ? "不到 1 分钟" : MaskedText.remaining(until: expiresAt))
                 .font(.subheadline)
                 .monospacedDigit()
-                .foregroundStyle(left < 120 ? Color.orange : Color.secondary)
+                .foregroundStyle(left < 120 ? Color.red : Color.secondary)
         }
     }
 
@@ -521,6 +521,14 @@ private struct TempMailList: View {
     @Binding var path: NavigationPath
     @AppStorage(TempLifetime.storageKey) private var minutes = TempLifetime.standard.rawValue
     @State private var composing: ComposeRequest?
+    /// The main list's undo, there when this sheet opened: not offered here.
+    @State private var undoFromElsewhere: UUID?
+
+    init(store: TempMailStore, path: Binding<NavigationPath>) {
+        self.store = store
+        _path = path
+        _undoFromElsewhere = State(initialValue: store.account.undo?.id)
+    }
 
     private var lifetime: TempLifetime { TempLifetime(rawValue: minutes) ?? .standard }
     private var account: AccountModel { store.account }
@@ -615,7 +623,7 @@ private struct TempMailList: View {
         // Archive or delete in the reader closes it: undo from here, as
         // from the mail list.
         .safeAreaInset(edge: .bottom) {
-            if let undo = account.undo {
+            if let undo = account.undo, undo.id != undoFromElsewhere {
                 UndoBar(title: undo.title) { account.performUndo() }
             }
         }
@@ -731,7 +739,7 @@ private struct TempStatusLine: View {
             } else if let expiresAt = address.expiresAt, !isExpired {
                 let left = expiresAt.timeIntervalSinceNow
                 Text("\(left < 60 ? "不到 1 分钟" : MaskedText.remaining(until: expiresAt)) · \(mail)")
-                    .foregroundStyle(left < 120 ? Color.orange : Color.secondary)
+                    .foregroundStyle(left < 120 ? Color.red : Color.secondary)
             } else {
                 Text(mail).foregroundStyle(.secondary)
             }
@@ -836,6 +844,14 @@ private struct TempAddressPage: View {
     let store: TempMailStore
     let id: String
     @Environment(\.dismiss) private var dismiss
+    /// An undo there before this page opened belongs to another page.
+    @State private var undoFromElsewhere: UUID?
+
+    init(store: TempMailStore, id: String) {
+        self.store = store
+        self.id = id
+        _undoFromElsewhere = State(initialValue: store.account.undo?.id)
+    }
 
     private var account: AccountModel { store.account }
 
@@ -900,7 +916,7 @@ private struct TempAddressPage: View {
         .refreshable { await store.loadMail(full: true) }
         // Archive or delete in the reader comes back here: undo from here.
         .safeAreaInset(edge: .bottom) {
-            if let undo = account.undo {
+            if let undo = account.undo, undo.id != undoFromElsewhere {
                 UndoBar(title: undo.title) { account.performUndo() }
             }
         }
@@ -914,7 +930,7 @@ private struct TempAddressPage: View {
             if let expiresAt = address.expiresAt {
                 let total = max(1, expiresAt.timeIntervalSince(address.createdAt ?? expiresAt.addingTimeInterval(-900)))
                 let left = max(0, expiresAt.timeIntervalSince(now))
-                let urgent = left < 60
+                let urgent = left < 120
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
                         Text(left > 0 ? "还能用" : "已过期，发到这里的邮件会被退回")
@@ -923,12 +939,12 @@ private struct TempAddressPage: View {
                         if left > 0 {
                             Text(MaskedText.countdown(until: expiresAt, now: now))
                                 .monospacedDigit()
-                                .foregroundStyle(urgent ? Color.orange : Color.primary)
+                                .foregroundStyle(urgent ? Color.red : Color.primary)
                                 .contentTransition(.numericText(countsDown: true))
                         }
                     }
                     ProgressView(value: min(left, total), total: total)
-                        .tint(urgent ? .orange : .accentColor)
+                        .tint(urgent ? .red : .accentColor)
                 }
                 .accessibilityElement(children: .combine)
                 .accessibilityLabel(left > 0 ? MaskedText.remaining(until: expiresAt, now: now) : "已过期")

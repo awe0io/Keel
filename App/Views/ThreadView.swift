@@ -249,14 +249,14 @@ private struct MessageView: View {
                 let content = rendered
                 if content.hasRemoteContent && !allowsRemoteContent {
                     HStack(spacing: 12) {
-                        StatusCard(color: .orange, title: "已阻止远程图片", detail: "加载图片会让发件人知道你打开了邮件。")
+                        StatusCard(color: .blue, title: "已阻止远程图片", detail: "加载图片会让发件人知道你打开了邮件。")
                         Button("加载图片") { allowsRemoteContent = true }
                             .buttonStyle(.bordered)
                             .buttonBorderShape(.capsule)
                             .controlSize(.small)
                     }
                     .padding(12)
-                    .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 16))
+                    .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                     .padding(.horizontal, 16)
                     .padding(.bottom, 4)
                 }

@@ -409,12 +409,10 @@ struct SignInView: View {
                 Text(primaryTitle).opacity(model.isWorking ? 0 : 1)
                 if model.isWorking { ProgressView().tint(.white) }
             }
-            .font(.body.weight(.semibold))
-            .frame(maxWidth: .infinity, minHeight: 50)
+            .submitLabel()
             .contentTransition(.opacity)
         }
-        .buttonStyle(.borderedProminent)
-        .buttonBorderShape(.capsule)
+        .prominentGlassButton()
         .disabled(!canGoOn)
         .animation(Motion.standard, value: canGoOn)
     }

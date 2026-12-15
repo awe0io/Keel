@@ -245,7 +245,7 @@ private struct AdminRevealedSecret: View {
                 .font(.body.monospaced())
                 .textSelection(.enabled)
             Button {
-                UIPasteboard.general.string = secret
+                Clipboard.copy(secret, expiresIn: 300)
                 copied = true
                 Feedback.success()
             } label: {
@@ -297,7 +297,7 @@ struct AdminTextPage: View {
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
-                    UIPasteboard.general.string = text
+                    Clipboard.copy(text)
                     copied = true
                     Feedback.success()
                 } label: {
@@ -533,7 +533,6 @@ struct AdminObjectPicker: View {
             if let error {
                 Section {
                     StatusCard(color: .red, title: "出错了", detail: error)
-                        .listRowBackground(Color.red.opacity(0.12))
                 }
             }
             if view == nil || list == nil {

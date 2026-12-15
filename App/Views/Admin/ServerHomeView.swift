@@ -95,7 +95,6 @@ struct ServerHomeView: View {
             if let error = model.error {
                 Section {
                     StatusCard(color: .red, title: "打不开服务器管理", detail: error)
-                        .listRowBackground(Color.red.opacity(0.12))
                     Button("重试") { Task { await model.load() } }
                 }
             }
@@ -110,7 +109,6 @@ struct ServerHomeView: View {
                     StatusCard(
                         color: .green, title: model.account.config.baseURL.host() ?? "服务器",
                         detail: model.account.config.serverImplementation ?? "Stalwart")
-                        .listRowBackground(Color.green.opacity(0.12))
                 }
                 ForEach(groups, id: \.group.title) { item in
                     Section(item.group.title) {

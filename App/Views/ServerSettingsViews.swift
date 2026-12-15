@@ -26,7 +26,6 @@ struct VacationView: View {
             if let error {
                 Section {
                     StatusCard(color: .red, title: "没能存到服务器", detail: error)
-                        .listRowBackground(Color.red.opacity(0.12))
                 }
             }
             if vacation != nil {
@@ -279,7 +278,6 @@ struct RulesView: View {
                         Button("再存一次") { Task { await saveEdit(unsaved.form, of: unsaved.rule) } }
                     }
                 }
-                .listRowBackground(Color.red.opacity(0.12))
             }
             if let rules, !rules.isEmpty {
                 Section {
@@ -605,7 +603,6 @@ struct RuleEditor: View {
             if let error {
                 Section {
                     StatusCard(color: .red, title: "没能存到服务器", detail: error)
-                        .listRowBackground(Color.red.opacity(0.12))
                 }
             }
             Section {
@@ -690,7 +687,6 @@ struct AppPasswordsView: View {
             if let error {
                 Section {
                     StatusCard(color: .red, title: "出错了", detail: error)
-                        .listRowBackground(Color.red.opacity(0.12))
                 }
             }
             Section {
@@ -779,7 +775,6 @@ private struct NewAppPasswordView: View {
                 if let error {
                     Section {
                         StatusCard(color: .red, title: "没能生成", detail: error)
-                            .listRowBackground(Color.red.opacity(0.12))
                     }
                 }
                 if let secret {
@@ -789,7 +784,7 @@ private struct NewAppPasswordView: View {
                             .textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading)
                         Button {
-                            UIPasteboard.general.string = secret
+                            Clipboard.copy(secret, expiresIn: 300)
                             copied = true
                             Feedback.success()
                         } label: {
@@ -817,12 +812,11 @@ private struct NewAppPasswordView: View {
                                 Text("生成密码").opacity(isWorking ? 0 : 1)
                                 if isWorking { ProgressView().tint(.white) }
                             }
-                            .font(.body.weight(.semibold))
-                            .frame(maxWidth: .infinity, minHeight: 50)
+                            .submitLabel()
                         }
-                        .buttonStyle(.borderedProminent)
-                        .buttonBorderShape(.capsule)
+                        .prominentGlassButton()
                         .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty || isWorking)
+                        .frame(maxWidth: .infinity)
                         .listRowInsets(EdgeInsets())
                         .listRowBackground(Color.clear)
                     }
