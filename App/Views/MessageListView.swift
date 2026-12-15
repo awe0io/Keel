@@ -49,7 +49,15 @@ struct MessageListView: View {
     private var mailbox: Mailbox? { account.mailbox(id: mailboxId) }
     private var activeFilterPage: EmailPage? { filter == .all ? account.page(mailboxId) : filtered }
     private var page: EmailPage? { results ?? activeFilterPage }
+    /// In Drafts, a server draft whose newer version is still on the
+    /// device is not listed twice: the device copy stands for it.
     private var rows: [Email] {
+        let list = allRows
+        guard mailbox?.role == "drafts", results == nil else { return list }
+        let replaced = Set(account.pendingDrafts.compactMap(\.replacing))
+        return replaced.isEmpty ? list : list.filter { !replaced.contains($0.id) }
+    }
+    private var allRows: [Email] {
         if let results { return results.emails }
         guard filter != .all else { return account.page(mailboxId)?.emails ?? [] }
         var list = filtered?.emails ?? cachedMatches ?? []
@@ -164,7 +172,12 @@ struct MessageListView: View {
                 guard filter != .all, results == nil else { return }
                 Task { await loadFilter(keepSelection: true) }
             }
-            .onChange(of: account.pendingDestroyThreads) {
+            .onChange(of: account.pendingDestroyThreads) { before, after in
+                // A delete from a search undone: the result comes back.
+                if results != nil, !before.subtracting(after).isEmpty {
+                    Task { await search() }
+                    return
+                }
                 guard filter != .all, results == nil else { return }
                 Task { await loadFilter(keepSelection: true) }
             }
@@ -225,7 +238,11 @@ struct MessageListView: View {
             ForEach(rows) { email in
                 row(email)
                     .swipeActions(edge: .leading) { leadingActions(email) }
-                    .swipeActions(edge: .trailing, allowsFullSwipe: true) { trailingActions(email) }
+                    // In Trash, delete is for good: no full swipe from a
+                    // search, where the row does not say it is in Trash.
+                    .swipeActions(edge: .trailing, allowsFullSwipe: !(results != nil && deletesForever(email))) {
+                        trailingActions(email)
+                    }
                     .contextMenu { menu(email) }
                     .onAppear {
                         guard email.id == rows.last?.id else { return }
@@ -699,6 +716,10 @@ struct MessageListView: View {
     }
 
     @ViewBuilder
+    private func deletesForever(_ email: Email) -> Bool {
+        account.mailbox(id: context(email))?.role == "trash"
+    }
+
     private func trailingActions(_ email: Email) -> some View {
         let source = context(email)
         let role = account.mailbox(id: source)?.role
@@ -713,7 +734,7 @@ struct MessageListView: View {
         Button(role: .destructive) {
             afterAction(email, account.trash(email, from: source))
         } label: {
-            Label("删除", systemImage: "trash")
+            Label(results != nil && role == "trash" ? "永久删除" : "删除", systemImage: "trash")
         }
     }
 

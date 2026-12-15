@@ -133,6 +133,19 @@ final class AccountModel {
     private var reloadAfterLoading: Set<String> = []
     /// Device copies that reached the server, and the draft each became.
     private var uploadedDrafts: [UUID: String] = [:]
+    /// Old versions of drafts that a newer save replaced but could not
+    /// remove: removed on the next pass, so Drafts does not keep two.
+    private var staleDrafts: Set<String> {
+        get { Set(UserDefaults.standard.stringArray(forKey: staleDraftsKey) ?? []) }
+        set {
+            if newValue.isEmpty {
+                UserDefaults.standard.removeObject(forKey: staleDraftsKey)
+            } else {
+                UserDefaults.standard.set(Array(newValue), forKey: staleDraftsKey)
+            }
+        }
+    }
+    private var staleDraftsKey: String { "staleDrafts-\(config.id)" }
 
     init(config: AccountConfig, store: AccountStore) {
         self.config = config
@@ -714,6 +727,7 @@ final class AccountModel {
     @discardableResult
     func setSeen(_ seen: Bool, threadOf email: Email, in mailboxId: String?) -> Bool {
         guard canChange() else { return false }
+        let before = rows(ofThread: email.threadId)
         // Read: the whole thread. Unread: only the newest here, as a reminder
         // to come back, not every copy in every folder.
         if seen {
@@ -723,7 +737,10 @@ final class AccountModel {
         }
         threadCache[email.threadId] = nil
         adjustUnread(mailboxId, by: seen ? -1 : 1)
-        perform(failure: "没能标记") { service in
+        perform(failure: "没能标记", revert: { [weak self] in
+            self?.restore(before, thread: email.threadId)
+            self?.adjustUnread(mailboxId, by: seen ? 1 : -1)
+        }) { service in
             let ids = seen ? try await service.emailIds(inThread: email.threadId, mailbox: nil) : [email.id]
             try await service.setKeyword(Keyword.seen, to: seen, on: ids)
         }
@@ -735,10 +752,14 @@ final class AccountModel {
         let unread = emails.filter { !$0.isSeen }
         // Offline: stays unread, and opening it again once connected marks it.
         guard !unread.isEmpty, service != nil else { return }
+        let threads = Set(unread.map(\.threadId))
+        let before = threads.map { (thread: $0, rows: rows(ofThread: $0)) }
         for email in unread {
             updateRows(threadId: email.threadId) { $0.keywords[Keyword.seen] = true }
         }
-        perform(failure: nil) { service in
+        perform(failure: nil, revert: { [weak self] in
+            for item in before { self?.restore(item.rows, thread: item.thread) }
+        }) { service in
             try await service.setKeyword(Keyword.seen, to: true, on: unread.map(\.id))
         }
     }
@@ -747,9 +768,12 @@ final class AccountModel {
     @discardableResult
     func setFlagged(_ flagged: Bool, _ email: Email) -> Bool {
         guard canChange() else { return false }
+        let before = rows(ofThread: email.threadId)
         updateRows(threadId: email.threadId) { $0.keywords[Keyword.flagged] = flagged ? true : nil }
         threadCache[email.threadId] = nil
-        perform(failure: flagged ? "没能加旗标" : "没能取消旗标") { service in
+        perform(failure: flagged ? "没能加旗标" : "没能取消旗标", revert: { [weak self] in
+            self?.restore(before, thread: email.threadId)
+        }) { service in
             // Taken off every email of the thread: the flag may be on an
             // older one (the row a "flagged" filter showed).
             let ids = flagged ? [email.id] : try await service.emailIds(inThread: email.threadId, mailbox: nil)
@@ -1088,6 +1112,7 @@ final class AccountModel {
     /// Saves the drafts kept on the device to the server, oldest first.
     func flushDrafts(announce: Bool) async {
         guard !isClosed else { return }
+        await removeStaleDrafts()
         guard !pendingDrafts.isEmpty else { return }
         guard !isFlushingDrafts else {
             // The pass under way goes round once more when it is done.
@@ -1114,7 +1139,10 @@ final class AccountModel {
             for draft in pendingDrafts {
                 let serverId: String
                 do {
-                    serverId = try await service.saveDraft(draft.message, replacing: draft.replacing)
+                    let saved = try await service.saveDraftReportingLeftover(
+                        draft.message, replacing: draft.replacing)
+                    serverId = saved.id
+                    if let leftover = saved.leftover { staleDrafts.insert(leftover) }
                 } catch JMAPError.unauthorized {
                     // Not when it was the replaced credentials that failed.
                     if self.service === service { needsSignIn = true }
@@ -1154,6 +1182,38 @@ final class AccountModel {
         }
     }
 
+    /// Signing out: the old drafts are the server's business now.
+    func forgetStaleDrafts() {
+        staleDrafts = []
+    }
+
+    private func removeStaleDrafts() async {
+        let stale = staleDrafts
+        guard !stale.isEmpty, let service else { return }
+        do {
+            try await service.destroy(Array(stale))
+            staleDrafts.subtract(stale)
+        } catch {
+            // Still out of reach: tried again on the next pass.
+        }
+    }
+
+    /// A draft emptied and left: gone from the device and from Drafts,
+    /// like Mail. Nothing in it to undo.
+    func discardEmptiedDraft(_ draftId: String?, pending pendingId: UUID?) {
+        let server = serverDraftId(draftId, pending: pendingId)
+        discardPendingDraft(pendingId)
+        if let pendingId { uploadedDrafts[pendingId] = nil }
+        guard let server, !isClosed else { return }
+        staleDrafts.insert(server)
+        Task {
+            await removeStaleDrafts()
+            if let drafts = mailbox(role: .drafts)?.id, visible.contains(drafts) {
+                await refreshList(drafts)
+            }
+        }
+    }
+
     private static let keptOnDevice = "没连上服务器，草稿先存在这台设备上，连上后会自动存进草稿箱"
 
     private func persistDrafts() {
@@ -1176,19 +1236,38 @@ final class AccountModel {
         return false
     }
 
-    private func perform(failure: String?, _ work: @escaping (MailService) async throws -> Void) {
+    /// `revert`: puts the rows back as they were when the credentials were
+    /// refused; the lists can't be reloaded to show the truth then.
+    private func perform(
+        failure: String?, revert: (() -> Void)? = nil, _ work: @escaping (MailService) async throws -> Void
+    ) {
         guard let service else { return }
         Task {
             do {
                 try await work(service)
                 await refreshMailboxes()
             } catch JMAPError.unauthorized {
+                revert?()
                 needsSignIn = true
             } catch {
                 if failure != nil { show(error) }
                 for id in visible { await refreshList(id) }
             }
         }
+    }
+
+    /// The rows of a thread as they are now, by email id.
+    private func rows(ofThread threadId: String) -> [String: Email] {
+        var rows: [String: Email] = [:]
+        for page in pages.values {
+            for email in page.emails where email.threadId == threadId { rows[email.id] = email }
+        }
+        return rows
+    }
+
+    private func restore(_ rows: [String: Email], thread threadId: String) {
+        updateRows(threadId: threadId) { if let before = rows[$0.id] { $0 = before } }
+        threadCache[threadId] = nil
     }
 
     private func updateRows(threadId: String, _ change: (inout Email) -> Void) {

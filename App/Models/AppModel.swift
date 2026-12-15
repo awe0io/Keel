@@ -27,8 +27,38 @@ final class AppModel {
         }
         #endif
         store = AccountStore(directory: AccountStore.defaultDirectory())
-        accounts = store.accounts().map { AccountModel(config: $0, store: store) }
+        // Signed out, but the list could not be written then: finished now,
+        // not back as an account that needs signing in.
+        var unfinished = Self.unfinishedSignOuts
+        for id in unfinished where (try? store.remove(id)) != nil { unfinished.remove(id) }
+        Self.unfinishedSignOuts = unfinished
+        accounts = store.accounts().filter { !unfinished.contains($0.id) }.map { AccountModel(config: $0, store: store) }
+        // Attachments opened last time; nothing is previewing them now.
+        Self.removeAttachmentFiles()
         currentId = UserDefaults.standard.string(forKey: Self.currentKey).flatMap(UUID.init(uuidString:))
+    }
+
+    private static let unfinishedKey = "unfinishedSignOuts"
+
+    private static var unfinishedSignOuts: Set<UUID> {
+        get {
+            Set((UserDefaults.standard.stringArray(forKey: unfinishedKey) ?? []).compactMap(UUID.init(uuidString:)))
+        }
+        set {
+            if newValue.isEmpty {
+                UserDefaults.standard.removeObject(forKey: unfinishedKey)
+            } else {
+                UserDefaults.standard.set(newValue.map(\.uuidString), forKey: unfinishedKey)
+            }
+        }
+    }
+
+    private static func removeAttachmentFiles() {
+        let temporary = FileManager.default.temporaryDirectory
+        let items = (try? FileManager.default.contentsOfDirectory(atPath: temporary.path)) ?? []
+        for name in items where name.hasPrefix("Keel-") {
+            try? FileManager.default.removeItem(at: temporary.appending(path: name))
+        }
     }
 
     /// The account on screen: the one picked last, or the first.
@@ -91,7 +121,12 @@ final class AppModel {
         account.stop()
         account.cache.clear()
         try? account.outbox.save([])
-        try? store.remove(account.config.id)
+        do {
+            try store.remove(account.config.id)
+        } catch {
+            Self.unfinishedSignOuts.insert(account.config.id)
+        }
+        account.forgetStaleDrafts()
         try? FileManager.default.removeItem(at: account.filesDirectory)
         // Attachments and inline images fetched with its credentials.
         URLCache.shared.removeAllCachedResponses()

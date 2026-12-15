@@ -1065,6 +1065,38 @@ struct MailServiceTests {
         #expect(sets.count == 2)
         #expect(sets.first?.arguments["destroy"] == nil)
         #expect(sets.last?.arguments["destroy"] == ["old"])
+
+        // Saved, but the old one could not be removed: handed back to try
+        // again, not forgotten with two copies in Drafts.
+        let stuck = fixtureServer { sent in
+            if sent.methodNames == ["Mailbox/get"] { return try renumbered("mailbox_get.json") }
+            let destroying = sent.call("Email/set")?.arguments["destroy"] != nil
+            let json: JSONValue =
+                destroying
+                ? [
+                    "methodResponses": [
+                        ["Email/set", ["accountId": "d333333", "notDestroyed": ["old": ["type": "forbidden"]]], "c0"]
+                    ],
+                    "sessionState": "12a06551",
+                ]
+                : [
+                    "methodResponses": [
+                        [
+                            "Email/set",
+                            [
+                                "accountId": "d333333",
+                                "created": ["draft": ["id": "e9", "blobId": "b", "threadId": "t", "size": 1]],
+                            ],
+                            "c0",
+                        ]
+                    ],
+                    "sessionState": "12a06551",
+                ]
+            return try JMAPCoding.encoder.encode(json)
+        }
+        let saved = try await service(stuck).saveDraftReportingLeftover(message, replacing: "old")
+        #expect(saved.id == "e9")
+        #expect(saved.leftover == "old")
     }
 
     @Test func opensDraftsWithTheWholeBody() async throws {

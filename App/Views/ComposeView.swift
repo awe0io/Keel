@@ -302,8 +302,8 @@ struct ComposeView: View {
         guard !didSend else { return }
         let current = current
         guard !current.isEmpty else {
-            // Emptied a draft that only lived on the device: nothing to keep.
-            account.discardPendingDraft(pendingId)
+            // Emptied: nothing to keep, here or in Drafts.
+            account.discardEmptiedDraft(draftId, pending: pendingId)
             return
         }
         // Unchanged: wherever it already is (Drafts, this device), it stays.

@@ -95,7 +95,18 @@ public enum Origin {
 public struct URLSessionTransport: HTTPTransport {
     public let session: URLSession
 
-    public init(session: URLSession = .shared) { self.session = session }
+    public init(session: URLSession = URLSessionTransport.ephemeral) { self.session = session }
+
+    /// Mail and tokens pass through here: nothing kept on disk (no URL
+    /// cache) and no cookies, unlike `URLSession.shared`.
+    public static let ephemeral: URLSession = {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.urlCache = nil
+        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        configuration.httpCookieStorage = nil
+        configuration.httpShouldSetCookies = false
+        return URLSession(configuration: configuration)
+    }()
 
     public func data(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         let (data, response) = try await session.data(for: request, delegate: CredentialRedirects())
