@@ -464,8 +464,9 @@ private struct ChartTile: View {
         return item.series.indices.map { Color.accentColor.opacity(strengths[$0 % strengths.count]) }
     }
 
-    /// The bucket nearest the finger, with each line's value.
-    private var selection: (date: Date, values: [(String, Double?)])? {
+    /// The bucket nearest the finger, with each line's value, out of the
+    /// points already worked out.
+    private func selection(in points: [Point]) -> (date: Date, values: [(String, Double?)])? {
         guard let selected else { return nil }
         let dates = MetricMath.bucketDates(window: window, count: period.buckets)
         guard let date = dates.min(by: { abs($0.timeIntervalSince(selected)) < abs($1.timeIntervalSince(selected)) })
@@ -475,12 +476,13 @@ private struct ChartTile: View {
     }
 
     var body: some View {
-        let points = points
+        let points = self.points
+        let picked = selection(in: points)
         VStack(alignment: .leading, spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(item.title).font(.subheadline.weight(.semibold))
-                if let selection {
-                    Text(caption(selection))
+                if let picked {
+                    Text(caption(picked))
                         .font(.caption)
                         .monospacedDigit()
                         .foregroundStyle(.secondary)
@@ -511,7 +513,7 @@ private struct ChartTile: View {
                         .foregroundStyle(by: .value("系列", point.series))
                         .interpolationMethod(.monotone)
                 }
-                if let selected = selection?.date, selected == point.date {
+                if let selected = picked?.date, selected == point.date {
                     RuleMark(x: .value("时间", selected))
                         .foregroundStyle(Color.secondary.opacity(0.4))
                 }

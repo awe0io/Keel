@@ -464,8 +464,19 @@ extension AdminService {
             "metric": .strings(metrics.sorted()),
         ]
         if let nodeId { filter["nodeId"] = .int(nodeId) }
-        let ids = try await allIds("x:Metric", filter: filter)
-        return try await get("x:Metric", ids: ids).compactMap(MetricSample.init)
+        // Every page, however many: a total from part of the readings
+        // would look right and be wrong.
+        var samples: [MetricSample] = []
+        var position = 0
+        while true {
+            try Task.checkCancellation()
+            let page = try await page("x:Metric", filter: filter, position: position, limit: 500)
+            samples += page.ordered.compactMap(MetricSample.init)
+            position += page.ids.count
+            if page.ids.isEmpty || page.ids.count < 500 || (page.total.map { position >= $0 } ?? false) {
+                return samples
+            }
+        }
     }
 
     /// The current readings of these metrics, a batch every `interval`
