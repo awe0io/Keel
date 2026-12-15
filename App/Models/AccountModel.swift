@@ -719,6 +719,16 @@ final class AccountModel {
         return try await service.email(id, completeBodies: true)
     }
 
+    func upload(_ data: Data, name: String, type: String) async throws -> EmailBodyPart {
+        guard let service, !needsSignIn else { throw NotConnected() }
+        do {
+            return try await service.upload(data, name: name, type: type)
+        } catch {
+            noteFailure(error)
+            throw error
+        }
+    }
+
     func blob(id: String, name: String, type: String) async throws -> Data {
         guard let service else { throw NotConnected() }
         return try await service.blob(id: id, name: name, type: type)

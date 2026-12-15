@@ -461,6 +461,28 @@ struct ComposingTests {
         #expect(draft.hasTruncatedBody)
     }
 
+    @Test func keepsAnHTMLDraftsFormattingUntilTheTextIsEdited() {
+        var draft = Email(
+            id: "d1", threadId: "t", mailboxIds: ["d": true], keywords: ["$draft": true], receivedAt: Date(),
+            from: [EmailAddress(email: "tester@example.org")], subject: "Plan")
+        draft.textBody = [EmailBodyPart(partId: "1", type: "text/plain")]
+        draft.htmlBody = [EmailBodyPart(partId: "2", type: "text/html")]
+        draft.bodyValues = ["1": EmailBodyValue(value: "Hello"), "2": EmailBodyValue(value: "<p><b>Hello</b></p>")]
+        var message = ReplyComposer.resume(draft, identities: [])
+        #expect(message.originalHTML == "<p><b>Hello</b></p>")
+        #expect(!message.losesFormatting)
+        // Untouched: the HTML goes back with it.
+        let kept = MailService.draftObject(message, mailboxId: "d")
+        #expect(kept["htmlBody"] != nil)
+        #expect(kept["bodyValues"]?["html"]?["value"] == "<p><b>Hello</b></p>")
+        // Edited: plain text only, and the composer says so.
+        message.body = "Hello again"
+        #expect(message.losesFormatting)
+        let edited = MailService.draftObject(message, mailboxId: "d")
+        #expect(edited["htmlBody"] == nil)
+        #expect(edited["bodyValues"]?["html"] == nil)
+    }
+
     @Test func parsesRecipientFields() {
         let parsed = AddressFormatter.parse("Alice Chen <alice@example.org>, bob@example.net；\"Li, Carol\" <carol@example.com>")
         #expect(parsed == [

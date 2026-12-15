@@ -77,7 +77,21 @@ public enum ReplyComposer {
         // Kept, so sending it looks in Sent first: a try whose answer got
         // lost may have left this copy behind.
         message.messageId = draft.messageId?.first
+        if let html = html(of: draft) {
+            message.originalHTML = html
+            message.originalText = message.body
+        }
         return message
+    }
+
+    /// The HTML body of an email, if it has one.
+    static func html(of email: Email) -> String? {
+        let values = email.bodyValues ?? [:]
+        let parts = (email.htmlBody ?? []).compactMap { part -> String? in
+            guard part.type.lowercased() == "text/html", let id = part.partId else { return nil }
+            return values[id]?.value
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: "\n")
     }
 
     public static func replySubject(_ subject: String) -> String {

@@ -97,6 +97,14 @@ public struct OutgoingMessage: Sendable, Equatable, Codable {
     /// try and kept for every retry, so a send whose answer got lost can be
     /// found in Sent instead of going out twice.
     public var messageId: String?
+    /// A draft written as HTML elsewhere (webmail): its HTML, and the text
+    /// the composer showed for it. While that text is not edited, the HTML
+    /// goes out with it, so the formatting stays; once edited, plain text.
+    public var originalHTML: String?
+    public var originalText: String?
+
+    /// Whether saving or sending this drops the formatting it came with.
+    public var losesFormatting: Bool { originalHTML != nil && body != originalText }
 
     public init(
         identityId: String? = nil, from: EmailAddress, to: [EmailAddress] = [], cc: [EmailAddress] = [],
@@ -158,6 +166,8 @@ public enum MailError: Error, Sendable, Equatable, LocalizedError {
     /// The message was saved but not sent. `draftId` is the version now in
     /// Drafts, for the composer to replace on the next try.
     case notSubmitted(reason: String, draftId: String?)
+    /// A file bigger than the server takes in one upload, in bytes.
+    case tooLarge(limit: Int)
 
     public var errorDescription: String? {
         switch self {
@@ -166,6 +176,8 @@ public enum MailError: Error, Sendable, Equatable, LocalizedError {
         case .noIdentity: return "没有可以用来发信的地址，请在 Stalwart 里给账号加一个邮箱地址"
         case .rejected(let error): return error.description ?? "服务器拒绝了这个操作（\(error.type)）"
         case .notSubmitted(let reason, _): return reason
+        case .tooLarge(let limit):
+            return "文件太大，服务器一次最多收 \(ByteCountFormatter.string(fromByteCount: Int64(limit), countStyle: .file))"
         }
     }
 }
@@ -848,6 +860,12 @@ public actor MailService {
             "textBody": [["partId": "text", "type": "text/plain"]],
             "bodyValues": ["text": ["value": .string(message.body)]],
         ]
+        if let html = message.originalHTML, !message.losesFormatting {
+            draft["htmlBody"] = [["partId": "html", "type": "text/html"]]
+            draft["bodyValues"] = [
+                "text": ["value": .string(message.body)], "html": ["value": .string(html)],
+            ]
+        }
         if !message.to.isEmpty { draft["to"] = addresses(message.to) }
         if !message.cc.isEmpty { draft["cc"] = addresses(message.cc) }
         if !message.bcc.isEmpty { draft["bcc"] = addresses(message.bcc) }
@@ -868,6 +886,15 @@ public actor MailService {
     }
 
     // MARK: Blobs, quota, push
+
+    /// A file to attach: uploaded now, and sent by its blob id.
+    public func upload(_ data: Data, name: String, type: String) async throws -> EmailBodyPart {
+        let limit = await limits().maxSizeUpload
+        guard data.count <= limit else { throw MailError.tooLarge(limit: limit) }
+        let uploaded = try await client.upload(data, contentType: type, accountId: accountId)
+        return EmailBodyPart(
+            blobId: uploaded.blobId, size: uploaded.size, name: name, type: type, disposition: "attachment")
+    }
 
     public func blob(_ part: EmailBodyPart) async throws -> Data {
         guard let blobId = part.blobId else { throw JMAPError.missingResponse("blobId") }
