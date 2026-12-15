@@ -208,11 +208,17 @@ public struct AdminAccess: Sendable {
         return defined.contains(view.permissionPrefix + "Create") && !defined.contains(view.permissionPrefix + "Get")
     }
 
+    /// Stalwart's delivery test (`/api/live/delivery`), a page of its own.
+    public static let deliveryTest = "CustomComponent/LiveDelivery"
+
     /// Whether a link shows up. Keel draws management objects the account
     /// may read, except the `webOnly` ones; standard JMAP objects and custom
     /// components only if Keel has a screen for them (`native`).
     public func isVisible(_ viewName: String, native: Set<String> = []) -> Bool {
         if Self.webOnly.contains(viewName) { return false }
+        if viewName == Self.deliveryTest {
+            return native.contains(viewName) && account.permissions.contains("liveDeliveryTest")
+        }
         // Standard JMAP objects (Mailbox, Calendar, SieveScript…) use their
         // own capabilities and methods; only Keel's own screens show them.
         guard viewName.hasPrefix("x:"), let view = schema.resolve(viewName) else {

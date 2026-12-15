@@ -39,7 +39,7 @@ final class AdminModel {
     var writes: [String: Task<Void, Never>] = [:]
 
     /// Links Keel has its own screens for.
-    static let native: Set<String> = ["VacationResponse", "x:MailRule", "x:AppPassword"]
+    static let native: Set<String> = ["VacationResponse", "x:MailRule", "x:AppPassword", AdminAccess.deliveryTest]
 
     init(account: AccountModel, mail: MailService) {
         self.account = account

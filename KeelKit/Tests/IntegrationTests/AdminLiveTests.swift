@@ -83,6 +83,51 @@ struct AdminLiveTests {
         let result = try await service.create("x:Action", ["@type": "ReloadSettings"])
         #expect(result["id"] != nil)
     }
+
+    @Test func readsADomainsDNSRecords() async throws {
+        let service = try await admin()
+        let name = "dns-\(UUID().uuidString.prefix(8).lowercased()).test"
+        let fields: [String: JSONValue] = ["name": .string(name)]
+        let created = try await service.create("x:Domain", fields)
+        let id = try #require(created["id"]?.stringValue)
+        let found = try await service.get("x:Domain", ids: [id], properties: ["dnsZoneFile"])
+        let zone = try #require(found.first?["dnsZoneFile"]?.stringValue)
+        try await service.destroy("x:Domain", ids: [id])
+        let records = DNSZone.parse(zone)
+        let mx = records.first { $0.type == "MX" }
+        #expect(mx?.host(in: name) == "@")
+        #expect(mx?.purpose == DNSRecord.Purpose.receiving)
+        let spf = records.first { $0.value.hasPrefix("v=spf1") }
+        #expect(spf?.purpose == DNSRecord.Purpose.authentication)
+        #expect(records.contains { $0.host(in: name) == "_dmarc" })
+    }
+
+    /// A domain that cannot exist: the server says so at the first step,
+    /// without needing port 25.
+    @Test func runsADeliveryTest() async throws {
+        let service = try await admin()
+        var report = DeliveryReport()
+        for try await stage in try await service.deliveryTest(to: "nobody@keel-missing.invalid", timeout: 5) {
+            report.add(stage)
+        }
+        #expect(report.finished)
+        #expect(report.failure(address: true)?.kind == "mxLookup")
+        await #expect(throws: JMAPError.self) { _ = try await service.deliveryTest(to: "not a target") }
+    }
+
+    @Test func filtersAsTheChipsWrite() async throws {
+        let service = try await admin()
+        let choices: [(String, String, FilterChoice)] = [
+            ("x:DmarcExternalReport", "totalFailedSessions", .moreThanZero),
+            ("x:DmarcExternalReport", "totalFailedSessions", .zero),
+            ("x:DmarcExternalReport", "expiresAt", .between(after: Date(), before: nil)),
+            ("x:QueuedMessage", "due", .between(after: nil, before: Date())),
+            ("x:Task", "status", .equals("Failed")),
+        ]
+        for (object, field, choice) in choices {
+            _ = try await service.page(object, filter: choice.conditions(field), limit: 1)
+        }
+    }
 }
 
 @Suite("Live Stalwart: admin as a user", .enabled(if: LiveServer.isAvailable && LiveServer.user != nil), .serialized)

@@ -421,7 +421,7 @@ public struct ListSpec: Decodable, Sendable {
     }
 }
 
-public struct Filter: Decodable, Sendable, Equatable, Identifiable {
+public struct Filter: Decodable, Sendable, Hashable, Identifiable {
     public enum Kind: String, Sendable, Equatable {
         case text, objectId, date, integer
         case enumeration = "enum"

@@ -37,6 +37,13 @@ struct AdminListView: View {
     /// The filter behind the rows on screen. Actions on the whole list use
     /// it, not search text typed since.
     @State private var loadedFilter: [String: JSONValue] = [:]
+    /// The chips in use, by field.
+    @State private var chosen: [String: ChosenFilter] = [:]
+    /// An object filter whose picker is open.
+    @State private var picking: Filter?
+    /// Bumped by each fresh load: an older one's answer is dropped, so a
+    /// quick change of filters shows the last one's rows.
+    @State private var generation = 0
 
     private var schema: AdminSchema? { model.schema }
     private var view: ResolvedView? { schema?.resolve(viewName) }
@@ -45,6 +52,7 @@ struct AdminListView: View {
         (list?.filtersStatic ?? [:]).merging(filter) { _, extra in extra }
     }
     private var canSearch: Bool { list?.searchField != nil }
+    private var menuFilters: [Filter] { AdminFilterBar.usable(list, fixed: baseFilter, model: model) }
 
     private func can(_ operation: AdminOperation) -> Bool {
         guard let view, let access = model.access else { return false }
@@ -61,6 +69,13 @@ struct AdminListView: View {
             .onSubmit(of: .search) { Task { await load(reset: true) } }
             .onChange(of: search) { _, text in
                 if text.isEmpty { Task { await load(reset: true) } }
+            }
+            .onChange(of: chosen) { Task { await load(reset: true) } }
+            .navigationDestination(item: $picking) { filter in
+                AdminObjectPicker(
+                    model: model, viewName: filter.objectName ?? "", title: filter.label,
+                    selection: pickedBinding(filter), multiple: false, nullable: true, editable: true,
+                    noneLabel: "全部")
             }
             .task {
                 if !loaded { await load(reset: true) }
@@ -85,6 +100,8 @@ struct AdminListView: View {
             }
             .navigationDestination(item: $destination) { destination in
                 switch destination {
+                case .item(DomainDNSView.zoneView, let id, let title):
+                    DomainDNSView(model: model, id: id, domain: title)
                 case .item(let viewName, let id, let title):
                     AdminFormView(model: model, viewName: viewName, title: title, mode: .existing(id))
                 case .list(let viewName, let filter, let title):
@@ -95,6 +112,13 @@ struct AdminListView: View {
 
     private var content: some View {
         List {
+            if !menuFilters.isEmpty {
+                Section {
+                    AdminFilterBar(model: model, filters: menuFilters, chosen: $chosen) { picking = $0 }
+                        .listRowInsets(EdgeInsets())
+                        .listRowBackground(Color.clear)
+                }
+            }
             if let error {
                 Section {
                     StatusCard(color: .red, title: "出错了", detail: error)
@@ -203,7 +227,8 @@ struct AdminListView: View {
                 } label: {
                     Label("对全部", systemImage: "ellipsis")
                 }
-                .disabled(runningMassAction)
+                // Not until the rows of the filters on screen are in.
+                .disabled(runningMassAction || isLoading)
             }
         }
         if can(.create) {
@@ -226,8 +251,14 @@ struct AdminListView: View {
                 ContentUnavailableView.search(text: search)
                     .inUpperThird()
                     .allowsHitTesting(false)
+            } else if !chosen.isEmpty {
+                // Below the chips, which stay usable.
+                EmptyState(title: "没有符合条件的项", systemImage: "line.3.horizontal.decrease", detail: "换个筛选条件，或点左边的“×”清除。")
+                    .padding(.top, 56)
+                    .allowsHitTesting(false)
             } else {
                 EmptyState(title: "这里还是空的", systemImage: "tray", detail: can(.create) ? "点右上角的“+”添加。" : nil)
+                    .allowsHitTesting(false)
             }
         }
     }
@@ -260,20 +291,30 @@ struct AdminListView: View {
     }
 
     private func load(reset: Bool) async {
-        guard let view, !isLoading else { return }
+        guard let view else { return }
+        // More rows wait for the load under way; a fresh load replaces it.
+        if !reset && isLoading { return }
+        generation += 1
+        let mine = generation
         isLoading = true
         defer {
-            isLoading = false
-            loaded = true
+            if mine == generation {
+                isLoading = false
+                loaded = true
+            }
         }
         // More of the same rows goes on with their filter, whatever the
-        // search box holds now.
+        // search box and chips hold now.
         var filter = reset ? baseFilter : loadedFilter
-        if reset, !search.isEmpty, let field = list?.searchField { filter[field] = .string(search) }
+        if reset {
+            for (field, pick) in chosen { filter.merge(pick.choice.conditions(field)) { _, new in new } }
+            if !search.isEmpty, let field = list?.searchField { filter[field] = .string(search) }
+        }
         do {
             let page = try await model.service.page(
                 view.objectName, filter: filter, position: reset ? 0 : ids.count, limit: 50,
                 properties: properties.isEmpty ? nil : properties)
+            guard mine == generation else { return }
             if reset {
                 ids = page.ids
                 items = page.items
@@ -286,7 +327,23 @@ struct AdminListView: View {
             error = nil
             await lookUpLabels(page.ordered)
         } catch {
+            guard mine == generation else { return }
             self.error = error.localizedDescription
+        }
+    }
+
+    /// The picker's choice, as the filter chip for an object.
+    private func pickedBinding(_ filter: Filter) -> Binding<JSONValue> {
+        Binding {
+            if case .equals(let id) = chosen[filter.field]?.choice { return .string(id) }
+            return .null
+        } set: { value in
+            if let id = value.stringValue {
+                let label = model.label(filter.objectName ?? "", id: id) ?? id
+                chosen[filter.field] = ChosenFilter(choice: .equals(id), label: label)
+            } else {
+                chosen[filter.field] = nil
+            }
         }
     }
 
