@@ -173,10 +173,17 @@ public final class AccountStore: @unchecked Sendable {
         self.secrets = secrets
     }
 
-    /// Application Support/Keel.
+    /// Application Support/Keel, left out of iCloud and computer backups:
+    /// the mail cache and drafts are copies of what is on the server, and
+    /// the credentials stay in this device's keychain anyway.
     public static func defaultDirectory() -> URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        return base.appending(path: "Keel", directoryHint: .isDirectory)
+        var directory = base.appending(path: "Keel", directoryHint: .isDirectory)
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? directory.setResourceValues(values)
+        return directory
     }
 
     public func accounts() -> [AccountConfig] {

@@ -214,8 +214,25 @@ public actor MailService {
     }
 
     /// The archive mailbox, created on first use: Stalwart has none by default.
+    /// Archives in a row on a new account share the one creation, and a
+    /// failed look-up is not taken for "there is none".
     public func archiveMailbox() async throws -> Mailbox {
-        if let archive = try? await requireMailbox(.archive) { return archive }
+        if let archive = mailbox(role: .archive) { return archive }
+        if let creating = creatingArchive { return try await creating.value }
+        let task = Task { try await self.findOrCreateArchive() }
+        creatingArchive = task
+        defer { creatingArchive = nil }
+        return try await task.value
+    }
+
+    private var creatingArchive: Task<Mailbox, Error>?
+
+    private func findOrCreateArchive() async throws -> Mailbox {
+        do {
+            return try await requireMailbox(.archive)
+        } catch MailError.missingMailbox {
+            // Really none: made below.
+        }
         var builder = RequestBuilder()
         let set = builder.call(
             "Mailbox/set",
@@ -439,7 +456,7 @@ public actor MailService {
     }
 
     private func limits() async -> CoreCapabilities {
-        await client.session?.core ?? CoreCapabilities()
+        (try? await client.currentEndpoints().session.core) ?? CoreCapabilities()
     }
 
     static func chunks(_ ids: [String], size: Int) -> [[String]] {
@@ -603,6 +620,14 @@ public actor MailService {
     /// Returns the new draft's id.
     @discardableResult
     public func saveDraft(_ message: OutgoingMessage, replacing previous: String?) async throws -> String {
+        try await saveDraftReportingLeftover(message, replacing: previous).id
+    }
+
+    /// `saveDraft`, and the previous version if it could not be removed:
+    /// the caller tries again later, or there are two copies in Drafts.
+    public func saveDraftReportingLeftover(
+        _ message: OutgoingMessage, replacing previous: String?
+    ) async throws -> (id: String, leftover: String?) {
         let drafts = try await requireMailbox(.drafts)
         var builder = RequestBuilder()
         let set = builder.call(
@@ -614,8 +639,13 @@ public actor MailService {
         guard let id = response.createdId("draft") else { throw JMAPError.missingResponse("Email/set") }
         // Not in the same Email/set: there a refused create would not stop the
         // destroy, and the old version would be gone with no new one.
-        if let previous { try? await destroy([previous]) }
-        return id
+        guard let previous else { return (id, nil) }
+        do {
+            try await destroy([previous])
+            return (id, nil)
+        } catch {
+            return (id, previous)
+        }
     }
 
     public enum SendOutcome: Sendable, Equatable {
@@ -850,7 +880,8 @@ public actor MailService {
     }
 
     public func quotas() async throws -> [Quota] {
-        guard await client.session?.supports(Capability.quota) == true else { return [] }
+        // The session again if a state change dropped it, not an empty one.
+        guard try await client.currentEndpoints().session.supports(Capability.quota) else { return [] }
         var builder = RequestBuilder(using: [Capability.quota])
         let get = builder.call("Quota/get", ["accountId": .string(accountId), "ids": nil], as: GetResponse<Quota>.self)
         return try await client.send(builder).get(get).list

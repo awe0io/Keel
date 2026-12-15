@@ -18,7 +18,7 @@ public struct ServerFeatures: Codable, Sendable, Equatable {
 
 extension MailService {
     public func serverFeatures() async -> ServerFeatures {
-        guard let session = await client.session else { return .none }
+        guard let session = try? await client.currentEndpoints().session else { return .none }
         return ServerFeatures(
             vacation: session.supports(Capability.vacationResponse)
                 || session.account(accountId, supports: Capability.vacationResponse),
