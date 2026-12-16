@@ -1636,6 +1636,24 @@ struct TempMailTests {
         #expect(!TempMail.isOurs(lasting))
     }
 
+    /// Line breaks written either way read the same, as in the Node
+    /// service; and a code only the HTML part has is found (#73).
+    @Test func readsCRLFAsLFAndLooksInTheHTML() {
+        for text in ["Your code is:\n\nSee below\n\n482913", "验证码\n123456\n\n订单 2048", "Code\n\n\nK7M2QX"] {
+            let crlf = text.replacingOccurrences(of: "\n", with: "\r\n")
+            #expect(VerificationCode.find(subject: nil, text: crlf) == VerificationCode.find(subject: nil, text: text))
+        }
+        var email = Email(id: "e", threadId: "t", mailboxIds: [:], receivedAt: Date())
+        email.textBody = [EmailBodyPart(partId: "1", type: "text/plain")]
+        email.htmlBody = [EmailBodyPart(partId: "2", type: "text/html")]
+        email.bodyValues = [
+            "1": EmailBodyValue(value: "Open this mail in HTML to see it."),
+            "2": EmailBodyValue(value: "<p>Your sign-in code is <b>K7M2QX</b></p>"),
+        ]
+        #expect(VerificationCode.find(subject: "Welcome", text: ReplyComposer.plainText(of: email)) == nil)
+        #expect(VerificationCode.find(subject: "Welcome", text: ReplyComposer.htmlText(of: email)) == "K7M2QX")
+    }
+
     @Test func leavesOtherMailAlone() {
         #expect(VerificationCode.find(subject: "Keel 周报 · 第 12 期", text: "这周发生了三件事：推送更省电、草稿不丢") == nil)
         #expect(VerificationCode.find(subject: "你的 12 月账单", text: "你好，本月共消费 1280 元") == nil)

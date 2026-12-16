@@ -209,7 +209,9 @@ struct AccountRootView: View {
 
     init(account: AccountModel) {
         self.account = account
-        _tempMail = State(initialValue: TempMailStore(account: account))
+        // The account's one store: two windows (iPad) share it, not poll
+        // twice (#73).
+        _tempMail = State(initialValue: account.tempMailStore())
     }
 
     var body: some View {
@@ -253,6 +255,8 @@ struct AccountRootView: View {
                 while !Task.isCancelled, !account.needsSignIn {
                     try? await Task.sleep(for: .seconds(15))
                     if Task.isCancelled { return }
+                    // Another window on screen looked just now.
+                    guard tempMail.claimPoll() else { continue }
                     ticks += 1
                     tempMail.bumpTick()
                     // Pushes say when mail changes; this covers the moments
@@ -335,7 +339,9 @@ struct AccountRootView: View {
             guard account.features.management || !account.needsManagementGrant else { return }
             // Launched by the quick action: wait for the connection.
             var tries = 0
-            while account.service == nil, tries < 50 {
+            // And for its management access to be checked: the cached
+            // features may say yes for a grant since taken away (#73).
+            while account.service == nil || !account.managementChecked, tries < 50 {
                 if account.needsSignIn || account.connectionError != nil { return }
                 try? await Task.sleep(for: .milliseconds(200))
                 tries += 1

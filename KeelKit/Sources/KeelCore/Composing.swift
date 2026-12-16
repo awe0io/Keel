@@ -177,6 +177,19 @@ public enum ReplyComposer {
         return html.isEmpty ? (email.preview ?? "") : html.joined(separator: "\n")
     }
 
+    /// The text of the email's HTML parts alone, tags stripped; empty when
+    /// it has none. For a code the plain part leaves out ("open the HTML").
+    public static func htmlText(of email: Email) -> String {
+        let values = email.bodyValues ?? [:]
+        return (email.htmlBody ?? []).compactMap { part -> String? in
+            guard part.type.lowercased() == "text/html", let id = part.partId, let value = values[id]?.value else {
+                return nil
+            }
+            return stripTags(value)
+        }
+        .joined(separator: "\n")
+    }
+
     /// `<a href="url">label</a>` becomes `label <url>`, so a forward or a
     /// quote keeps where its links go. A link whose label is its address
     /// stays as it is; an image link becomes the address.
