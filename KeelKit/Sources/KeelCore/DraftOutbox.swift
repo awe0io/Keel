@@ -29,15 +29,55 @@ public final class DraftOutbox: @unchecked Sendable {
         fileURL = directory.appending(path: "drafts-\(accountId.uuidString).json")
     }
 
+    /// The file is there but couldn't be read (the device still locked,
+    /// say): what is in it must not be written over with a shorter list.
+    private var unreadable = false
+
     public func load() -> [PendingDraft] {
+        lock.withLock { read() }
+    }
+
+    private func read() -> [PendingDraft] {
+        guard FileManager.default.fileExists(atPath: fileURL.path) else {
+            unreadable = false
+            return []
+        }
+        guard let data = try? Data(contentsOf: fileURL) else {
+            unreadable = true
+            return []
+        }
+        unreadable = false
+        do {
+            return try JMAPCoding.decoder.decode([PendingDraft].self, from: data)
+        } catch {
+            // Damaged: moved aside, not written over, for a later version
+            // (or a person) to get back (#73).
+            let aside = fileURL.deletingPathExtension()
+                .appendingPathExtension("damaged-\(Int(Date().timeIntervalSince1970)).json")
+            try? FileManager.default.moveItem(at: fileURL, to: aside)
+            return []
+        }
+    }
+
+    /// Signing out: the drafts go with the account.
+    public func clear() {
         lock.withLock {
-            guard let data = try? Data(contentsOf: fileURL) else { return [] }
-            return (try? JMAPCoding.decoder.decode([PendingDraft].self, from: data)) ?? []
+            try? FileManager.default.removeItem(at: fileURL)
+            unreadable = false
         }
     }
 
     public func save(_ drafts: [PendingDraft]) throws {
         try lock.withLock {
+            var drafts = drafts
+            if unreadable {
+                // Kept from the file it couldn't read: read it again, and
+                // keep what is in it, or write nothing.
+                let earlier = read()
+                if unreadable { throw CocoaError(.fileReadNoPermission, userInfo: [NSFilePathErrorKey: fileURL.path]) }
+                let ids = Set(drafts.map(\.id))
+                drafts += earlier.filter { !ids.contains($0.id) }
+            }
             guard !drafts.isEmpty else {
                 try? FileManager.default.removeItem(at: fileURL)
                 return

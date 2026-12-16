@@ -1250,6 +1250,31 @@ struct MailServiceTests {
         #expect(saved.leftover == "old")
     }
 
+    /// Mail already gone is fine to delete or change; another refusal in the
+    /// same answer is still reported, wherever it comes in the list (#73).
+    @Test func aRefusalAmongGoneOnesIsNotSwallowed() async throws {
+        let server = fixtureServer { sent in
+            if sent.methodNames == ["Mailbox/get"] { return try renumbered("mailbox_get.json") }
+            let json: JSONValue = [
+                "methodResponses": [
+                    [
+                        "Email/set",
+                        [
+                            "accountId": "d333333",
+                            "notDestroyed": [
+                                "a": ["type": "notFound"], "b": ["type": "notFound"], "c": ["type": "forbidden"],
+                            ],
+                        ],
+                        "c0",
+                    ]
+                ],
+                "sessionState": "12a06551",
+            ]
+            return try JMAPCoding.encoder.encode(json)
+        }
+        await #expect(throws: MailError.self) { try await service(server).destroy(["a", "b", "c"]) }
+    }
+
     @Test func opensDraftsWithTheWholeBody() async throws {
         let transport = fixtureServer { _ in try renumbered("email_get_body.json") }
         let mail = service(transport)
@@ -1368,6 +1393,36 @@ struct DraftOutboxTests {
         #expect(reloaded.first?.replacing == "old")
         try outbox.save([])
         #expect(outbox.load().isEmpty)
+    }
+
+    /// A file it can't read or make sense of is never written over with a
+    /// shorter list (#73).
+    @Test func neverWritesOverDraftsItCouldNotRead() throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let account = UUID()
+        let message = OutgoingMessage(from: EmailAddress(email: "me@example.org"), subject: "第一封")
+        let first = PendingDraft(message: message, replacing: nil)
+        try DraftOutbox(directory: directory, accountId: account).save([first])
+        let file = directory.appending(path: "drafts-\(account.uuidString).json")
+
+        // Not readable for now: nothing is written, and once it is, the
+        // earlier draft stays beside the new one.
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: file.path)
+        let locked = DraftOutbox(directory: directory, accountId: account)
+        #expect(locked.load().isEmpty)
+        let second = PendingDraft(message: OutgoingMessage(from: message.from, subject: "第二封"), replacing: nil)
+        #expect(throws: (any Error).self) { try locked.save([second]) }
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+        try locked.save([second])
+        #expect(Set(locked.load().map(\.id)) == [first.id, second.id])
+
+        // Damaged: put aside, then a fresh list.
+        try Data("not json".utf8).write(to: file)
+        let damaged = DraftOutbox(directory: directory, accountId: account)
+        #expect(damaged.load().isEmpty)
+        let aside = try FileManager.default.contentsOfDirectory(atPath: directory.path).filter { $0.contains("damaged") }
+        #expect(aside.count == 1)
     }
 
     @Test func readsMessagesSavedWithFewerFields() throws {
@@ -1623,6 +1678,11 @@ struct MovingRowTests {
         #expect(patch["keywords/$junk"] == .null)
         #expect(patch["keywords/$notjunk"] == .bool(true))
         #expect(patch["keywords/$seen"] == nil)
+        // In the junk folder before as well: it stays there.
+        var both = before
+        both.mailboxIds = ["in": true, "junk": true]
+        let kept = MailService.undoPatch(both, from: "junk", to: "in", keywords: [])
+        #expect(kept == ["mailboxIds/in": .bool(true)])
         // A plain move changes no keywords.
         #expect(MailService.undoPatch(before, from: "archive", to: "in", keywords: []).keys.allSatisfy {
             $0.hasPrefix("mailboxIds")
