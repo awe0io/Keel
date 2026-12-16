@@ -59,15 +59,24 @@ public final class DraftOutbox: @unchecked Sendable {
         }
     }
 
-    /// Signing out: the drafts go with the account.
+    /// Signing out: the drafts go with the account, damaged copies too.
     public func clear() {
         lock.withLock {
-            try? FileManager.default.removeItem(at: fileURL)
+            let manager = FileManager.default
+            try? manager.removeItem(at: fileURL)
+            let directory = fileURL.deletingLastPathComponent()
+            let prefix = fileURL.deletingPathExtension().lastPathComponent + ".damaged-"
+            for name in (try? manager.contentsOfDirectory(atPath: directory.path)) ?? [] where name.hasPrefix(prefix) {
+                try? manager.removeItem(at: directory.appending(path: name))
+            }
             unreadable = false
         }
     }
 
-    public func save(_ drafts: [PendingDraft]) throws {
+    /// Returns what it wrote: `drafts`, plus any it got back from a file it
+    /// couldn't read before, for the caller to keep with its own.
+    @discardableResult
+    public func save(_ drafts: [PendingDraft]) throws -> [PendingDraft] {
         try lock.withLock {
             var drafts = drafts
             if unreadable {
@@ -80,7 +89,7 @@ public final class DraftOutbox: @unchecked Sendable {
             }
             guard !drafts.isEmpty else {
                 try? FileManager.default.removeItem(at: fileURL)
-                return
+                return []
             }
             try FileManager.default.createDirectory(
                 at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -90,6 +99,7 @@ public final class DraftOutbox: @unchecked Sendable {
             #else
                 try data.write(to: fileURL, options: [.atomic])
             #endif
+            return drafts
         }
     }
 }

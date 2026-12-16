@@ -1414,7 +1414,8 @@ struct DraftOutboxTests {
         let second = PendingDraft(message: OutgoingMessage(from: message.from, subject: "第二封"), replacing: nil)
         #expect(throws: (any Error).self) { try locked.save([second]) }
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
-        try locked.save([second])
+        let written = try locked.save([second])
+        #expect(Set(written.map(\.id)) == [first.id, second.id])
         #expect(Set(locked.load().map(\.id)) == [first.id, second.id])
 
         // Damaged: put aside, then a fresh list.
@@ -1423,6 +1424,9 @@ struct DraftOutboxTests {
         #expect(damaged.load().isEmpty)
         let aside = try FileManager.default.contentsOfDirectory(atPath: directory.path).filter { $0.contains("damaged") }
         #expect(aside.count == 1)
+        // Signing out takes the damaged copy as well.
+        damaged.clear()
+        #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path).isEmpty)
     }
 
     @Test func readsMessagesSavedWithFewerFields() throws {
