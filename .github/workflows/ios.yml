@@ -172,6 +172,11 @@ jobs:
             -derivedDataPath build/DerivedData \
             CODE_SIGNING_ALLOWED=NO \
             build-for-testing | { if command -v xcbeautify >/dev/null; then xcbeautify --renderer github-actions; else cat; fi; }
+      # Every Chinese string the build pulled out needs English in the
+      # String Catalog (#6), or it shows in Chinese on an English phone.
+      - name: Check the English strings
+        if: ${{ !cancelled() && needs.plan.outputs.simulator == 'true' }}
+        run: python3 scripts/check-strings.py build/DerivedData
       - name: Build the unsigned app for devices
         if: needs.plan.outputs.ipa == 'true'
         env:
