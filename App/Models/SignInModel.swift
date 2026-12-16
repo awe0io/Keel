@@ -86,7 +86,7 @@ final class SignInModel {
     func findServer() async {
         // Return on an address that is not complete yet: nothing to look up.
         guard ServerDiscovery.domain(of: email) != nil else {
-            error = "邮箱地址还没写完整"
+            error = String(localized: "邮箱地址还没写完整")
             return
         }
         isWorking = true
@@ -111,7 +111,7 @@ final class SignInModel {
     private func isSameAccount(_ config: AccountConfig) -> Bool {
         guard let existing else { return true }
         let same = config.isSameAccount(as: existing)
-        if !same { error = "这是另一个账号，不是 \(existing.email)。要添加它，请在设置里点右上角的 +。" }
+        if !same { error = String(localized: "这是另一个账号，不是 \(existing.email)。要添加它，请在设置里点右上角的 +。") }
         return same
     }
 
@@ -134,7 +134,7 @@ final class SignInModel {
             return (config, .password(password))
         } catch JMAPError.unauthorized {
             // Stalwart bans addresses that keep failing: stop and let the user fix it.
-            error = "用户名或密码不对。开了两步验证的账号要用应用密码。"
+            error = String(localized: "用户名或密码不对。开了两步验证的账号要用应用密码。")
         } catch {
             self.error = error.localizedDescription
         }

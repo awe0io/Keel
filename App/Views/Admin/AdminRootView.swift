@@ -11,13 +11,13 @@ import SwiftUI
 /// The three trees, each a group of rows.
 struct AdminAllSettingsView: View {
     let model: AdminModel
-    var title = "全部设置"
+    var title = String(localized: "全部设置")
 
     var body: some View {
         List {
             if let error = model.error {
                 Section {
-                    StatusCard(color: .red, title: "打不开服务器管理", detail: error)
+                    StatusCard(color: .red, title: String(localized: "打不开服务器管理"), detail: error)
                     Button("重试") { Task { await model.load() } }
                 }
             }

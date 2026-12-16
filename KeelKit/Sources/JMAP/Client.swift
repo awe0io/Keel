@@ -115,7 +115,7 @@ public struct URLSessionTransport: HTTPTransport {
     public func data(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         let (data, response) = try await session.data(for: request, delegate: CredentialRedirects())
         guard let http = response as? HTTPURLResponse else {
-            throw JMAPError.transport("不是 HTTP 响应")
+            throw JMAPError.transport(String(localized: "不是 HTTP 响应"))
         }
         return (data, http)
     }
@@ -124,7 +124,7 @@ public struct URLSessionTransport: HTTPTransport {
         guard !followRedirects else { return try await data(for: request) }
         let (data, response) = try await session.data(for: request, delegate: RedirectBlocker())
         guard let http = response as? HTTPURLResponse else {
-            throw JMAPError.transport("不是 HTTP 响应")
+            throw JMAPError.transport(String(localized: "不是 HTTP 响应"))
         }
         return (data, http)
     }
@@ -132,7 +132,7 @@ public struct URLSessionTransport: HTTPTransport {
     public func lines(for request: URLRequest) async throws -> (AsyncThrowingStream<String, Error>, HTTPURLResponse) {
         let (bytes, response) = try await session.bytes(for: request, delegate: CredentialRedirects())
         guard let http = response as? HTTPURLResponse else {
-            throw JMAPError.transport("不是 HTTP 响应")
+            throw JMAPError.transport(String(localized: "不是 HTTP 响应"))
         }
         let stream = AsyncThrowingStream<String, Error> { continuation in
             let task = Task {
@@ -242,7 +242,7 @@ public actor JMAPClient {
     private func checkOrigin(_ url: URL) throws {
         guard Origin.same(url, sessionURL) || trustedOrigins.contains(where: { Origin.same(url, $0) }) else {
             throw JMAPError.transport(
-                "服务器给的地址在 \(url.host ?? "别的网站") 上，不是 \(sessionURL.host ?? "这台服务器")，没有把登录信息发过去")
+                String(localized: "服务器给的地址在 \(url.host ?? String(localized: "别的网站")) 上，不是 \(sessionURL.host ?? String(localized: "这台服务器"))，没有把登录信息发过去"))
         }
     }
 
@@ -257,7 +257,7 @@ public actor JMAPClient {
         do {
             session = try JMAPCoding.decoder.decode(Session.self, from: data)
         } catch {
-            throw JMAPError.invalidSession("这个地址不是 JMAP 服务器")
+            throw JMAPError.invalidSession(String(localized: "这个地址不是 JMAP 服务器"))
         }
         guard session.isAuthenticated else {
             await reject()
@@ -272,14 +272,14 @@ public actor JMAPClient {
     public func currentEndpoints() async throws -> SessionEndpoints {
         if let endpoints { return endpoints }
         try await fetchSession()
-        guard let endpoints else { throw JMAPError.invalidSession("没有会话") }
+        guard let endpoints else { throw JMAPError.invalidSession(String(localized: "没有会话")) }
         return endpoints
     }
 
     /// Sends the calls in `builder` as one request.
     public func send(_ builder: RequestBuilder) async throws -> Response {
         let endpoints = try await currentEndpoints()
-        guard let url = endpoints.apiURL else { throw JMAPError.invalidSession("会话里没有 apiUrl") }
+        guard let url = endpoints.apiURL else { throw JMAPError.invalidSession(String(localized: "会话里没有 apiUrl")) }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -302,7 +302,7 @@ public actor JMAPClient {
     public func upload(_ data: Data, contentType: String, accountId: String) async throws -> UploadResponse {
         let endpoints = try await currentEndpoints()
         guard let url = endpoints.uploadURL(accountId: accountId) else {
-            throw JMAPError.invalidSession("会话里没有 uploadUrl")
+            throw JMAPError.invalidSession(String(localized: "会话里没有 uploadUrl"))
         }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
@@ -315,7 +315,7 @@ public actor JMAPClient {
     public func download(accountId: String, blobId: String, name: String, type: String) async throws -> Data {
         let endpoints = try await currentEndpoints()
         guard let url = endpoints.downloadURL(accountId: accountId, blobId: blobId, name: name, type: type) else {
-            throw JMAPError.invalidSession("会话里没有 downloadUrl")
+            throw JMAPError.invalidSession(String(localized: "会话里没有 downloadUrl"))
         }
         return try await perform(URLRequest(url: url))
     }
@@ -329,7 +329,7 @@ public actor JMAPClient {
     public func stateChanges(ping: Int = 60) async throws -> AsyncThrowingStream<StateChange, Error> {
         let endpoints = try await currentEndpoints()
         guard let url = endpoints.eventSourceURL(types: "*", closeAfter: "no", ping: max(ping, 30)) else {
-            throw JMAPError.invalidSession("会话里没有 eventSourceUrl")
+            throw JMAPError.invalidSession(String(localized: "会话里没有 eventSourceUrl"))
         }
         // Closed on purpose: dropped, not a failure (it is not the
         // credentials, so nobody is asked to sign in again).
@@ -388,7 +388,7 @@ public actor JMAPClient {
         -> AsyncThrowingStream<ServerSentEvent, Error>
     {
         guard let url = URL(string: path, relativeTo: sessionURL)?.absoluteURL, Origin.same(url, sessionURL) else {
-            throw JMAPError.transport("地址不对：\(path)")
+            throw JMAPError.transport(String(localized: "地址不对：\(path)"))
         }
         if closed { throw JMAPError.cancelled }
         if rejected { throw JMAPError.unauthorized }
@@ -437,7 +437,7 @@ public actor JMAPClient {
     /// not end the session: it may mean no permission, not bad credentials.
     public func fetch(path: String, followRedirects: Bool = true) async throws -> (Data, HTTPURLResponse) {
         guard let url = URL(string: path, relativeTo: sessionURL)?.absoluteURL else {
-            throw JMAPError.transport("地址不对：\(path)")
+            throw JMAPError.transport(String(localized: "地址不对：\(path)"))
         }
         var request = URLRequest(url: url)
         request.setValue("application/json", forHTTPHeaderField: "Accept")
@@ -455,7 +455,7 @@ public actor JMAPClient {
         try await perform(request, followRedirects: true).0
     }
 
-    static let offSite = JMAPError.transport("服务器把请求转去了别的网站，为了不把登录信息带过去，已经停下")
+    static let offSite = JMAPError.transport(String(localized: "服务器把请求转去了别的网站，为了不把登录信息带过去，已经停下"))
 
     /// Sends a request with credentials, retrying once if the authenticator
     /// can recover from a 401. `safeToRepeat` (by default: a GET) means
@@ -555,14 +555,14 @@ public actor JMAPClient {
 
     public static func describe(_ error: URLError) -> String {
         switch error.code {
-        case .notConnectedToInternet, .networkConnectionLost: return "没有网络连接"
-        case .cannotFindHost, .dnsLookupFailed: return "找不到这台服务器"
-        case .cannotConnectToHost: return "连不上服务器"
-        case .timedOut: return "服务器没有响应"
+        case .notConnectedToInternet, .networkConnectionLost: return String(localized: "没有网络连接")
+        case .cannotFindHost, .dnsLookupFailed: return String(localized: "找不到这台服务器")
+        case .cannotConnectToHost: return String(localized: "连不上服务器")
+        case .timedOut: return String(localized: "服务器没有响应")
         case .secureConnectionFailed, .serverCertificateUntrusted, .serverCertificateHasBadDate,
             .serverCertificateNotYetValid, .serverCertificateHasUnknownRoot:
-            return "服务器的 HTTPS 证书有问题"
-        case .cancelled: return "已取消"
+            return String(localized: "服务器的 HTTPS 证书有问题")
+        case .cancelled: return String(localized: "已取消")
         default: return error.localizedDescription
         }
     }

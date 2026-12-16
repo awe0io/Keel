@@ -127,14 +127,14 @@ struct SignInView: View {
     private var answered: [Answer] {
         var answers: [Answer] = []
         if step != .email || welcome != nil {
-            answers.append(Answer(id: .email, label: "邮箱", value: model.email, verified: false))
+            answers.append(Answer(id: .email, label: String(localized: "邮箱"), value: model.email, verified: false))
         }
         if let found = model.found, step != .email, step != .server {
             answers.append(
-                Answer(id: .server, label: "服务器", value: found.baseURL.host() ?? model.server, verified: found.isStalwart))
+                Answer(id: .server, label: String(localized: "服务器"), value: found.baseURL.host() ?? model.server, verified: found.isStalwart))
         }
         if step == .password, model.usernameDiffers {
-            answers.append(Answer(id: .username, label: "用户名", value: model.username, verified: false))
+            answers.append(Answer(id: .username, label: String(localized: "用户名"), value: model.username, verified: false))
         }
         return answers
     }
@@ -162,7 +162,7 @@ struct SignInView: View {
                 .buttonStyle(.plain)
                 .disabled(model.isWorking || welcome != nil || !canGoBack(to: answer.id))
                 .accessibilityLabel("\(answer.label) \(answer.value)")
-                .accessibilityHint(canGoBack(to: answer.id) ? "回去修改" : "")
+                .accessibilityHint(canGoBack(to: answer.id) ? String(localized: "回去修改") : "")
                 .transition(.opacity)
             }
         }
@@ -197,13 +197,13 @@ struct SignInView: View {
     @ViewBuilder
     private var question: some View {
         if let welcome {
-            heading(welcome, "正在打开收件箱。")
+            heading(welcome, String(localized: "正在打开收件箱。"))
         } else {
             switch step {
             case .email:
                 heading(
-                    isAdding ? "添加哪个邮箱？" : "用哪个邮箱登录？",
-                    "Keel 会自己找到你的 Stalwart 服务器。")
+                    isAdding ? String(localized: "添加哪个邮箱？") : String(localized: "用哪个邮箱登录？"),
+                    String(localized: "Keel 会自己找到你的 Stalwart 服务器。"))
                 field(.email) {
                     TextField("邮箱", text: $model.email, prompt: Text("you@example.com"))
                         .keyboardType(.emailAddress)
@@ -212,7 +212,7 @@ struct SignInView: View {
                 }
                 hint(for: .email)
             case .server:
-                heading("服务器地址是？", serverReason)
+                heading(String(localized: "服务器地址是？"), serverReason)
                 field(.server) {
                     TextField("服务器", text: $model.server, prompt: Text("mail.example.com"))
                         .keyboardType(.URL)
@@ -223,12 +223,12 @@ struct SignInView: View {
                 if model.existing != nil {
                     let connecting = model.isWorking && model.found == nil
                     if grantsManagement {
-                        heading("再授权一次", connecting ? "正在连接服务器。" : "这次会请求完整的账号权限。同意后，收信规则、应用密码和服务器管理就都能用了。")
+                        heading(String(localized: "再授权一次"), connecting ? String(localized: "正在连接服务器。") : String(localized: "这次会请求完整的账号权限。同意后，收信规则、应用密码和服务器管理就都能用了。"))
                     } else {
-                        heading("重新登录", connecting ? "正在连接服务器。" : "登录过期了，再登录一次就好。")
+                        heading(String(localized: "重新登录"), connecting ? String(localized: "正在连接服务器。") : String(localized: "登录过期了，再登录一次就好。"))
                     }
                 } else {
-                    heading("找到你的 Stalwart 了", serverLine)
+                    heading(String(localized: "找到你的 Stalwart 了"), serverLine)
                 }
                 if let elsewhere = loginPageElsewhere {
                     // The token will go to the mail server, but the sign-in
@@ -241,14 +241,14 @@ struct SignInView: View {
                 }
                 if let error = model.error { errorLine(error) }
             case .username:
-                heading("用户名是？", "Stalwart 里的登录名和邮箱不一样时才需要填。")
+                heading(String(localized: "用户名是？"), String(localized: "Stalwart 里的登录名和邮箱不一样时才需要填。"))
                 field(.username) {
                     TextField("用户名", text: $model.username, prompt: Text(model.email))
                         .textContentType(.username)
                         .submitLabel(.continue)
                 }
             case .password:
-                heading(model.existing != nil ? "重新登录" : "最后一步：密码", "开了两步验证的账号，用在 Stalwart 里建的应用密码。")
+                heading(model.existing != nil ? String(localized: "重新登录") : String(localized: "最后一步：密码"), String(localized: "开了两步验证的账号，用在 Stalwart 里建的应用密码。"))
                 field(.password) {
                     SecureField("密码", text: $model.password, prompt: Text("密码或应用密码"))
                         .textContentType(.password)
@@ -260,9 +260,9 @@ struct SignInView: View {
     }
 
     private var serverReason: String {
-        if let found = model.found, !found.isStalwart { return "这台不是 Stalwart 服务器。Keel 只连接 Stalwart。" }
-        if model.triedDiscovery { return "没能从邮箱地址找到服务器，填一下 Stalwart 的地址。" }
-        return "填 Stalwart 的网址，比如 mail.example.com。"
+        if let found = model.found, !found.isStalwart { return String(localized: "这台不是 Stalwart 服务器。Keel 只连接 Stalwart。") }
+        if model.triedDiscovery { return String(localized: "没能从邮箱地址找到服务器，填一下 Stalwart 的地址。") }
+        return String(localized: "填 Stalwart 的网址，比如 mail.example.com。")
     }
 
     private var serverLine: String {
@@ -392,11 +392,11 @@ struct SignInView: View {
     }
 
     private var primaryTitle: String {
-        if needsLookUp { return "再试一次" }
+        if needsLookUp { return String(localized: "再试一次") }
         switch step {
-        case .email, .server, .username: return "继续"
-        case .method: return "用 Stalwart 登录"
-        case .password: return "登录"
+        case .email, .server, .username: return String(localized: "继续")
+        case .method: return String(localized: "用 Stalwart 登录")
+        case .password: return String(localized: "登录")
         }
     }
 
@@ -440,25 +440,25 @@ struct SignInView: View {
     private var secondaryButton: some View {
         switch step {
         case .email where emailLooksRight && !model.isWorking:
-            smallButton("自己填服务器地址") {
+            smallButton(String(localized: "自己填服务器地址")) {
                 model.chooseServer()
                 step = .server
             }
         case .method where model.found != nil && !model.isWorking:
-            smallButton("改用应用密码") {
+            smallButton(String(localized: "改用应用密码")) {
                 model.usesPassword = true
                 step = .password
             }
         case .password where !model.isWorking:
             HStack(spacing: 10) {
                 if model.offersOAuth {
-                    smallButton("改用 Stalwart 登录页") {
+                    smallButton(String(localized: "改用 Stalwart 登录页")) {
                         model.usesPassword = false
                         step = .method
                     }
                 }
                 if !model.usernameDiffers {
-                    smallButton("用户名不是邮箱") { step = .username }
+                    smallButton(String(localized: "用户名不是邮箱")) { step = .username }
                 }
             }
         default:
@@ -559,7 +559,7 @@ struct SignInView: View {
         Feedback.success()
         focus = nil
         let name = config.displayName.isEmpty ? config.email : config.displayName
-        welcome = model.existing != nil ? "欢迎回来" : "欢迎，\(name)"
+        welcome = model.existing != nil ? String(localized: "欢迎回来") : String(localized: "欢迎，\(name)")
         try? await Task.sleep(for: .milliseconds(reduceMotion ? 400 : 1000))
         do {
             if let existing = model.existing {

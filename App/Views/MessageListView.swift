@@ -229,7 +229,7 @@ struct MessageListView: View {
                             Feedback.selection()
                             compose(
                                 ComposeRequest(
-                                    title: "草稿", message: draft.message, draftId: draft.replacing, pendingId: draft.id))
+                                    title: String(localized: "草稿"), message: draft.message, draftId: draft.replacing, pendingId: draft.id))
                         } label: {
                             PendingDraftRow(draft: draft)
                         }
@@ -309,7 +309,7 @@ struct MessageListView: View {
         ToolbarItem(id: "compose", placement: .bottomBar) {
             Button {
                 compose(ComposeRequest(
-                    title: "新邮件", message: account.newMessage(), zoomSource: "compose"))
+                    title: String(localized: "新邮件"), message: account.newMessage(), zoomSource: "compose"))
             } label: {
                 Label("写邮件", systemImage: "square.and.pencil")
             }
@@ -348,18 +348,18 @@ struct MessageListView: View {
     }
 
     private var status: String {
-        if isSearching { return "正在搜索…" }
-        if let results { return results.emails.isEmpty ? "" : "找到 \(results.total ?? results.emails.count) 封" }
-        if isFiltering && filtered == nil { return "正在筛选…" }
+        if isSearching { return String(localized: "正在搜索…") }
+        if let results { return results.emails.isEmpty ? "" : String(localized: "找到 \(results.total ?? results.emails.count) 封") }
+        if isFiltering && filtered == nil { return String(localized: "正在筛选…") }
         if filter != .all, let filtered {
-            return filtered.emails.isEmpty ? "" : "\(filter.title) \(filtered.total ?? filtered.emails.count) 封"
+            return filtered.emails.isEmpty ? "" : String(localized: "\(filter.title) \(filtered.total ?? filtered.emails.count) 封")
         }
-        if account.isLoading(mailboxId) { return "正在检查新邮件…" }
+        if account.isLoading(mailboxId) { return String(localized: "正在检查新邮件…") }
         // When `!network.isOnline`, `OfflineBar` already states the offline
         // status right above this bar, so don't repeat "离线" underneath it.
-        if network.isOnline, account.connectionError != nil { return "离线" }
+        if network.isOnline, account.connectionError != nil { return String(localized: "离线") }
         if let lastSync = account.lastSync {
-            return "更新于 " + MailDateFormatter.listString(for: lastSync)
+            return String(localized: "更新于 \(MailDateFormatter.listString(for: lastSync))")
         }
         return ""
     }
@@ -384,21 +384,21 @@ struct MessageListView: View {
     @ViewBuilder
     private var emptyState: some View {
         if results != nil {
-            EmptyState(title: "没有找到", systemImage: "magnifyingglass", detail: "换个关键词试试。")
+            EmptyState(title: String(localized: "没有找到"), systemImage: "magnifyingglass", detail: String(localized: "换个关键词试试。"))
         } else {
             switch filter {
             case .unread:
-                EmptyState(title: "没有未读邮件", systemImage: "envelope.open")
+                EmptyState(title: String(localized: "没有未读邮件"), systemImage: "envelope.open")
             case .flagged:
-                EmptyState(title: "没有加旗标的邮件", systemImage: "flag")
+                EmptyState(title: String(localized: "没有加旗标的邮件"), systemImage: "flag")
             case .attachments:
-                EmptyState(title: "没有带附件的邮件", systemImage: "paperclip")
+                EmptyState(title: String(localized: "没有带附件的邮件"), systemImage: "paperclip")
             case .all:
                 switch mailbox?.role {
-                case "inbox": EmptyState(title: "收件箱是空的", systemImage: "tray", detail: "新邮件会出现在这里。")
-                case "junk": EmptyState(title: "没有垃圾邮件", systemImage: "xmark.bin", detail: "Stalwart 拦下的邮件会放在这里。")
-                case "trash": EmptyState(title: "废纸篓是空的", systemImage: "trash")
-                default: EmptyState(title: "这里没有邮件", systemImage: "tray")
+                case "inbox": EmptyState(title: String(localized: "收件箱是空的"), systemImage: "tray", detail: String(localized: "新邮件会出现在这里。"))
+                case "junk": EmptyState(title: String(localized: "没有垃圾邮件"), systemImage: "xmark.bin", detail: String(localized: "Stalwart 拦下的邮件会放在这里。"))
+                case "trash": EmptyState(title: String(localized: "废纸篓是空的"), systemImage: "trash")
+                default: EmptyState(title: String(localized: "这里没有邮件"), systemImage: "tray")
                 }
             }
         }
@@ -631,7 +631,7 @@ struct MessageListView: View {
             // and save edits as a new draft instead of replacing it.
             compose(
                 ComposeRequest(
-                    title: "草稿", message: account.resume(full), draftId: full.hasTruncatedBody ? nil : full.id))
+                    title: String(localized: "草稿"), message: account.resume(full), draftId: full.hasTruncatedBody ? nil : full.id))
         } catch {
             account.show(error)
         }
@@ -706,13 +706,13 @@ struct MessageListView: View {
         Button {
             setSeen(!email.isSeen, email)
         } label: {
-            Label(email.isSeen ? "未读" : "已读", systemImage: email.isSeen ? "envelope.badge" : "envelope.open")
+            Label(email.isSeen ? String(localized: "未读") : String(localized: "已读"), systemImage: email.isSeen ? "envelope.badge" : "envelope.open")
         }
         .tint(.blue)
         Button {
             setFlagged(!email.isFlagged, email)
         } label: {
-            Label(email.isFlagged ? "取消旗标" : "旗标", systemImage: email.isFlagged ? "flag.slash" : "flag")
+            Label(email.isFlagged ? String(localized: "取消旗标") : String(localized: "旗标"), systemImage: email.isFlagged ? "flag.slash" : "flag")
         }
         .tint(.orange)
     }
@@ -742,7 +742,7 @@ struct MessageListView: View {
         Button(role: .destructive) {
             afterAction(email, account.trash(email, from: source))
         } label: {
-            Label(results != nil && role == "trash" ? "永久删除" : "删除", systemImage: "trash")
+            Label(results != nil && role == "trash" ? String(localized: "永久删除") : String(localized: "删除"), systemImage: "trash")
         }
     }
 
@@ -753,12 +753,12 @@ struct MessageListView: View {
         Button {
             setSeen(!email.isSeen, email)
         } label: {
-            Label(email.isSeen ? "标为未读" : "标为已读", systemImage: email.isSeen ? "envelope.badge" : "envelope.open")
+            Label(email.isSeen ? String(localized: "标为未读") : String(localized: "标为已读"), systemImage: email.isSeen ? "envelope.badge" : "envelope.open")
         }
         Button {
             setFlagged(!email.isFlagged, email)
         } label: {
-            Label(email.isFlagged ? "取消旗标" : "加旗标", systemImage: "flag")
+            Label(email.isFlagged ? String(localized: "取消旗标") : String(localized: "加旗标"), systemImage: "flag")
         }
         MoveMenu(account: account, current: source) { target in
             afterAction(email, account.move(email, from: source, to: target))
@@ -805,8 +805,8 @@ private struct PlaceholderRow: View {
                     Spacer(minLength: 8)
                     Text("12:00").font(.subheadline)
                 }
-                Text(wide ? "邮件的主题写在这里一行" : "邮件的主题").font(.subheadline)
-                Text(wide ? "邮件开头的几句话，大概两行长短，占住摘要的位置，看着像一封信" : "邮件开头的几句话")
+                Text(wide ? String(localized: "邮件的主题写在这里一行") : String(localized: "邮件的主题")).font(.subheadline)
+                Text(wide ? String(localized: "邮件开头的几句话，大概两行长短，占住摘要的位置，看着像一封信") : String(localized: "邮件开头的几句话"))
                     .font(.subheadline)
                     .lineLimit(2)
             }
@@ -982,7 +982,7 @@ private struct SearchOnDemand: ViewModifier {
         if isOn {
             content.searchable(
                 text: $text, isPresented: $isPresented, placement: .navigationBarDrawer(displayMode: .always),
-                prompt: "搜索全部邮件")
+                prompt: String(localized: "搜索全部邮件"))
         } else {
             content
         }
@@ -997,7 +997,7 @@ private struct PendingDraftRow: View {
         let names = draft.message.to.map(\.displayName)
         VStack(alignment: .leading, spacing: 2) {
             HStack(alignment: .firstTextBaseline, spacing: 4) {
-                Text(names.isEmpty ? "无收件人" : "发给 " + names.joined(separator: "、"))
+                Text(names.isEmpty ? String(localized: "无收件人") : String(localized: "发给 \(names.joined(separator: String(localized: "、")))"))
                     .lineLimit(1)
                 Spacer(minLength: 8)
                 Text(MailDateFormatter.listString(for: draft.savedAt))
@@ -1005,7 +1005,7 @@ private struct PendingDraftRow: View {
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
             }
-            Text(draft.message.subject.isEmpty ? "无主题" : draft.message.subject)
+            Text(draft.message.subject.isEmpty ? String(localized: "无主题") : draft.message.subject)
                 .font(.subheadline)
                 .lineLimit(1)
         }
@@ -1046,9 +1046,9 @@ struct MessageRow: View {
     private var sender: String {
         if showsRecipients {
             let names = (email.to ?? []).map(\.displayName)
-            return names.isEmpty ? "无收件人" : "发给 " + names.joined(separator: "、")
+            return names.isEmpty ? String(localized: "无收件人") : String(localized: "发给 \(names.joined(separator: String(localized: "、")))")
         }
-        return email.from?.first?.displayName ?? "无发件人"
+        return email.from?.first?.displayName ?? String(localized: "无发件人")
     }
 
     var body: some View {
@@ -1080,7 +1080,7 @@ struct MessageRow: View {
                         .monospacedDigit()
                         .foregroundStyle(.secondary)
                 }
-                Text(email.subject?.isEmpty == false ? email.subject! : "无主题")
+                Text(email.subject?.isEmpty == false ? email.subject! : String(localized: "无主题"))
                     .font(.subheadline)
                     .lineLimit(1)
                 if let preview = email.preview?.trimmingCharacters(in: .whitespacesAndNewlines), !preview.isEmpty {
@@ -1094,7 +1094,7 @@ struct MessageRow: View {
         .padding(.vertical, 4)
         .accessibilityElement(children: .combine)
         .accessibilityValue(
-            [email.isSeen ? nil : "未读", email.isFlagged ? "旗标" : nil, email.hasAttachment ? "有附件" : nil]
-                .compactMap { $0 }.joined(separator: "，"))
+            [email.isSeen ? nil : String(localized: "未读"), email.isFlagged ? String(localized: "旗标") : nil, email.hasAttachment ? String(localized: "有附件") : nil]
+                .compactMap { $0 }.joined(separator: String(localized: "，")))
     }
 }

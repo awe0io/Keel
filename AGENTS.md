@@ -9,7 +9,8 @@
   - 但不把 Stalwart 的导航树原样摆给用户（用户嫌“一堆新鲜名词不知道干啥用”）：服务器管理在设置里，首页按管理员要做的事分几组，每行一句人话说明（`ServerHomeView`）；原样的整棵树收在最下面“全部设置”里。见 `docs/DESIGN.md`“服务器管理”。
   - 例外：改错就会连不上服务器的设置（监听端口、网络、HTTP、JMAP 限制、TLS 证书、登录和目录、数据存储、集群、自动封禁）不放进 Keel，留给网页后台。手机连不上了就改不回来。清单在 `AdminAccess.webOnly`。
 - 临时邮箱也开放给 App 以外用：`tempmail/` 是一个 Node 小服务，同一套规则提供 REST API 和 MCP（stdio / HTTP），给脚本和 AI 智能体收验证码。
-- 中文优先。界面先读 `docs/DESIGN.md`，它优先于全局的 `~/.claude/skills/ui-design/SKILL.md`，两者冲突先指出来。
+- 中文优先，也有英文界面（#6）：界面文字写中文，英文放在 `App/Resources/Localizable.xcstrings`；SwiftUI 控件外的文字要包 `String(localized:)`，加了新文字要在目录里补英文，CI 会查。做法见 `docs/ARCHITECTURE.md`“语言”。
+- 界面先读 `docs/DESIGN.md`，它优先于全局的 `~/.claude/skills/ui-design/SKILL.md`，两者冲突先指出来。
 - 最低 iOS 18。iOS 26 上悬浮控件用液态玻璃，低版本退回 `ultraThinMaterial`。
 
 ## 先看

@@ -137,20 +137,20 @@ public enum ReplyComposer {
     }
 
     static func attribution(_ email: Email, calendar: Calendar, locale: Locale) -> String {
-        let name = email.from?.first?.displayName ?? "对方"
-        return "\(formatDate(email.sentAt ?? email.receivedAt, calendar: calendar, locale: locale))，\(name) 写道："
+        let name = email.from?.first?.displayName ?? String(localized: "对方")
+        return String(localized: "\(formatDate(email.sentAt ?? email.receivedAt, calendar: calendar, locale: locale))，\(name) 写道：")
     }
 
     static func forwardHeader(_ email: Email, calendar: Calendar, locale: Locale) -> String {
         func list(_ addresses: [EmailAddress]?) -> String {
             (addresses ?? []).map(AddressFormatter.full).joined(separator: ", ")
         }
-        var lines = ["---------- 转发的邮件 ----------"]
-        lines.append("发件人: \(list(email.from))")
-        lines.append("日期: \(formatDate(email.sentAt ?? email.receivedAt, calendar: calendar, locale: locale))")
-        lines.append("主题: \(email.subject ?? "")")
-        lines.append("收件人: \(list(email.to))")
-        if let cc = email.cc, !cc.isEmpty { lines.append("抄送: \(list(cc))") }
+        var lines = [String(localized: "---------- 转发的邮件 ----------")]
+        lines.append(String(localized: "发件人: \(list(email.from))"))
+        lines.append(String(localized: "日期: \(formatDate(email.sentAt ?? email.receivedAt, calendar: calendar, locale: locale))"))
+        lines.append(String(localized: "主题: \(email.subject ?? "")"))
+        lines.append(String(localized: "收件人: \(list(email.to))"))
+        if let cc = email.cc, !cc.isEmpty { lines.append(String(localized: "抄送: \(list(cc))")) }
         return lines.joined(separator: "\n")
     }
 

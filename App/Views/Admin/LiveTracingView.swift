@@ -28,12 +28,12 @@ struct LiveTracingView: View {
 
         var title: String {
             switch self {
-            case .all: return "全部"
-            case .problems: return "出错的"
-            case .smtp: return "SMTP 收信"
-            case .delivery: return "投递"
-            case .auth: return "登录认证"
-            case .security: return "安全"
+            case .all: return String(localized: "全部")
+            case .problems: return String(localized: "出错的")
+            case .smtp: return String(localized: "SMTP 收信")
+            case .delivery: return String(localized: "投递")
+            case .auth: return String(localized: "登录认证")
+            case .security: return String(localized: "安全")
             }
         }
 
@@ -108,7 +108,7 @@ struct LiveTracingView: View {
                 Button {
                     isRunning ? stop() : start()
                 } label: {
-                    Text(isRunning ? "停止" : "开始追踪").submitLabel()
+                    Text(isRunning ? String(localized: "停止") : String(localized: "开始追踪")).submitLabel()
                 }
                 .prominentGlassButton()
                 .frame(maxWidth: .infinity)
@@ -123,7 +123,7 @@ struct LiveTracingView: View {
                             self.span = nil
                         } label: {
                             HStack {
-                                Text("只看连接 \(span.suffix(8))").foregroundStyle(.blue)
+                                Text("只看连接 \(String(span.suffix(8)))").foregroundStyle(.blue)
                                 Spacer()
                                 Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
                             }
@@ -194,7 +194,7 @@ struct LiveTracingView: View {
                     Button {
                         if paused { resume() } else { paused = true }
                     } label: {
-                        Label(paused ? "继续滚动" : "暂停滚动", systemImage: paused ? "play.fill" : "pause.fill")
+                        Label(paused ? String(localized: "继续滚动") : String(localized: "暂停滚动"), systemImage: paused ? "play.fill" : "pause.fill")
                     }
                 }
             }
@@ -217,7 +217,7 @@ struct LiveTracingView: View {
             if phase == .background && isRunning {
                 task?.cancel()
                 flush()
-                status = .interrupted("Keel 切到了后台，追踪停了。")
+                status = .interrupted(String(localized: "Keel 切到了后台，追踪停了。"))
             }
         }
     }
@@ -230,14 +230,14 @@ struct LiveTracingView: View {
         case .running:
             HStack(spacing: 12) {
                 ProgressView()
-                Text(paused ? "已暂停滚动，仍在接收" : "正在接收")
+                Text(paused ? String(localized: "已暂停滚动，仍在接收") : String(localized: "正在接收"))
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.blue)
             }
         case .stopped:
-            StatusCard(color: .blue, title: "已停止")
+            StatusCard(color: .blue, title: String(localized: "已停止"))
         case .interrupted(let why):
-            StatusCard(color: .red, title: "追踪中断", detail: why)
+            StatusCard(color: .red, title: String(localized: "追踪中断"), detail: why)
         case .refused(let title, let detail):
             StatusCard(color: .red, title: title, detail: detail)
         }
@@ -277,7 +277,7 @@ struct LiveTracingView: View {
                 }
                 guard !Task.isCancelled else { return }
                 flush()
-                status = .interrupted("服务器断开了连接，可以再开始一次。")
+                status = .interrupted(String(localized: "服务器断开了连接，可以再开始一次。"))
             } catch {
                 guard !Task.isCancelled else { return }
                 flush()
@@ -313,11 +313,11 @@ struct LiveTracingView: View {
     static func status(for error: Error) -> Status {
         switch error {
         case JMAPError.http(403, _), JMAPError.unauthorized:
-            return .refused(title: "这个账号不能看实时追踪", detail: "要有“实时追踪”权限。")
+            return .refused(title: String(localized: "这个账号不能看实时追踪"), detail: String(localized: "要有“实时追踪”权限。"))
         case JMAPError.http(404, _):
-            return .refused(title: "服务器没有开放实时追踪", detail: "可能不是企业版，或者反向代理没放行 /api/live/。")
+            return .refused(title: String(localized: "服务器没有开放实时追踪"), detail: String(localized: "可能不是企业版，或者反向代理没放行 /api/live/。"))
         case JMAPError.http(400, let problem):
-            return .refused(title: "服务器不接受这些条件", detail: problem?.detail)
+            return .refused(title: String(localized: "服务器不接受这些条件"), detail: problem?.detail)
         default:
             return .interrupted(error.localizedDescription)
         }

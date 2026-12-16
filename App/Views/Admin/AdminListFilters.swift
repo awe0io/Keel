@@ -50,7 +50,7 @@ struct AdminFilterBar: View {
     @ViewBuilder
     private func chip(_ filter: Filter) -> some View {
         let current = chosen[filter.field]
-        let text = current.map { "\(filter.label)：\($0.label)" } ?? filter.label
+        let text = current.map { String(localized: "\(filter.label)：\($0.label)") } ?? filter.label
         if filter.kind == .objectId {
             Button {
                 pick(filter)

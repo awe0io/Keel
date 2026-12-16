@@ -67,7 +67,7 @@ struct MailRootView: View {
                 )
                 .id(mailboxId)
             } else if let error = account.connectionError {
-                EmptyState(title: "连不上服务器", systemImage: "wifi.exclamationmark", detail: error)
+                EmptyState(title: String(localized: "连不上服务器"), systemImage: "wifi.exclamationmark", detail: error)
             } else {
                 ProgressView()
             }
@@ -83,7 +83,7 @@ struct MailRootView: View {
                 )
                 .id(reading.email.threadId)
             } else {
-                EmptyState(title: "没有选中邮件", systemImage: "envelope")
+                EmptyState(title: String(localized: "没有选中邮件"), systemImage: "envelope")
             }
         }
         .environment(\.sheetZoom, sheetZoom)
@@ -136,7 +136,7 @@ struct MailRootView: View {
             }
             switch link {
             case .compose:
-                composing = ComposeRequest(title: "新邮件", message: account.newMessage())
+                composing = ComposeRequest(title: String(localized: "新邮件"), message: account.newMessage())
             case .search:
                 showInbox()
                 searchRequested = true
@@ -368,13 +368,13 @@ struct MailboxListView: View {
         List(selection: $selection) {
             if account.needsSignIn {
                 Section {
-                    StatusCard(color: .red, title: "登录已失效", detail: "密码改了或授权被撤销，请重新登录。")
+                    StatusCard(color: .red, title: String(localized: "登录已失效"), detail: String(localized: "密码改了或授权被撤销，请重新登录。"))
                     // Not a sign-out: the drafts kept on this device stay.
                     Button("重新登录") { reauthenticating = true }
                 }
             } else if let error = account.connectionError {
                 Section {
-                    StatusCard(color: .red, title: "连不上服务器", detail: error)
+                    StatusCard(color: .red, title: String(localized: "连不上服务器"), detail: error)
                 }
             }
             Section {
@@ -484,6 +484,6 @@ private struct MailboxRow: View {
             }
         }
         .accessibilityElement(children: .combine)
-        .accessibilityValue(unread.map { "\($0) 封未读" } ?? "")
+        .accessibilityValue(unread.map { String(localized: "\($0) 封未读") } ?? "")
     }
 }

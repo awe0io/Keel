@@ -18,15 +18,15 @@ public enum MailboxTree {
 
     public static func roleName(_ role: String) -> String? {
         switch role {
-        case "inbox": return "收件箱"
-        case "drafts": return "草稿"
-        case "sent": return "已发送"
-        case "archive": return "归档"
-        case "junk": return "垃圾邮件"
-        case "trash": return "废纸篓"
-        case "all": return "所有邮件"
-        case "flagged": return "旗标"
-        case "important": return "重要"
+        case "inbox": return String(localized: "收件箱")
+        case "drafts": return String(localized: "草稿")
+        case "sent": return String(localized: "已发送")
+        case "archive": return String(localized: "归档")
+        case "junk": return String(localized: "垃圾邮件")
+        case "trash": return String(localized: "废纸篓")
+        case "all": return String(localized: "所有邮件")
+        case "flagged": return String(localized: "旗标")
+        case "important": return String(localized: "重要")
         default: return nil
         }
     }

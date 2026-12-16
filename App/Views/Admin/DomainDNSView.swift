@@ -27,7 +27,7 @@ struct DomainDNSView: View {
         List {
             if let error {
                 Section {
-                    StatusCard(color: .red, title: "没能读取", detail: error)
+                    StatusCard(color: .red, title: String(localized: "没能读取"), detail: error)
                 }
             }
             let groups = Dictionary(grouping: records, by: \.purpose).sorted { $0.key < $1.key }
@@ -60,7 +60,7 @@ struct DomainDNSView: View {
             if zone == nil && error == nil {
                 ProgressView()
             } else if zone != nil && records.isEmpty {
-                EmptyState(title: "没有 DNS 记录", systemImage: "globe", detail: "服务器没有给这个域名生成记录。")
+                EmptyState(title: String(localized: "没有 DNS 记录"), systemImage: "globe", detail: String(localized: "服务器没有给这个域名生成记录。"))
             }
         }
         .navigationDestination(item: $showing) { record in
@@ -113,7 +113,7 @@ struct DomainDNSView: View {
     private func copy(_ text: String, record: DNSRecord) {
         Clipboard.copy(text)
         Feedback.success()
-        AccessibilityNotification.Announcement("已拷贝").post()
+        AccessibilityNotification.Announcement(String(localized: "已拷贝")).post()
         copied = record.id
         Task {
             try? await Task.sleep(for: .seconds(1.5))
@@ -125,7 +125,7 @@ struct DomainDNSView: View {
         do {
             let found = try await model.service.get("x:Domain", ids: [id], properties: ["name", "dnsZoneFile"])
             guard let item = found.first else {
-                error = "这个域名已经不在了。"
+                error = String(localized: "这个域名已经不在了。")
                 return
             }
             name = item["name"]?.stringValue
@@ -138,11 +138,11 @@ struct DomainDNSView: View {
 
     static func title(_ purpose: DNSRecord.Purpose) -> String {
         switch purpose {
-        case .receiving: return "收信"
-        case .authentication: return "发信认证（SPF、DKIM、DMARC）"
-        case .security: return "加密传输（MTA-STS、TLS 报告）"
-        case .clients: return "邮件 App 自动设置"
-        case .other: return "其他"
+        case .receiving: return String(localized: "收信")
+        case .authentication: return String(localized: "发信认证（SPF、DKIM、DMARC）")
+        case .security: return String(localized: "加密传输（MTA-STS、TLS 报告）")
+        case .clients: return String(localized: "邮件 App 自动设置")
+        case .other: return String(localized: "其他")
         }
     }
 }

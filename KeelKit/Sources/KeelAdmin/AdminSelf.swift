@@ -101,15 +101,15 @@ public struct AdminSelf: Sendable, Equatable {
     public func protection(_ objectName: String, id: String) -> String? {
         switch objectName {
         case "x:Account" where id == accountId:
-            return "这是你正在用的账号，删掉它就再也登录不上了。"
+            return String(localized: "这是你正在用的账号，删掉它就再也登录不上了。")
         case "x:Account" where groupIds.contains(id):
-            return "你的账号在这个群组里，管理权限可能来自它。"
+            return String(localized: "你的账号在这个群组里，管理权限可能来自它。")
         case "x:Domain" where id == domainId:
-            return "你的账号在这个域名下，删掉它你的账号也会受影响。"
+            return String(localized: "你的账号在这个域名下，删掉它你的账号也会受影响。")
         case "x:Role" where roleIds.contains(id):
-            return "你的账号用着这个角色，删掉它可能就没有管理权限了。"
+            return String(localized: "你的账号用着这个角色，删掉它可能就没有管理权限了。")
         case "x:Tenant" where id == tenantId:
-            return "你的账号属于这个租户，删掉它你的账号也会受影响。"
+            return String(localized: "你的账号属于这个租户，删掉它你的账号也会受影响。")
         default:
             return nil
         }
@@ -139,7 +139,7 @@ public struct AdminSelf: Sendable, Equatable {
     }
 
     /// The footer under locked fields.
-    public static let lockedNote = "你自己的登录名、密码、域名、租户、角色和权限要用网页后台或别的管理员账号改，免得把自己锁在外面。"
+    public static let lockedNote = String(localized: "你自己的登录名、密码、域名、租户、角色和权限要用网页后台或别的管理员账号改，免得把自己锁在外面。")
 
     /// `{"b": true}`, or a plain list.
     private static func ids(_ value: JSONValue?) -> Set<String> {

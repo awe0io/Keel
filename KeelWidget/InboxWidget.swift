@@ -17,8 +17,8 @@ struct InboxWidget: Widget {
             InboxWidgetView(entry: entry)
                 .containerBackground(for: .widget) { Color(uiColor: .secondarySystemGroupedBackground) }
         }
-        .configurationDisplayName("收件箱")
-        .description("未读数和最新的邮件。")
+        .configurationDisplayName(String(localized: "收件箱"))
+        .description(String(localized: "未读数和最新的邮件。"))
         .supportedFamilies([
             .systemSmall, .systemMedium, .systemLarge, .accessoryCircular, .accessoryRectangular, .accessoryInline,
         ])
@@ -62,22 +62,22 @@ extension WidgetSnapshot {
         accountId: UUID(), accountEmail: "", unread: 3,
         messages: [
             Message(
-                id: "1", sender: "设计组", subject: "周五评审的议程", receivedAt: .now.addingTimeInterval(-600),
+                id: "1", sender: String(localized: "设计组"), subject: String(localized: "周五评审的议程"), receivedAt: .now.addingTimeInterval(-600),
                 isUnread: true, isFlagged: true, hasAttachment: false),
             Message(
-                id: "2", sender: "账单", subject: "12 月账单已出", receivedAt: .now.addingTimeInterval(-5_400),
+                id: "2", sender: String(localized: "账单"), subject: String(localized: "12 月账单已出"), receivedAt: .now.addingTimeInterval(-5_400),
                 isUnread: true, isFlagged: false, hasAttachment: true),
             Message(
-                id: "3", sender: "王凯", subject: "Re: 周末爬山", receivedAt: .now.addingTimeInterval(-9_000),
+                id: "3", sender: String(localized: "王凯"), subject: String(localized: "Re: 周末爬山"), receivedAt: .now.addingTimeInterval(-9_000),
                 isUnread: true, isFlagged: false, hasAttachment: false),
             Message(
-                id: "4", sender: "物业", subject: "停水通知", receivedAt: .now.addingTimeInterval(-90_000),
+                id: "4", sender: String(localized: "物业"), subject: String(localized: "停水通知"), receivedAt: .now.addingTimeInterval(-90_000),
                 isUnread: false, isFlagged: false, hasAttachment: false),
             Message(
-                id: "5", sender: "读书会", subject: "下次读什么", receivedAt: .now.addingTimeInterval(-180_000),
+                id: "5", sender: String(localized: "读书会"), subject: String(localized: "下次读什么"), receivedAt: .now.addingTimeInterval(-180_000),
                 isUnread: false, isFlagged: false, hasAttachment: false),
             Message(
-                id: "6", sender: "旅行社", subject: "行程单", receivedAt: .now.addingTimeInterval(-260_000),
+                id: "6", sender: String(localized: "旅行社"), subject: String(localized: "行程单"), receivedAt: .now.addingTimeInterval(-260_000),
                 isUnread: false, isFlagged: false, hasAttachment: true),
         ])
 }
@@ -119,7 +119,7 @@ struct InboxWidgetView: View {
             VStack(alignment: .leading, spacing: 4) {
                 header
                 Spacer(minLength: 0)
-                Text(snapshot == nil ? "打开 Keel 一次，这里就会显示收件箱" : "登录 Keel 后，这里显示收件箱")
+                Text(snapshot == nil ? String(localized: "打开 Keel 一次，这里就会显示收件箱") : String(localized: "登录 Keel 后，这里显示收件箱"))
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
@@ -145,7 +145,7 @@ struct InboxWidgetView: View {
                 .foregroundStyle(unread > 0 ? Color.blue : Color.primary)
                 .widgetAccentable()
                 .contentTransition(.numericText())
-            Text(unread > 0 ? "封未读" : "没有未读")
+            Text(unread > 0 ? String(localized: "封未读") : String(localized: "没有未读"))
                 .font(.footnote)
                 .foregroundStyle(.secondary)
             if let latest = snapshot.messages.first {
@@ -220,7 +220,7 @@ struct InboxWidgetView: View {
 
     private var rectangular: some View {
         VStack(alignment: .leading, spacing: 1) {
-            Label(unread > 0 ? "\(unread) 封未读" : "没有未读", systemImage: "envelope")
+            Label(unread > 0 ? String(localized: "\(unread) 封未读") : String(localized: "没有未读"), systemImage: "envelope")
                 .font(.headline)
                 .monospacedDigit()
                 .widgetAccentable()
@@ -240,7 +240,7 @@ struct InboxWidgetView: View {
     }
 
     private var inline: some View {
-        Label(unread > 0 ? "\(unread) 封未读" : "没有未读", systemImage: "envelope")
+        Label(unread > 0 ? String(localized: "\(unread) 封未读") : String(localized: "没有未读"), systemImage: "envelope")
             .monospacedDigit()
             .widgetURL(inboxLink)
     }
@@ -285,7 +285,7 @@ private struct MessageLine: View {
         }
         .accessibilityElement(children: .combine)
         .accessibilityValue(
-            [message.isUnread ? "未读" : nil, message.isFlagged ? "旗标" : nil, message.hasAttachment ? "有附件" : nil]
-                .compactMap { $0 }.joined(separator: "，"))
+            [message.isUnread ? String(localized: "未读") : nil, message.isFlagged ? String(localized: "旗标") : nil, message.hasAttachment ? String(localized: "有附件") : nil]
+                .compactMap { $0 }.joined(separator: String(localized: "，")))
     }
 }

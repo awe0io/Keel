@@ -145,17 +145,17 @@ struct AdminFormView: View {
         Form {
             if let error {
                 Section {
-                    StatusCard(color: .red, title: "打不开", detail: error)
+                    StatusCard(color: .red, title: String(localized: "打不开"), detail: error)
                 }
             }
             if let deleteError {
                 Section {
-                    StatusCard(color: .red, title: "没能删除", detail: deleteError)
+                    StatusCard(color: .red, title: String(localized: "没能删除"), detail: deleteError)
                 }
             }
             if let saveError {
                 Section {
-                    StatusCard(color: .red, title: needsReload ? "需要重新读取" : "没能存到服务器", detail: saveError)
+                    StatusCard(color: .red, title: needsReload ? String(localized: "需要重新读取") : String(localized: "没能存到服务器"), detail: saveError)
                     if needsReload {
                         Button("重新读取") { Task { await reload() } }
                     } else if canUpdate && !isSaving && draft?.isChanged == true {
@@ -224,7 +224,7 @@ struct AdminFormView: View {
 
     private func load() async {
         guard let view else {
-            error = "服务器的界面描述里没有这一页"
+            error = String(localized: "服务器的界面描述里没有这一页")
             return
         }
         // A save from this page's last visit lands first.
@@ -331,7 +331,7 @@ struct AdminFormView: View {
                     // answer reaching us; sent again, it would remove the
                     // next item. Read first; the rest of the edits go
                     // again after that, the removal is redone by hand.
-                    let message = "没能确认删除有没有存上（\(error.localizedDescription)）。重新读取后看看列表，需要的话再删一次。"
+                    let message = String(localized: "没能确认删除有没有存上（\(error.localizedDescription)）。重新读取后看看列表，需要的话再删一次。")
                     needsReload = true
                     removalUnknown = true
                     saveError = message
@@ -361,7 +361,7 @@ struct AdminFormView: View {
                 // list would overwrite). Nothing more goes until it is read.
                 self.draft?.original = sent.objectValue ?? [:]
                 needsReload = true
-                saveError = "已保存，但没能读回服务器上的最新内容：\(error.localizedDescription)"
+                saveError = String(localized: "已保存，但没能读回服务器上的最新内容：\(error.localizedDescription)")
                 // Edits made while this save was out are kept, and go
                 // again on top of what the reload brings.
                 keepForReload()
@@ -414,13 +414,13 @@ struct AdminCreateSheet: View {
             if let schema = model.schema, let view = schema.resolve(viewName) {
                 let variants = schema.variants(of: view.objectName, fixed: preset)
                 if variants.count > 1 {
-                    AdminVariantList(model: model, view: view, variants: variants, preset: preset, verb: "添加") {
+                    AdminVariantList(model: model, view: view, variants: variants, preset: preset, verb: String(localized: "添加")) {
                         dismiss()
                     }
                 } else {
                     AdminCreateForm(
                         model: model, viewName: viewName, objectName: view.objectName, type: variants.first?.name,
-                        preset: preset, verb: "添加", title: "添加"
+                        preset: preset, verb: String(localized: "添加"), title: String(localized: "添加")
                     ) {
                         dismiss()
                     }
@@ -440,7 +440,7 @@ struct AdminCreateOnlyView: View {
     var body: some View {
         if let schema = model.schema {
             AdminVariantList(
-                model: model, view: view, variants: schema.variants(of: view.objectName), preset: [:], verb: "执行",
+                model: model, view: view, variants: schema.variants(of: view.objectName), preset: [:], verb: String(localized: "执行"),
                 done: nil
             )
             .navigationTitle(title)
@@ -464,7 +464,7 @@ private struct AdminVariantList: View {
                     preset: preset, verb: verb, title: variant.label, done: done)
             }
         }
-        .navigationTitle(verb == "执行" ? "操作" : "选择类型")
+        .navigationTitle(verb == String(localized: "执行") ? String(localized: "操作") : String(localized: "选择类型"))
         .navigationBarTitleDisplayMode(.inline)
     }
 }
@@ -512,12 +512,12 @@ struct AdminCreateForm: View {
         Form {
             if let error {
                 Section {
-                    StatusCard(color: .red, title: verb == "执行" ? "没能执行" : "没能添加", detail: error)
+                    StatusCard(color: .red, title: verb == String(localized: "执行") ? String(localized: "没能执行") : String(localized: "没能添加"), detail: error)
                 }
             }
             if finished {
                 Section {
-                    StatusCard(color: .green, title: verb == "执行" ? "已执行" : "已添加", detail: resultNote)
+                    StatusCard(color: .green, title: verb == String(localized: "执行") ? String(localized: "已执行") : String(localized: "已添加"), detail: resultNote)
                 }
             }
             AdminFieldSections(
@@ -563,7 +563,7 @@ struct AdminCreateForm: View {
     }
 
     private var resultNote: String {
-        verb == "执行" ? "服务器返回的结果在下面。" : "下面是服务器生成的内容，有密钥的话只显示这一次。"
+        verb == String(localized: "执行") ? String(localized: "服务器返回的结果在下面。") : String(localized: "下面是服务器生成的内容，有密钥的话只显示这一次。")
     }
 
     private func submit() async {

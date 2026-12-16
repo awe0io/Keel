@@ -36,22 +36,22 @@ public enum FilterChoice: Sendable, Hashable {
         let day = 24 * hour
         if field == "expiresAt" || field == "due" {
             return [
-                ("已到期", .between(after: nil, before: now)),
-                ("24 小时内到期", .between(after: now, before: now + day)),
-                ("7 天内到期", .between(after: now, before: now + 7 * day)),
-                ("还没到期", .between(after: now, before: nil)),
+                (String(localized: "已到期"), .between(after: nil, before: now)),
+                (String(localized: "24 小时内到期"), .between(after: now, before: now + day)),
+                (String(localized: "7 天内到期"), .between(after: now, before: now + 7 * day)),
+                (String(localized: "还没到期"), .between(after: now, before: nil)),
             ]
         }
         return [
-            ("过去 1 小时", .between(after: now - hour, before: nil)),
-            ("过去 24 小时", .between(after: now - day, before: nil)),
-            ("过去 7 天", .between(after: now - 7 * day, before: nil)),
-            ("过去 30 天", .between(after: now - 30 * day, before: nil)),
+            (String(localized: "过去 1 小时"), .between(after: now - hour, before: nil)),
+            (String(localized: "过去 24 小时"), .between(after: now - day, before: nil)),
+            (String(localized: "过去 7 天"), .between(after: now - 7 * day, before: nil)),
+            (String(localized: "过去 30 天"), .between(after: now - 30 * day, before: nil)),
         ]
     }
 
     public static let numberPresets: [(label: String, choice: FilterChoice)] = [
-        ("大于 0", .moreThanZero), ("等于 0", .zero),
+        (String(localized: "大于 0"), .moreThanZero), (String(localized: "等于 0"), .zero),
     ]
 }
 

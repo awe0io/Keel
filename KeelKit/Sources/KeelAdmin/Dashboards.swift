@@ -262,10 +262,10 @@ public enum MetricPeriod: String, CaseIterable, Sendable, Identifiable {
 
     public var title: String {
         switch self {
-        case .day: return "24 小时"
-        case .week: return "7 天"
-        case .month: return "30 天"
-        case .quarter: return "90 天"
+        case .day: return String(localized: "24 小时")
+        case .week: return String(localized: "7 天")
+        case .month: return String(localized: "30 天")
+        case .quarter: return String(localized: "90 天")
         }
     }
 

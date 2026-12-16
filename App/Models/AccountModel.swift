@@ -11,15 +11,15 @@ struct Toast: Identifiable, Equatable {
 
 /// Thrown by actions before the account has connected.
 struct NotConnected: LocalizedError {
-    var errorDescription: String? { "还没连上服务器" }
+    var errorDescription: String? { String(localized: "还没连上服务器") }
 }
 
 struct MessageGone: LocalizedError {
-    var errorDescription: String? { "这封邮件已经不在了" }
+    var errorDescription: String? { String(localized: "这封邮件已经不在了") }
 }
 
 struct BodyTooLong: LocalizedError {
-    var errorDescription: String? { "服务器没有给出完整正文，无法转发" }
+    var errorDescription: String? { String(localized: "服务器没有给出完整正文，无法转发") }
 }
 
 /// The bar that offers to undo the last move.
@@ -869,7 +869,7 @@ final class AccountModel {
     static func safeFileName(_ name: String?) -> String {
         let cleaned = (name ?? "").replacingOccurrences(of: "/", with: "-")
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        return cleaned.isEmpty || cleaned.allSatisfy({ $0 == "." }) ? "附件" : cleaned
+        return cleaned.isEmpty || cleaned.allSatisfy({ $0 == "." }) ? String(localized: "附件") : cleaned
     }
 
     // MARK: Actions
@@ -889,7 +889,7 @@ final class AccountModel {
         }
         threadCache[email.threadId] = nil
         adjustUnread(mailboxId, by: seen ? -1 : 1)
-        perform(failure: "没能标记", revert: { [weak self] in
+        perform(failure: String(localized: "没能标记"), revert: { [weak self] in
             self?.restore(before, thread: email.threadId)
             self?.adjustUnread(mailboxId, by: seen ? 1 : -1)
         }) { service in
@@ -923,7 +923,7 @@ final class AccountModel {
         let before = rows(ofThread: email.threadId)
         updateRows(threadId: email.threadId) { $0.keywords[Keyword.flagged] = flagged ? true : nil }
         threadCache[email.threadId] = nil
-        perform(failure: flagged ? "没能加旗标" : "没能取消旗标", revert: { [weak self] in
+        perform(failure: flagged ? String(localized: "没能加旗标") : String(localized: "没能取消旗标"), revert: { [weak self] in
             self?.restore(before, thread: email.threadId)
         }) { service in
             // Taken off every email of the thread: the flag may be on an
@@ -936,7 +936,7 @@ final class AccountModel {
 
     @discardableResult
     func archive(_ email: Email, from mailboxId: String) -> Task<Void, Never>? {
-        moveRow(email, from: mailboxId, to: mailbox(role: .archive)?.id, title: "已归档") { service, ids, source in
+        moveRow(email, from: mailboxId, to: mailbox(role: .archive)?.id, title: String(localized: "已归档")) { service, ids, source in
             try await service.archive(ids, from: source)
         }
     }
@@ -950,7 +950,7 @@ final class AccountModel {
         }
         // Only ever moved here: deleting for good is the Trash list's
         // own, behind the undo bar.
-        return moveRow(email, from: mailboxId, to: mailbox(role: .trash)?.id, title: "已移到废纸篓") {
+        return moveRow(email, from: mailboxId, to: mailbox(role: .trash)?.id, title: String(localized: "已移到废纸篓")) {
             service, ids, source in
             try await service.moveToTrash(ids, from: source)
         }
@@ -959,7 +959,7 @@ final class AccountModel {
     @discardableResult
     func markJunk(_ email: Email, from mailboxId: String) -> Task<Void, Never>? {
         moveRow(
-            email, from: mailboxId, to: mailbox(role: .junk)?.id, title: "已标记为垃圾邮件",
+            email, from: mailboxId, to: mailbox(role: .junk)?.id, title: String(localized: "已标记为垃圾邮件"),
             restoring: [Keyword.junk, Keyword.notJunk]
         ) { service, ids, source in
             try await service.markJunk(ids, from: source)
@@ -969,7 +969,7 @@ final class AccountModel {
     @discardableResult
     func markNotJunk(_ email: Email, from mailboxId: String) -> Task<Void, Never>? {
         moveRow(
-            email, from: mailboxId, to: inbox?.id, title: "已移回收件箱", restoring: [Keyword.junk, Keyword.notJunk]
+            email, from: mailboxId, to: inbox?.id, title: String(localized: "已移回收件箱"), restoring: [Keyword.junk, Keyword.notJunk]
         ) { service, ids, source in
             try await service.markNotJunk(ids, from: source)
         }
@@ -977,7 +977,7 @@ final class AccountModel {
 
     @discardableResult
     func move(_ email: Email, from mailboxId: String, to target: Mailbox) -> Task<Void, Never>? {
-        moveRow(email, from: mailboxId, to: target.id, title: "已移到“\(MailboxTree.title(for: target))”") {
+        moveRow(email, from: mailboxId, to: target.id, title: String(localized: "已移到“\(MailboxTree.title(for: target))”")) {
             service, ids, source in
             try await service.move(ids, from: source, to: target.id)
             return target.id
@@ -1075,7 +1075,7 @@ final class AccountModel {
         pendingDestroyThreads.insert(threadId)
         let restore = removeRow(email, from: mailboxId)
         offerUndo(
-            "已删除",
+            String(localized: "已删除"),
             undo: { [weak self] in
                 self?.pendingDestroyThreads.remove(threadId)
                 restore()
@@ -1158,7 +1158,7 @@ final class AccountModel {
 
     func reply(_ kind: ReplyKind, to email: Email) -> OutgoingMessage {
         var message = ReplyComposer.draft(
-            kind, to: email, from: defaultIdentity, myAddresses: myAddresses, hidden: hiddenAddresses)
+            kind, to: email, from: defaultIdentity, myAddresses: myAddresses, hidden: hiddenAddresses, locale: .current)
         if message.from.email.isEmpty {
             message.from = EmailAddress(name: config.displayName, email: config.email)
         }
@@ -1327,7 +1327,7 @@ final class AccountModel {
         if let refused {
             if announce { show(refused) }
         } else if announce, saved {
-            toast = Toast(message: "已存为草稿")
+            toast = Toast(message: String(localized: "已存为草稿"))
         }
         if saved, let drafts = mailbox(role: .drafts)?.id, visible.contains(drafts) {
             await refreshList(drafts)
@@ -1368,7 +1368,7 @@ final class AccountModel {
         }
     }
 
-    private static let keptOnDevice = "没连上服务器，草稿先存在这台设备上，连上后会自动存进草稿箱"
+    private static let keptOnDevice = String(localized: "没连上服务器，草稿先存在这台设备上，连上后会自动存进草稿箱")
 
     private func persistDrafts() {
         guard !isClosed else { return }
@@ -1376,7 +1376,7 @@ final class AccountModel {
             try outbox.save(pendingDrafts)
         } catch {
             Feedback.warning()
-            toast = Toast(message: "草稿没能存到这台设备上：\(error.localizedDescription)")
+            toast = Toast(message: String(localized: "草稿没能存到这台设备上：\(error.localizedDescription)"))
         }
     }
 

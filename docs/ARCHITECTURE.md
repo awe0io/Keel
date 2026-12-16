@@ -68,3 +68,16 @@ iPad 可以开多个窗口，共用一个 `AccountModel`。每个窗口报告自
 - 进 App 的链接统一是 `keel://`（`AppLink`）：`inbox`、`email?account=&id=`、`compose`、`search`、`temp-mail`。小组件点整块进收件箱、点一封信直接打开它；主屏图标长按的快捷操作（写邮件、搜索邮件、生成临时邮箱）的 type 就是同一个链接。快捷操作只有 scene delegate 收得到，所以 `AppDelegate` 给 SwiftUI 的场景挂了 `SceneDelegate`；链接两边都可能收到，`AppActions` 一秒内同一个只认一次。链接带着收到它的窗口（scene session），iPad 开着几个窗口时只由那个窗口处理（`SceneSessionReader` 让每个窗口知道自己的 session）。
 - 链接先放进 `AppActions.pending`，界面准备好了再取（冷启动时也不丢）：`RootView` 先切到链接里的账号，`AccountRootView` 处理临时邮箱（打开 Sheet，连上后生成并拷贝），其余交给 `MailRootView`（先关掉设置、服务器管理的 Sheet，再选中收件箱、打开那封信或搜索栏，生成临时邮箱也从这里走）。写信页、登录页这类关不掉的 Sheet 开着时（`Presentation.showsSheet`），写邮件和生成临时邮箱都不动，不在看不见的地方新建地址、改剪贴板。小组件里的某封信由 `MailRootView` 直接打开（iPhone 上一路跳到阅读页，列表可能不在屏幕上），列表只按 `revealRequest` 清掉会把它藏起来的搜索和筛选，也不会因为它不在当前结果里就关掉它。
 - 阅读页在账号连上之前打开（冷启动从小组件或缓存列表点开），先转圈等着，连上后自动加载，不报“没能打开”。
+
+## 语言（Languages）
+
+- 界面是简体中文加英文（#6）。开发语言是 `zh-Hans`，代码里直接写中文；英文在 `App/Resources/Localizable.xcstrings`（String Catalog），键就是代码里的中文。App 和小组件共用这一份（`project.yml` 把它也加进了小组件）。系统语言是英文时显示英文，其他语言按 iOS 的规则在中文、英文里挑。
+- 怎么写：
+  - SwiftUI 自带控件的第一个参数直接写中文字面量：`Text("…")`、`Label("…", systemImage:)`、`Button("…")`、`.navigationTitle("…")`、`Section("…")`、`Picker("…")` 等，它们是 `LocalizedStringKey`，会自己查表。
+  - 其他地方（`String` 变量、返回值、自己写的组件参数、三元表达式、错误描述、`KeelKit` 里的文字）一律包成 `String(localized: "…")`。自己写的组件参数都是 `String`，传进去的已经是翻好的。
+  - 数量用插值，别拼字符串：`String(localized: "还剩 \(n) 天")`。键里插值变成格式符：`Int` 是 `%lld`，`String` 是 `%@`，`Int32`（`OSStatus`）是 `%d`。英文需要单复数时在目录里用 `plural` 变体，一句里有好几个参数时用 `substitutions`。日期一律用 `DateFormatter.setLocalizedDateFormatFromTemplate` 或 `formatted()`，跟着系统语言走。
+  - 不翻的：给服务器和别的程序看的数据（`TempMail.marker`、`TempMail.folderName`，验证码识别的关键词，回复 / 转发主题前缀的识别，HTML 实体表），以及 UI 测试（`ScreenshotTests` 固定用中文启动）。
+- `KeelKit` 的 `String(localized:)` 不带 `bundle`，查的是主程序的表（App 或小组件），所以翻译也写在 App 的目录里；`swift test` 下没有这张表，原样返回中文，测试照旧比中文。
+- 服务器的管理界面描述本身是英文：中文界面用 `AdminText`（`admin-zh.json`）翻成中文，英文界面直接用服务器的英文（`AdminText.chinese`，App 启动时按当前语言设）。
+- 检查：Xcode 编译时把查表用的键抽到 `.stringsdata`，CI 在“Build for the simulator”之后跑 `scripts/check-strings.py`，带中文的键在目录里没有英文就失败，并把缺的键列在运行摘要里。`KeelKit` 是 Swift 包，它的键 Xcode 不一定抽，改了 `KeelKit` 里的文字要自己记得补目录。
+- 改目录：它是 JSON，可以直接编辑（键按字母排好），每条是 `"中文": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "English"}}}}`。英文按苹果的习惯：按钮、菜单、标题用标题大小写（Mark as Read），句子用句首大写。
