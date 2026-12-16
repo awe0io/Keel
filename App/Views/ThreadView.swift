@@ -14,8 +14,6 @@ struct ThreadView: View {
     @State private var emails: [Email] = []
     @State private var expanded: Set<String> = []
     @State private var error: String?
-    /// The latest reload: an older one that answers later is dropped.
-    @State private var reloads = 0
 
     private var role: String? { account.mailbox(id: mailboxId)?.role }
     private var latest: Email? { emails.last }
@@ -73,11 +71,11 @@ struct ThreadView: View {
         }
         // A reply that arrived, or a change made elsewhere, while it is
         // open: read again, keeping what is folded and unfolded (#73).
-        .onChange(of: account.mailChanges) {
+        // A task, so a newer change or leaving the reader cancels it: an
+        // older answer never lands, and nothing is marked read after.
+        .task(id: account.mailChanges) {
             guard !emails.isEmpty else { return }
-            reloads += 1
-            let generation = reloads
-            Task { await reload(generation) }
+            await reload()
         }
         .toolbar { toolbar }
     }
@@ -97,9 +95,8 @@ struct ThreadView: View {
     /// The conversation again after a change on the server. New messages
     /// open (they are what changed); the rest stay as the user left them.
     /// Gone altogether: left as it is, the list takes the row away.
-    private func reload(_ generation: Int) async {
-        guard let thread = try? await account.thread(email.threadId), !thread.isEmpty,
-            generation == reloads
+    private func reload() async {
+        guard let thread = try? await account.thread(email.threadId), !thread.isEmpty, !Task.isCancelled
         else { return }
         let next = shown(thread)
         guard next != emails else { return }
@@ -108,8 +105,8 @@ struct ThreadView: View {
         withAnimation(Motion.standard) {
             emails = next
             expanded.formIntersection(next.map(\.id))
+            // All folded on purpose stays folded, but for what is new.
             expanded.formUnion(arrived.filter { !$0.isSeen }.map(\.id))
-            if expanded.isEmpty, let last = next.last { expanded.insert(last.id) }
         }
         account.markRead(arrived)
     }
