@@ -115,6 +115,20 @@ struct AdminAccessTests {
         #expect(!tree.items.map(\.name).contains("Authentication"))
     }
 
+    @Test func hidesTheAutoReplyWithoutItsPermission() throws {
+        // The fixture server defines the permission: it decides (#73).
+        let user = try account("admin_account_user.json")
+        #expect(user.permissions.contains("jmapVacationResponseGet"))
+        #expect(AdminAccess(schema: schema, account: user).isVisible("VacationResponse", native: ["VacationResponse"]))
+        var denied = user
+        denied.permissions.remove("jmapVacationResponseGet")
+        let access = AdminAccess(schema: schema, account: denied)
+        #expect(!access.isVisible("VacationResponse", native: ["VacationResponse"]))
+        // A server that does not define it leaves Keel's own screen open.
+        let bare = AdminAccess(schema: AdminSchema(), account: AdminAccountInfo(permissions: []))
+        #expect(bare.isVisible("VacationResponse", native: ["VacationResponse"]))
+    }
+
     @Test func leavesOnlyRealObjectsToTheWebAdmin() {
         for name in AdminAccess.webOnly {
             #expect(schema.resolve(name) != nil, "\(name)")

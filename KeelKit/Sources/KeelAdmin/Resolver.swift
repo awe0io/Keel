@@ -240,6 +240,11 @@ public struct AdminAccess: Sendable {
         if viewName == Self.liveTracing {
             return native.contains(viewName) && account.isEnterprise && account.permissions.contains("liveTracing")
         }
+        // The account's own auto-reply, a JMAP object with permissions of
+        // its own (#73). A server that does not define them leaves it open.
+        if viewName == "VacationResponse", defined.contains("jmapVacationResponseGet") {
+            return native.contains(viewName) && account.permissions.contains("jmapVacationResponseGet")
+        }
         // Standard JMAP objects (Mailbox, Calendar, SieveScript…) use their
         // own capabilities and methods; only Keel's own screens show them.
         guard viewName.hasPrefix("x:"), let view = schema.resolve(viewName) else {
