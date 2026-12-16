@@ -21,6 +21,10 @@ private struct AdminDiscardsKey: EnvironmentKey {
     static let defaultValue = 0
 }
 
+private struct AdminRemovalPendingKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
 extension EnvironmentValues {
     /// Inside the form for a new item: nested immutable fields can be set.
     var adminCreating: Bool {
@@ -39,6 +43,13 @@ extension EnvironmentValues {
     var adminDiscards: Int {
         get { self[AdminDiscardsKey.self] }
         set { self[AdminDiscardsKey.self] = newValue }
+    }
+
+    /// The form has a list item removed that the server does not have
+    /// yet. Removing the last item leaves no gap in the keys to tell.
+    var adminRemovalPending: Bool {
+        get { self[AdminRemovalPendingKey.self] }
+        set { self[AdminRemovalPendingKey.self] = newValue }
     }
 }
 
@@ -527,6 +538,13 @@ struct AdminObjectPicker: View {
     private var list: ListSpec? { model.schema?.pickerList(for: viewName) }
     private static let pageSize = 100
 
+    /// Whether the items can be listed here: a list to show, on an
+    /// edition that has them, and the account may read them (#73).
+    private var listable: Bool {
+        guard let view, list != nil else { return false }
+        return model.access?.can(.get, view) ?? true
+    }
+
     private var chosen: Set<String> {
         multiple ? Set(selection.setMembers) : Set([selection.stringValue].compactMap { $0 })
     }
@@ -538,15 +556,20 @@ struct AdminObjectPicker: View {
                     StatusCard(color: .red, title: String(localized: "出错了"), detail: error)
                 }
             }
-            if view == nil || list == nil {
-                // Nothing to list it from (a JMAP principal, say): type the id.
+            if !listable && editable {
+                // Nothing to list it from (a JMAP principal, say, or
+                // objects this account may not read): type the id.
                 Section {
                     TextField("id", text: $typedId)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
-                        .onSubmit { if !typedId.isEmpty { toggle(typedId) } }
+                        .onSubmit { if editable && !typedId.isEmpty { toggle(typedId) } }
                 } footer: {
-                    Text("Keel 还不能列出这类对象，可以直接填它的 id。")
+                    if view != nil && list != nil {
+                        Text("这个账户看不到这类对象的列表，可以直接填它的 id。")
+                    } else {
+                        Text("Keel 还不能列出这类对象，可以直接填它的 id。")
+                    }
                 }
             }
             if nullable && !multiple {
@@ -596,7 +619,7 @@ struct AdminObjectPicker: View {
             if text.isEmpty { Task { await load() } }
         }
         .overlay {
-            if !loaded && view != nil && error == nil { ProgressView() }
+            if !loaded && listable && error == nil { ProgressView() }
         }
         .task {
             if !loaded { await load() }
@@ -631,7 +654,7 @@ struct AdminObjectPicker: View {
     }
 
     private func load(more: Bool = false) async {
-        guard let view, let list else {
+        guard listable, let view, let list else {
             loaded = true
             return
         }
@@ -779,6 +802,7 @@ struct AdminObjectListEditor: View {
     let maxItems: Int?
     @Environment(\.adminSaveNow) private var saveNow
     @Environment(\.adminCreating) private var creating
+    @Environment(\.adminRemovalPending) private var removalPending
 
     /// An item was removed and the server has not numbered the rest
     /// afresh yet (its keys have a gap until the save is read back). Read
@@ -786,7 +810,8 @@ struct AdminObjectListEditor: View {
     /// through a save that fails, and when an unsaved removal is reopened.
     /// The server always sends lists numbered from 0, so a gap is ours.
     /// A new item is sent whole: its lists are renumbered here instead.
-    private var renumbering: Bool { !creating && AdminDraft.willRenumber(value) }
+    /// Removing the last item leaves no gap; the form says so (#73).
+    private var renumbering: Bool { !creating && (AdminDraft.willRenumber(value) || removalPending) }
 
     /// Changes wait while the server numbers the items afresh.
     private var canChange: Bool { editable && !renumbering }

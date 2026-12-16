@@ -217,6 +217,7 @@ struct AdminFormView: View {
         .onDisappear { flush() }
         .environment(\.adminSaveNow, AdminSaveNow { flush() })
         .environment(\.adminDiscards, discards)
+        .environment(\.adminRemovalPending, draft?.removesListItems == true)
         .confirmationDialog("删除后不能恢复。", isPresented: $confirmsDelete, titleVisibility: .visible) {
             Button("删除“\(title)”", role: .destructive) { Task { await delete() } }
         }

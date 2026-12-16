@@ -6666,6 +6666,17 @@
         }
       }
     },
+    "这个账户看不到这类对象的列表，可以直接填它的 id。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This account can’t list these objects. You can enter an ID directly."
+          }
+        }
+      }
+    },
     "这台不是 Stalwart 服务器。Keel 只连接 Stalwart。": {
       "extractionState": "manual",
       "localizations": {
