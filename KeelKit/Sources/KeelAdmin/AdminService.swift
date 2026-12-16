@@ -132,10 +132,13 @@ public struct AdminService: Sendable {
             // A list that changes while it is paged may hand one id out
             // twice; it goes in once (#73).
             for id in page where seen.insert(id).inserted { ids.append(id) }
-            if page.count < pageSize { return ids }
             // Not cut short in silence: an action on the first 100,000 that
-            // says it did them all would be wrong (#73).
-            if position >= Self.maxIds { throw AdminError.tooMany(limit: Self.maxIds) }
+            // says it did them all would be wrong (#73). Exactly the limit
+            // is fine; one more is not.
+            if ids.count > Self.maxIds { throw AdminError.tooMany(limit: Self.maxIds) }
+            if page.count < pageSize { return ids }
+            // A list moving under the pages without end.
+            if position > 2 * Self.maxIds { throw AdminError.tooMany(limit: Self.maxIds) }
         }
     }
 

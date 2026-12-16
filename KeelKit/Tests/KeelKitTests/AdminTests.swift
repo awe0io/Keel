@@ -460,7 +460,8 @@ struct AdminSelfTests {
     /// Not allowed to read accounts: nothing to protect beyond the account.
     @Test func anAccountThatCannotReadAccountsKeepsOnlyItself() async throws {
         let me = try await AdminSelf.load(accountId: "d", using: loading(["forbidden"]))
-        #expect(me == AdminSelf(accountId: "d"))
+        // Its own groups, roles and domain are not known: kept all round.
+        #expect(me == AdminSelf(accountId: "d", unknown: true))
     }
 
     /// The network failing half way does not open the admin with less
@@ -475,7 +476,7 @@ struct AdminSelfTests {
         #expect(
             me.lockedFields("x:Account", id: "c")
                 == ["roles", "permissions", "memberGroupIds", "domainId", "name", "credentials", "memberTenantId"])
-        #expect(me.lockedFields("x:Domain", id: "b") == ["enable", "name"])
+        #expect(me.lockedFields("x:Domain", id: "b") == ["enable", "name", "directoryId"])
         #expect(me.lockedFields("x:Domain", id: "c").isEmpty)
         #expect(me.lockedFields("x:Account", id: "d") == ["roles", "permissions"])
         #expect(me.lockedFields("x:Role", id: "b").contains("enabledPermissions"))
