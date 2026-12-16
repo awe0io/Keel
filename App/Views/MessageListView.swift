@@ -20,6 +20,8 @@ struct MessageListView: View {
     @Environment(\.sheetZoom) private var sheetZoom
 
     @State private var query = ""
+    /// The list's height, for the empty state row.
+    @State private var listHeight: CGFloat = 0
     @State private var results: EmailPage?
     /// The text `results` are for, to fetch more of them.
     @State private var searchedText = ""
@@ -271,13 +273,18 @@ struct MessageListView: View {
             // user). As a row it moves with the pull, like Mail.
             if showsEmptyState {
                 emptyState
-                    .frame(height: 420)
+                    // 420 as tuned on a phone, less where the list is
+                    // shorter (landscape, a split iPad), so it does not
+                    // scroll on its own (#68). Larger text scrolls inside
+                    // it (`inUpperThird`).
+                    .frame(height: listHeight > 0 ? min(420, listHeight * 0.7) : 420)
                     .listRowInsets(EdgeInsets())
                     .listRowSeparator(.hidden)
                     .listRowBackground(Color.clear)
                     .selectionDisabled()
             }
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { listHeight = $0 }
     }
 
     @ToolbarContentBuilder
@@ -301,7 +308,9 @@ struct MessageListView: View {
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
-                    // The bottom bar squeezed it to "更…".
+                    // The bottom bar squeezed it to "更…". Kept from
+                    // growing past what leaves the compose button room.
+                    .dynamicTypeSize(...DynamicTypeSize.xxLarge)
                     .fixedSize()
                 Spacer()
             }
