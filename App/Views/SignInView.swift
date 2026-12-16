@@ -47,7 +47,7 @@ struct SignInView: View {
                 if !answered.isEmpty {
                     answeredCard
                         .padding(.bottom, 28)
-                        .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .top)))
+                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.96, anchor: .top)))
                 }
                 question
                     .id(welcome == nil ? step : nil)
@@ -319,7 +319,7 @@ struct SignInView: View {
                 Image(systemName: "checkmark.circle.fill")
                     .font(.title3)
                     .foregroundStyle(.green)
-                    .transition(.scale(scale: 0.4).combined(with: .opacity))
+                    .transition(reduceMotion ? .opacity : .scale(scale: 0.4).combined(with: .opacity))
                     .accessibilityLabel("格式没问题")
             }
         }
@@ -332,7 +332,7 @@ struct SignInView: View {
         }
         .modifier(Shake(travel: reduceMotion ? 0 : 10, shakes: CGFloat(mistakes)))
         .animation(.linear(duration: 0.42), value: mistakes)
-        .animation(Motion.snappy, value: fieldLooksRight(which))
+        .animation(reduceMotion ? .easeInOut(duration: 0.2) : Motion.snappy, value: fieldLooksRight(which))
     }
 
     private func fieldLooksRight(_ which: Step) -> Bool {

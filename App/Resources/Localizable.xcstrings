@@ -2603,6 +2603,17 @@
         }
       }
     },
+    "已设置。留空就保留原来的。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Set. Leave empty to keep it."
+          }
+        }
+      }
+    },
     "已读": {
       "extractionState": "manual",
       "localizations": {

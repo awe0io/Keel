@@ -53,7 +53,7 @@ struct EnvelopeMark: View {
         .offset(y: mood == .done && !reduceMotion ? -width * 3 : 0)
         .rotationEffect(.degrees(mood == .done && !reduceMotion ? -14 : 0))
         .opacity(mood == .done ? 0 : 1)
-        .animation(mood == .done ? .easeIn(duration: 0.45).delay(0.35) : Motion.gentle, value: mood)
+        .animation(mood == .done ? .easeIn(duration: 0.45).delay(0.35) : reduceMotion ? .easeInOut(duration: 0.2) : Motion.gentle, value: mood)
         .animation(.linear(duration: 0.42), value: mistakes)
         .accessibilityHidden(true)
     }
