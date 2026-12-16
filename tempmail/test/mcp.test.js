@@ -39,3 +39,10 @@ test("a failing tool says why, and rejected credentials go to the transport", as
   const unknown = await handleMessage({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "nope" } });
   assert.equal(unknown.error.code, -32602);
 });
+
+test("null params are taken as none", async () => {
+  const hello = await handleMessage({ jsonrpc: "2.0", id: 1, method: "initialize", params: null });
+  assert.ok(hello.result.protocolVersion);
+  const call = await handleMessage({ jsonrpc: "2.0", id: 2, method: "tools/call", params: null });
+  assert.equal(call.error.code, -32602);
+});

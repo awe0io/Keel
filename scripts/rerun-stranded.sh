@@ -39,7 +39,9 @@ while :; do
     # request has its branch in the fork, maybe under the same name as one
     # here (its "main" is not this repository's main). A merged branch is
     # gone: nothing to build for it any more.
-    if ! tip=$(gh api "repos/$head_repo/git/ref/heads/$branch" --jq .object.sha 2>/dev/null); then
+    # Encoded, slashes kept: a branch named with "#" or "%" is still found.
+    ref=$(python3 -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1], safe="/"))' "$branch")
+    if ! tip=$(gh api "repos/$head_repo/git/ref/heads/$ref" --jq .object.sha 2>/dev/null); then
         echo "branch $branch of $head_repo is gone: leaving run $run"
         exit 0
     fi
@@ -48,15 +50,26 @@ while :; do
     # (docs, CI) would leave the last app change without its release.
     # Not a run that does nothing either: another label on a pull request,
     # or an evening with nothing to release, skips every job but the plan.
-    superseded=
-    for newer in $(gh api -X GET "repos/$repo/actions/workflows/$workflow/runs" -f branch="$branch" -F per_page=20 \
-        --jq ".workflow_runs[] | select(.id > $run) | .id"); do
+    # One still going (in its Plan, say) can't tell yet: waited for (#73).
+    superseded= deciding=
+    while read -r newer newer_status; do
+        [ -n "$newer" ] || continue
+        if [ "$newer_status" != completed ]; then
+            deciding=$newer
+            break
+        fi
         if [ "$(gh api "repos/$repo/actions/runs/$newer/jobs" \
             --jq '[.jobs[] | select(.name != "Plan" and .conclusion != "skipped")] | length')" -gt 0 ]; then
             superseded=$newer
             break
         fi
-    done
+    done < <(gh api -X GET "repos/$repo/actions/workflows/$workflow/runs" -f branch="$branch" -F per_page=20 \
+        --jq ".workflow_runs[] | select(.id > $run) | \"\\(.id) \\(.status)\"")
+    if [ -n "$deciding" ]; then
+        echo "run $deciding on $branch is still going: waiting to see whether it supersedes run $run"
+        sleep 60
+        continue
+    fi
     if [ -n "$superseded" ]; then
         echo "run $superseded supersedes run $run on $branch: leaving it"
         exit 0
@@ -86,13 +99,15 @@ while :; do
     # whatever its branch is called (#73).
     if [ "$event" != pull_request ] && [ "$head_repo" = "$repo" ] && [ "$branch" = "$default" ] && [ "$tip" != "$sha" ]; then
         echo "run $run attempt $attempt: no machine for ${stranded[*]}, and $branch has moved on: running the workflow on $branch's newest commit"
-        since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+        # Told apart by id, not by this machine's clock against GitHub's (#73).
+        before=$(gh api -X GET "repos/$repo/actions/workflows/$workflow/runs" -f branch="$branch" \
+            -f event=workflow_dispatch -F per_page=1 --jq '.workflow_runs[0].id // 0')
         gh workflow run "$workflow" -R "$repo" --ref "$branch"
         new=
         for _ in $(seq 20); do
             sleep 15
             new=$(gh api -X GET "repos/$repo/actions/workflows/$workflow/runs" -f branch="$branch" \
-                -f event=workflow_dispatch -f created=">=$since" -F per_page=1 --jq '.workflow_runs[0].id // empty')
+                -f event=workflow_dispatch -F per_page=1 --jq ".workflow_runs[0] | select(.id > $before) | .id")
             [ -n "$new" ] && break
         done
         if [ -z "$new" ]; then
