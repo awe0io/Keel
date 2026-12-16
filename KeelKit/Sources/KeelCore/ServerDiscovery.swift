@@ -19,6 +19,16 @@ public struct DiscoveredServer: Sendable, Equatable {
         self.isStalwart = isStalwart
         self.oauth = oauth
     }
+
+    /// The host the session (and so a password) is on, when the server
+    /// redirected there from the one typed: the sign-in screen names it
+    /// before a password goes to it (#73).
+    public var redirectedHost: String? {
+        guard let typed = baseURL.host()?.lowercased(), let session = sessionURL.host()?.lowercased(),
+            typed != session
+        else { return nil }
+        return session
+    }
 }
 
 public enum DiscoveryError: Error, Sendable, Equatable, LocalizedError {

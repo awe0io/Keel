@@ -172,7 +172,12 @@ private final class Written: @unchecked Sendable {
 public final class AccountStore: @unchecked Sendable {
     private let fileURL: URL
     private let secrets: SecretStore
-    private let lock = NSLock()
+    /// Guards the list and the credentials together: a sign-out, a new
+    /// sign-in and a token refresh each read and write both, and one landing
+    /// between another's read and write could put back a removed token or
+    /// write over a newer one (#73). Recursive: a refresh checks the list
+    /// while holding it.
+    private let lock = NSRecursiveLock()
 
     public init(directory: URL, secrets: SecretStore = KeychainStore()) {
         fileURL = directory.appending(path: "accounts.json")
@@ -193,16 +198,21 @@ public final class AccountStore: @unchecked Sendable {
     }
 
     public func accounts() -> [AccountConfig] {
-        lock.withLock {
-            guard let data = try? Data(contentsOf: fileURL) else { return [] }
-            return (try? JMAPCoding.decoder.decode([AccountConfig].self, from: data)) ?? []
-        }
+        lock.withLock { (try? list()) ?? [] }
+    }
+
+    /// The list on disk: empty when there is none yet, an error when it is
+    /// there but can't be read, so a save never writes over accounts it
+    /// failed to read.
+    private func list() throws -> [AccountConfig] {
+        guard FileManager.default.fileExists(atPath: fileURL.path) else { return [] }
+        return try JMAPCoding.decoder.decode([AccountConfig].self, from: Data(contentsOf: fileURL))
     }
 
     public func save(_ account: AccountConfig, credential: Credential) throws {
-        try storeCredential(credential, for: account.id)
         try lock.withLock {
-            var all = (try? JMAPCoding.decoder.decode([AccountConfig].self, from: Data(contentsOf: fileURL))) ?? []
+            var all = try list()
+            try storeCredential(credential, for: account.id)
             all.removeAll { $0.id == account.id }
             all.append(account)
             try write(all)
@@ -213,27 +223,31 @@ public final class AccountStore: @unchecked Sendable {
     /// the credential goes even if the list cannot be written (a full disk),
     /// so a failed sign-out never leaves a working password behind.
     public func remove(_ id: UUID) throws {
-        var listError: Error?
-        do {
-            try lock.withLock {
-                var all = (try? JMAPCoding.decoder.decode([AccountConfig].self, from: Data(contentsOf: fileURL))) ?? []
+        try lock.withLock {
+            var listError: Error?
+            do {
+                var all = try list()
                 all.removeAll { $0.id == id }
                 try write(all)
+            } catch {
+                listError = error
             }
-        } catch {
-            listError = error
+            try secrets.delete(id.uuidString)
+            if let listError { throw listError }
         }
-        try secrets.delete(id.uuidString)
-        if let listError { throw listError }
     }
 
     public func credential(for id: UUID) throws -> Credential? {
-        guard let data = try secrets.read(id.uuidString) else { return nil }
-        return try JMAPCoding.decoder.decode(Credential.self, from: data)
+        try lock.withLock {
+            guard let data = try secrets.read(id.uuidString) else { return nil }
+            return try JMAPCoding.decoder.decode(Credential.self, from: data)
+        }
     }
 
     public func storeCredential(_ credential: Credential, for id: UUID) throws {
-        try secrets.write(JMAPCoding.encoder.encode(credential), for: id.uuidString)
+        try lock.withLock {
+            try secrets.write(JMAPCoding.encoder.encode(credential), for: id.uuidString)
+        }
     }
 
     private func write(_ accounts: [AccountConfig]) throws {
@@ -254,19 +268,24 @@ public final class AccountStore: @unchecked Sendable {
             let written = Written(tokens)
             return OAuthAuthenticator(tokens: tokens, clientId: clientId, metadata: snapshot.metadata, client: oauth) {
                 [weak self] fresh in
-                // Signed out meanwhile: the tokens stay off the device.
-                guard let self, self.accounts().contains(where: { $0.id == id }) else { return }
-                try written.replace(with: fresh) { last in
-                    // Only over the grant this authenticator wrote last. Signed
-                    // in again meanwhile (a newer grant, or a password), or
-                    // signed out (nothing there): the keychain keeps it.
-                    // Compared by token: dates lose their fraction of a
-                    // second on the way into the keychain.
-                    guard case .oauth(let stored)? = try self.credential(for: id),
-                        stored.refreshToken == last.refreshToken, stored.accessToken == last.accessToken
-                    else { return false }
-                    try self.storeCredential(.oauth(fresh), for: id)
-                    return true
+                guard let self else { return }
+                // All under the store's lock: a sign-out or sign-in can't
+                // land between the checks and the write.
+                try self.lock.withLock {
+                    // Signed out meanwhile: the tokens stay off the device.
+                    guard self.accounts().contains(where: { $0.id == id }) else { return }
+                    try written.replace(with: fresh) { last in
+                        // Only over the grant this authenticator wrote last. Signed
+                        // in again meanwhile (a newer grant, or a password), or
+                        // signed out (nothing there): the keychain keeps it.
+                        // Compared by token: dates lose their fraction of a
+                        // second on the way into the keychain.
+                        guard case .oauth(let stored)? = try self.credential(for: id),
+                            stored.refreshToken == last.refreshToken, stored.accessToken == last.accessToken
+                        else { return false }
+                        try self.storeCredential(.oauth(fresh), for: id)
+                        return true
+                    }
                 }
             }
         default:

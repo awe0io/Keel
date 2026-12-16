@@ -292,9 +292,16 @@ public struct OAuthClient: Sendable {
         // refresh token in the body to wherever it points.
         let (data, response) = try await transport.data(for: request, followRedirects: false)
         if (300..<400).contains(response.statusCode) { throw OAuthError.invalidResponse }
-        guard let reply = try? JMAPCoding.decoder.decode(JSONValue.self, from: data) else {
-            throw OAuthError.invalidResponse
+        let decoded = try? JMAPCoding.decoder.decode(JSONValue.self, from: data)
+        // A 401 is the client or grant turned down (RFC 6749 §5.2), even
+        // from a proxy that answers without OAuth's JSON: signing in again is
+        // the only way on, not another refresh (#73).
+        if response.statusCode == 401 {
+            throw OAuthError.server(
+                code: decoded?["error"]?.stringValue ?? "invalid_client",
+                description: decoded?["error_description"]?.stringValue)
         }
+        guard let reply = decoded else { throw OAuthError.invalidResponse }
         if response.statusCode != 200 || reply["error"] != nil {
             throw OAuthError.server(
                 code: reply["error"]?.stringValue ?? "http_\(response.statusCode)",

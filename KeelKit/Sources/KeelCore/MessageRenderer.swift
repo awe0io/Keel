@@ -41,6 +41,10 @@ public enum MessageRenderer {
         }
         var fragments: [String] = []
         var images: [(marker: String, cid: String?, html: String)] = []
+        // Where inline images go, found again after the HTML is cleaned. Not
+        // a fixed string: one written into the mail (inside an attribute,
+        // say) would be replaced by markup there and break out of it (#73).
+        let markerToken = UUID().uuidString
         var inlinePartIds = Set<String>()
         for part in parts {
             let type = part.type.lowercased()
@@ -52,7 +56,7 @@ public enum MessageRenderer {
                 if let partId = part.partId { inlinePartIds.insert(partId) }
                 // Placed after the cids are read: one the HTML shows already
                 // is not shown again.
-                let marker = "\u{FFFC}keel-image-\(images.count)\u{FFFC}"
+                let marker = "\u{FFFC}keel-image-\(markerToken)-\(images.count)\u{FFFC}"
                 images.append(
                     (marker, cidKey(part.cid), "<img src=\"\(blobURL(blobId: blobId, type: part.type, name: part.name))\">"))
                 fragments.append(marker)
@@ -209,7 +213,7 @@ public enum MessageRenderer {
     /// One pass, reading the way a browser does (a quote opens a value only
     /// after "=", a value may hold ">", comments and the content of `<style>`
     /// are not markup), in time that grows with the length: event handlers
-    /// go, as do scripts, frames, `<base>` and `<meta http-equiv>`.
+    /// go, as do scripts, frames, `<base>`, `<link>` and `<meta http-equiv>`.
     static func sanitizeOnce(_ html: String) -> String {
         let s = Array(html.unicodeScalars)
         let n = s.count
@@ -273,7 +277,11 @@ public enum MessageRenderer {
                 continue
             }
             if droppedTagOnly.contains(name)
-                || name == "base" || name == "meta" && tag.attributes.contains(where: { $0.name.lowercased() == "http-equiv" })
+                // `<link>`: a stylesheet, prefetch or preconnect reaches out
+                // past the CSP and the blocked remote images, and tells the
+                // sender the mail was opened (#73).
+                || name == "base" || name == "link"
+                || name == "meta" && tag.attributes.contains(where: { $0.name.lowercased() == "http-equiv" })
             {
                 i = tag.end
                 continue

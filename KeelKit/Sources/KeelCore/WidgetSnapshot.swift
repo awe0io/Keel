@@ -97,6 +97,13 @@ public struct WidgetStore: Sendable {
         #else
             try data.write(to: fileURL, options: [.atomic])
         #endif
+        // Addresses, senders and subjects: kept out of iCloud and computer
+        // backups like the mail cache (#73). Set after each write, since an
+        // atomic write puts a new file in place.
+        var url = fileURL
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? url.setResourceValues(values)
     }
 }
 

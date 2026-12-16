@@ -47,6 +47,7 @@ docker run -d --name keel-tempmail -p 127.0.0.1:8787:8787 \
 | `HOST`、`PORT` | 监听地址，默认 `127.0.0.1:8787`（Docker 镜像里是 `0.0.0.0`） |
 | `KEEL_USER`、`KEEL_PASSWORD` | 账号和应用密码。stdio 模式必填；HTTP 模式只在配了 `KEEL_API_TOKEN` 时用 |
 | `KEEL_API_TOKEN` | 可选。设了以后，`Authorization: Bearer <这个值>` 就代表上面那个账号，调用方拿不到真正的密码。至少 24 个字符，例如 `openssl rand -hex 24` |
+| `KEEL_ALLOWED_ORIGINS` | 可选。允许从浏览器网页调用的来源，逗号分隔，例如 `https://app.example.com`。不设时带 `Origin` 头的请求（网页发的）一律 403，脚本和智能体不带这个头，不受影响 |
 
 ## 鉴权
 

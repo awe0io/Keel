@@ -56,6 +56,17 @@
         }
       }
     },
+    "%@ 把登录转到了 %@，密码会发到那里。确认是你的服务器再继续。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ sent the sign-in on to %2$@, and your password goes there. Continue only if it's your server."
+          }
+        }
+      }
+    },
     "%@ 的 DNS 记录": {
       "extractionState": "manual",
       "localizations": {

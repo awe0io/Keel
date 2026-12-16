@@ -223,6 +223,29 @@ struct MessageRendererTests {
         }
     }
 
+    /// `<link>` reaches out past the CSP (prefetch, preconnect, a remote
+    /// stylesheet), so it goes with the rest (#73).
+    @Test func dropsLinks() {
+        let clean = MessageRenderer.sanitize(
+            #"<link rel="dns-prefetch" href="//t.example"><LINK rel=preconnect href=https://t.example><p>a</p>"#)
+        #expect(!clean.lowercased().contains("<link"))
+        #expect(clean.contains("<p>a</p>"))
+    }
+
+    /// The place an inline image goes can't be written into the mail: one
+    /// in an attribute would get the image's markup and break out of it.
+    @Test func inlineImageMarkersCantBeForged() {
+        var email = Email(id: "e", threadId: "t", mailboxIds: [:], receivedAt: Date())
+        email.htmlBody = [
+            EmailBodyPart(partId: "1", type: "text/html"),
+            EmailBodyPart(partId: "2", blobId: "B1", type: "image/png"),
+        ]
+        email.bodyValues = ["1": EmailBodyValue(value: "<p title=\"\u{FFFC}keel-image-0\u{FFFC}\">hi</p>")]
+        let html = MessageRenderer.render(email, allowRemoteContent: false).html
+        #expect(!html.contains("title=\"<img"))
+        #expect(html.contains("keel-blob://blob/B1"))
+    }
+
     @Test func replacesACidWithoutQuotesOrInAStyle() {
         var email = Email(id: "e", threadId: "t", mailboxIds: [:], receivedAt: Date())
         email.htmlBody = [EmailBodyPart(partId: "1", type: "text/html")]
@@ -814,6 +837,20 @@ extension OAuthTests {
             clientId: "swc1.x", metadata: metadata, client: OAuthClient(transport: transport)
         ) { _ in }
         // Not a connection problem to retry: the app has to ask for sign-in.
+        await #expect(throws: JMAPError.unauthorized) {
+            try await authenticator.authorizationHeader()
+        }
+    }
+
+    /// A bare 401 from the token endpoint (a proxy, or a server that leaves
+    /// out OAuth's JSON) is a dead grant too, not something to retry (#73).
+    @Test func aBare401FromTheTokenEndpointMeansSigningInAgain() async throws {
+        let metadata = try JSONDecoder().decode(OAuthMetadata.self, from: Fixture.data("oauth_metadata.json"))
+        let transport = MockTransport { _ in (401, Data("Unauthorized".utf8)) }
+        let authenticator = OAuthAuthenticator(
+            tokens: OAuthTokens(accessToken: "a1", refreshToken: "r1", expiresAt: Date().addingTimeInterval(10)),
+            clientId: "swc1.x", metadata: metadata, client: OAuthClient(transport: transport)
+        ) { _ in }
         await #expect(throws: JMAPError.unauthorized) {
             try await authenticator.authorizationHeader()
         }
