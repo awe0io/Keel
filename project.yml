@@ -127,6 +127,22 @@ targets:
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
+  # The app's own state layer (AccountModel and the like), which
+  # `swift test` on KeelKit cannot reach (#38). Hosted in the app.
+  KeelTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: KeelTests
+    dependencies:
+      - target: Keel
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: one.darker.keel.tests
+        GENERATE_INFOPLIST_FILE: YES
+        # Its strings are not the app's: kept out of check-strings.py.
+        SWIFT_EMIT_LOC_STRINGS: NO
+        CODE_SIGN_STYLE: Automatic
   KeelUITests:
     type: bundle.ui-testing
     platform: iOS
@@ -138,6 +154,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: one.darker.keel.uitests
         GENERATE_INFOPLIST_FILE: YES
+        SWIFT_EMIT_LOC_STRINGS: NO
         TEST_TARGET_NAME: Keel
         CODE_SIGN_STYLE: Automatic
 schemes:
@@ -145,8 +162,10 @@ schemes:
     build:
       targets:
         Keel: all
+        KeelTests: [test]
         KeelUITests: [test]
     test:
       config: Debug
       targets:
+        - KeelTests
         - KeelUITests

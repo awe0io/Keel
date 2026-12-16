@@ -141,7 +141,7 @@ final class AccountModel {
     /// the send. Saved alongside, the copy would share the message's
     /// Message-ID, and a retry that finds an older version in Sent takes
     /// such copies for earlier tries and drops them, changes and all (#38).
-    private var sendingDrafts: Set<UUID> = []
+    private var sendingDrafts: [UUID: Int] = [:]
     private var announceAgain = false
     /// A push said emails changed; the next refresh reloads the lists too.
     private var listsChanged = false
@@ -1251,29 +1251,36 @@ final class AccountModel {
     func send(
         _ message: OutgoingMessage, replacingDraft draftId: String?, pending pendingId: UUID?, mayHaveSent: Bool
     ) async throws -> MailService.SendOutcome {
-        guard let service else { throw NotConnected() }
+        guard service != nil else { throw NotConnected() }
         sending += 1
         defer {
             sending -= 1
             closeRetiredClientsIfIdle()
         }
         if let pendingId {
-            sendingDrafts.insert(pendingId)
+            // Counted: two windows can send the same device copy.
+            sendingDrafts[pendingId, default: 0] += 1
+        }
+        defer {
+            if let pendingId {
+                let left = (sendingDrafts[pendingId] ?? 1) - 1
+                sendingDrafts[pendingId] = left > 0 ? left : nil
+                // Not sent and not settled: the device copy goes up as usual.
+                if left <= 0, !isClosed, pendingDrafts.contains(where: { $0.id == pendingId }) {
+                    Task { await flushDrafts(announce: false) }
+                }
+            }
+        }
+        if let pendingId {
             // Its device copy on its way to Drafts: wait for it to land,
             // so the send replaces that copy instead of racing it (#38).
             while uploadingDraft == pendingId {
                 await withCheckedContinuation { uploadWaiters.append($0) }
             }
         }
-        defer {
-            if let pendingId {
-                sendingDrafts.remove(pendingId)
-                // Not sent and not settled: the device copy goes up as usual.
-                if pendingDrafts.contains(where: { $0.id == pendingId }) {
-                    Task { await flushDrafts(announce: false) }
-                }
-            }
-        }
+        // Signed out or signed in again while it waited: not with the old
+        // client.
+        guard !isClosed, let service else { throw NotConnected() }
         let replaced = serverDraftId(draftId, pending: pendingId)
         let outcome: MailService.SendOutcome
         do {
@@ -1365,7 +1372,7 @@ final class AccountModel {
             announceAgain = false
             for draft in pendingDrafts {
                 // Its message is being sent: the send settles it (#38).
-                if sendingDrafts.contains(draft.id) { continue }
+                if sendingDrafts[draft.id] != nil { continue }
                 uploadingDraft = draft.id
                 defer {
                     uploadingDraft = nil
