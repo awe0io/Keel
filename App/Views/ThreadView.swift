@@ -14,6 +14,8 @@ struct ThreadView: View {
     @State private var emails: [Email] = []
     @State private var expanded: Set<String> = []
     @State private var error: String?
+    /// The latest reload: an older one that answers later is dropped.
+    @State private var reloads = 0
 
     private var role: String? { account.mailbox(id: mailboxId)?.role }
     private var latest: Email? { emails.last }
@@ -73,7 +75,9 @@ struct ThreadView: View {
         // open: read again, keeping what is folded and unfolded (#73).
         .onChange(of: account.mailChanges) {
             guard !emails.isEmpty else { return }
-            Task { await reload() }
+            reloads += 1
+            let generation = reloads
+            Task { await reload(generation) }
         }
         .toolbar { toolbar }
     }
@@ -93,8 +97,10 @@ struct ThreadView: View {
     /// The conversation again after a change on the server. New messages
     /// open (they are what changed); the rest stay as the user left them.
     /// Gone altogether: left as it is, the list takes the row away.
-    private func reload() async {
-        guard let thread = try? await account.thread(email.threadId), !thread.isEmpty else { return }
+    private func reload(_ generation: Int) async {
+        guard let thread = try? await account.thread(email.threadId), !thread.isEmpty,
+            generation == reloads
+        else { return }
         let next = shown(thread)
         guard next != emails else { return }
         let known = Set(emails.map(\.id))
