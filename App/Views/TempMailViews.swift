@@ -256,9 +256,12 @@ final class TempMailStore {
                 // clear them all, then try once more. Their mail goes to the
                 // trash first, as in `load`: once an address is gone nothing
                 // finds its mail in the hidden folder again.
-                let expired = try await service.maskedEmails().filter { TempMail.isOurs($0) && $0.isExpired(at: Date()) }
+                let now = Date()
+                let expired = try await service.maskedEmails().filter { TempMail.isOurs($0) && $0.isExpired(at: now) }
                 try await trashMail(of: expired)
-                _ = try await service.clearExpiredTemporaryAddresses()
+                // The same list as the mail just cleared: one that expired
+                // in between keeps its mail until the next look.
+                _ = try await service.clearExpiredTemporaryAddresses(among: expired, before: now)
                 await load()
                 new = try await create()
             }
@@ -306,11 +309,15 @@ final class TempMailStore {
         }
     }
 
-    /// All the mail sent to these addresses, to the trash.
+    /// All the mail sent to these addresses, to the trash. Not a mail
+    /// also sent to an address still in use: it stays there (#73).
     private func trashMail(of addresses: [MaskedEmail]) async throws {
         let since = addresses.map { $0.createdAt ?? ($0.expiresAt ?? Date()).addingTimeInterval(-86_400) }.min()
         guard let since else { return }
+        let going = Set(addresses.map(\.id))
+        let staying = (self.addresses ?? []).filter { !going.contains($0.id) && !$0.isExpired() }.map(\.email)
         let theirs = try await account.emails(to: addresses.map(\.email), since: since, scanning: .max)
+            .filter { email in !staying.contains { TempMail.isAddressed(email, to: $0) } }
         try await account.trashMail(theirs)
     }
 

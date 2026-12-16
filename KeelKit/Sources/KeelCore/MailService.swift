@@ -175,8 +175,10 @@ public enum MailError: Error, Sendable, Equatable, LocalizedError {
     case noIdentity
     case rejected(SetError)
     /// The message was saved but not sent. `draftId` is the version now in
-    /// Drafts, for the composer to replace on the next try.
-    case notSubmitted(reason: String, draftId: String?)
+    /// Drafts, for the composer to replace on the next try. `unconfirmed`:
+    /// the server's answer to the submission didn't come back readable, so
+    /// it may have been sent after all.
+    case notSubmitted(reason: String, draftId: String?, unconfirmed: Bool = false)
     /// A file bigger than the server takes in one upload, in bytes.
     case tooLarge(limit: Int)
 
@@ -186,7 +188,7 @@ public enum MailError: Error, Sendable, Equatable, LocalizedError {
         case .missingMailbox(let role): return String(localized: "服务器上没有“\(MailboxTree.roleName(role) ?? role)”邮箱")
         case .noIdentity: return String(localized: "没有可以用来发信的地址，请在 Stalwart 里给账号加一个邮箱地址")
         case .rejected(let error): return error.description ?? String(localized: "服务器拒绝了这个操作（\(error.type)）")
-        case .notSubmitted(let reason, _): return reason
+        case .notSubmitted(let reason, _, _): return reason
         case .tooLarge(let limit):
             return String(localized: "文件太大，服务器一次最多收 \(ByteCountFormatter.string(fromByteCount: Int64(limit), countStyle: .file))")
         }
@@ -690,6 +692,7 @@ public actor MailService {
     /// request reached the server, but the answer did not come back.
     public static func mayHaveSent(after error: Error) -> Bool {
         switch error {
+        case MailError.notSubmitted(_, _, true): return true
         case is MailError: return false
         case let error as JMAPError:
             switch error {
@@ -722,8 +725,11 @@ public actor MailService {
             if let sentId = copies.sent {
                 // Compared before anything is dropped: if the changes did not
                 // go out, the draft that holds them stays.
+                // Not readable to compare: taken as changed, so the drafts
+                // stay rather than go with changes that may not have gone
+                // out (#73).
                 let asWritten =
-                    try await email(sentId, completeBodies: true).map { Self.isSame(message, as: $0) } ?? true
+                    try await email(sentId, completeBodies: true).map { Self.isSame(message, as: $0) } ?? false
                 let older = copies.drafts.filter { $0 != draftId }
                 let replaced = asWritten ? [draftId].compactMap { $0 } + older : older
                 try? await tidyUp(after: message, destroying: replaced)
@@ -774,7 +780,9 @@ public actor MailService {
                     reason: error.description ?? String(localized: "服务器没有发出这封邮件（\(error.type)）"), draftId: draft)
             }
         } catch {
-            failure = .notSubmitted(reason: error.localizedDescription, draftId: draft)
+            // The submission's answer is missing or unreadable: it may well
+            // have gone out, so the next try looks before sending (#73).
+            failure = .notSubmitted(reason: error.localizedDescription, draftId: draft, unconfirmed: true)
         }
 
         // Tidy up only now that the new version exists: drop the draft it
@@ -853,31 +861,57 @@ public actor MailService {
         _ = try await client.send(followUp)
     }
 
-    /// Where an earlier try of a message ended up: in Sent, or left in
-    /// Drafts. Matched by Message-ID among the newest of both, read as
-    /// they are (the server's search index can lag behind).
+    /// Copies of a message by Message-ID: one that went out (in Sent, or
+    /// moved on to the archive by the user or a rule), and the ones left in
+    /// Drafts. Paged through, newest first, so a busy Sent folder doesn't
+    /// hide it past the first page (#73). Sent and Drafts are looked through
+    /// apart from the archive, so a busy archive doesn't use up the pages.
+    /// Not a header search: the search index lags behind a message sent a
+    /// moment ago.
     func copies(of messageId: String, sent: String, drafts: String) async throws -> (sent: String?, drafts: [String]) {
-        var builder = RequestBuilder()
-        let query = builder.call(
-            "Email/query",
-            [
-                "accountId": .string(accountId),
-                "filter": [
-                    "operator": "OR",
-                    "conditions": [["inMailbox": .string(sent)], ["inMailbox": .string(drafts)]],
-                ],
-                "sort": [["property": "receivedAt", "isAscending": false]],
-                "limit": 50,
-            ],
-            as: QueryResponse.self)
-        let get = builder.call(
-            "Email/get",
-            Args.get(accountId: accountId, idsFrom: query.reference("/ids"), properties: ["id", "mailboxIds", "messageId"]),
-            as: GetResponse<Email>.self)
-        let found = try await client.send(builder).get(get).list.filter {
-            $0.messageId?.contains(messageId) == true
+        var groups = [[sent, drafts]]
+        if let archive = mailbox(role: .archive)?.id, archive != sent, archive != drafts { groups.append([archive]) }
+        // Within the server's Email/get limit: the ids go to one call.
+        let pageSize = max(1, min(100, await limits().maxObjectsInGet))
+        var sentCopy: String?
+        var draftCopies: [String] = []
+        for places in groups where sentCopy == nil {
+            let filter: JSONValue = places.count == 1
+                ? ["inMailbox": .string(places[0])]
+                : ["operator": "OR", "conditions": .array(places.map { ["inMailbox": .string($0)] })]
+            for page in 0..<10 {
+                var builder = RequestBuilder()
+                let query = builder.call(
+                    "Email/query",
+                    [
+                        "accountId": .string(accountId),
+                        "filter": filter,
+                        "sort": [["property": "receivedAt", "isAscending": false]],
+                        "position": .int(page * pageSize),
+                        "limit": .int(pageSize),
+                    ],
+                    as: QueryResponse.self)
+                let get = builder.call(
+                    "Email/get",
+                    Args.get(
+                        accountId: accountId, idsFrom: query.reference("/ids"),
+                        properties: ["id", "mailboxIds", "messageId", "keywords"]),
+                    as: GetResponse<Email>.self)
+                let response = try await client.send(builder)
+                let ids = try response.get(query).ids
+                let found = try response.get(get).list.filter { $0.messageId?.contains(messageId) == true }
+                for email in found {
+                    if email.isIn(drafts) {
+                        if !draftCopies.contains(email.id) { draftCopies.append(email.id) }
+                    } else if sentCopy == nil, email.keywords[Keyword.draft] != true {
+                        // A draft moved to the archive was never sent.
+                        sentCopy = email.id
+                    }
+                }
+                if sentCopy != nil || ids.count < pageSize { break }
+            }
         }
-        return (found.first { $0.isIn(sent) }?.id, found.filter { !$0.isIn(sent) && $0.isIn(drafts) }.map(\.id))
+        return (sentCopy, draftCopies)
     }
 
     private func identityId(for message: OutgoingMessage) async throws -> String? {

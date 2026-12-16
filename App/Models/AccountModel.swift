@@ -663,6 +663,10 @@ final class AccountModel {
     func emails(to addresses: [String], since date: Date, scanning: Int = 500) async throws -> [Email] {
         guard let service, !needsSignIn else { throw NotConnected() }
         let trash = mailbox(role: .trash)?.id
+        // Only mail that came in: not a draft or the sent copy of a message
+        // written to the address (a reply from it), which clearing it away
+        // must not take with it (#73).
+        let outgoing = [mailbox(role: .drafts)?.id, mailbox(role: .sent)?.id].compactMap { $0 }
         var found: [Email] = []
         var position = 0
         let pageSize = 100
@@ -674,6 +678,7 @@ final class AccountModel {
                 found += page.filter { email in
                     addresses.contains { TempMail.isAddressed(email, to: $0) }
                         && !(trash.map { email.isIn($0) } ?? false)
+                        && !outgoing.contains(where: email.isIn) && email.keywords["$draft"] != true
                 }
                 if page.count < pageSize { break }
                 position += pageSize
@@ -1205,11 +1210,11 @@ final class AccountModel {
         let outcome: MailService.SendOutcome
         do {
             outcome = try await service.send(message, replacingDraft: replaced, mayHaveSent: mayHaveSent)
-        } catch MailError.notSubmitted(let reason, let saved?) {
+        } catch MailError.notSubmitted(let reason, let saved?, let unconfirmed) {
             // Saved to Drafts but not sent: that copy is the one to replace
             // from now on.
             settleDeviceCopy(pendingId, replaced: replaced, now: saved)
-            throw MailError.notSubmitted(reason: reason, draftId: saved)
+            throw MailError.notSubmitted(reason: reason, draftId: saved, unconfirmed: unconfirmed)
         }
         // An earlier version went out, not this one: the composer says so,
         // and the copies holding the changes stay until it is sent or saved.

@@ -1131,6 +1131,10 @@ struct MailServiceTests {
         #expect(!MailService.mayHaveSent(after: JMAPError.http(status: 400, problem: nil)))
         #expect(!MailService.mayHaveSent(after: JMAPError.unauthorized))
         #expect(!MailService.mayHaveSent(after: MailError.noIdentity))
+        // Refused by the server: not sent. No readable answer to the
+        // submission: maybe sent, so the next try looks first (#73).
+        #expect(!MailService.mayHaveSent(after: MailError.notSubmitted(reason: "x", draftId: "d")))
+        #expect(MailService.mayHaveSent(after: MailError.notSubmitted(reason: "x", draftId: "d", unconfirmed: true)))
     }
 
     @Test func failedSubmissionKeepsTheDraftAndLeavesTheOriginalAlone() async throws {

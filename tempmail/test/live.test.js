@@ -89,6 +89,25 @@ async function deliver(to, subject, text, html) {
   return imported.answers[0].created.m.id;
 }
 
+/** Puts a plain mail straight into a mailbox (by role), with keywords. */
+async function place(role, to, subject, keywords = {}) {
+  const { accountId, answers } = await jmap([["Mailbox/get", { ids: null, properties: ["role"] }]]);
+  const box = answers[0].list.find((b) => b.role === role).id;
+  const raw = [
+    `From: ${user}`, `To: ${to}`, `Subject: ${subject}`, `Date: ${new Date().toUTCString()}`,
+    `Message-ID: <${Math.random().toString(16).slice(2)}@keel.test>`, "MIME-Version: 1.0",
+    "Content-Type: text/plain; charset=utf-8", "", "Written here",
+  ].join("\r\n");
+  const upload = await fetch(`${url}/jmap/upload/${accountId}/`, {
+    method: "POST",
+    headers: { Authorization: auth, "Content-Type": "message/rfc822" },
+    body: raw,
+  });
+  const { blobId } = await upload.json();
+  const imported = await jmap([["Email/import", { emails: { m: { blobId, mailboxIds: { [box]: true }, keywords } } }]]);
+  return imported.answers[0].created.m.id;
+}
+
 async function mailboxesOf(id) {
   const { answers } = await jmap([
     ["Email/get", { ids: [id], properties: ["mailboxIds"] }],
@@ -150,6 +169,33 @@ test("REST: make an address, get the code, read the mail, discard it", { skip },
   assert.deepEqual(await mailboxesOf(mailId), ["trash"]);
   assert.deepEqual(await mailboxesOf(htmlId), ["trash"]);
   assert.equal((await api("GET", `/v1/addresses/${address.id}`)).status, 404);
+});
+
+test("REST: discarding an address leaves drafts, sent mail and mail another address still has", { skip }, async () => {
+  const one = (await api("POST", "/v1/addresses", { body: { minutes: 10 } })).body;
+  const two = (await api("POST", "/v1/addresses", { body: { minutes: 10 } })).body;
+  const shared = await deliver(`${one.email}, ${two.email}`, "To both", "Sent to both addresses");
+  const own = await deliver(one.email, "To one", "Only the first");
+  const draft = await place("drafts", one.email, "A draft to it", { $draft: true, $seen: true });
+  const sent = await place("sent", one.email, "A reply to it", { $seen: true });
+
+  // Drafts and sent copies are not the address's mail.
+  const listed = await api("GET", `/v1/addresses/${one.id}/messages`);
+  const ids = listed.body.messages.map((m) => m.id);
+  assert.ok(ids.includes(shared) && ids.includes(own), JSON.stringify(ids));
+  assert.ok(!ids.includes(draft) && !ids.includes(sent), JSON.stringify(ids));
+
+  assert.equal((await api("DELETE", `/v1/addresses/${one.id}`)).status, 200);
+  assert.deepEqual(await mailboxesOf(own), ["trash"]);
+  // The second address still has it.
+  assert.deepEqual(await mailboxesOf(shared), ["临时邮箱"]);
+  assert.deepEqual(await mailboxesOf(draft), ["drafts"]);
+  assert.deepEqual(await mailboxesOf(sent), ["sent"]);
+
+  // Once the second goes too, so does their mail.
+  assert.equal((await api("DELETE", `/v1/addresses/${two.id}`)).status, 200);
+  assert.deepEqual(await mailboxesOf(shared), ["trash"]);
+  await jmap([["Email/set", { destroy: [draft, sent] }]]);
 });
 
 test("REST: bad input and missing credentials", { skip }, async () => {
