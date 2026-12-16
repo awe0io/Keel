@@ -260,14 +260,16 @@ jobs:
               echo "$tag is already published; its files stay as they are"
               exit 0
             fi
-          else
-            gh release create "$tag" \
-              --repo "$GITHUB_REPOSITORY" \
-              --target "$GITHUB_SHA" \
-              --title "Keel $VERSION" \
-              --generate-notes \
-              --draft
+            # Left by a run that stopped halfway, made for an older commit:
+            # made again, so the tag and notes are this build's.
+            gh release delete "$tag" --repo "$GITHUB_REPOSITORY" --yes
           fi
+          gh release create "$tag" \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "Keel $VERSION" \
+            --generate-notes \
+            --draft
           gh release upload "$tag" release/* --clobber --repo "$GITHUB_REPOSITORY"
           gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --latest
 
