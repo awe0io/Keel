@@ -10,10 +10,10 @@ public enum MailFilter: String, CaseIterable, Sendable, Equatable {
 
     public var title: String {
         switch self {
-        case .all: "全部"
-        case .unread: "未读"
-        case .flagged: "旗标"
-        case .attachments: "附件"
+        case .all: String(localized: "全部")
+        case .unread: String(localized: "未读")
+        case .flagged: String(localized: "旗标")
+        case .attachments: String(localized: "附件")
         }
     }
 
@@ -182,13 +182,13 @@ public enum MailError: Error, Sendable, Equatable, LocalizedError {
 
     public var errorDescription: String? {
         switch self {
-        case .noMailAccount: return "这个账号没有邮箱"
-        case .missingMailbox(let role): return "服务器上没有“\(MailboxTree.roleName(role) ?? role)”邮箱"
-        case .noIdentity: return "没有可以用来发信的地址，请在 Stalwart 里给账号加一个邮箱地址"
-        case .rejected(let error): return error.description ?? "服务器拒绝了这个操作（\(error.type)）"
+        case .noMailAccount: return String(localized: "这个账号没有邮箱")
+        case .missingMailbox(let role): return String(localized: "服务器上没有“\(MailboxTree.roleName(role) ?? role)”邮箱")
+        case .noIdentity: return String(localized: "没有可以用来发信的地址，请在 Stalwart 里给账号加一个邮箱地址")
+        case .rejected(let error): return error.description ?? String(localized: "服务器拒绝了这个操作（\(error.type)）")
         case .notSubmitted(let reason, _): return reason
         case .tooLarge(let limit):
-            return "文件太大，服务器一次最多收 \(ByteCountFormatter.string(fromByteCount: Int64(limit), countStyle: .file))"
+            return String(localized: "文件太大，服务器一次最多收 \(ByteCountFormatter.string(fromByteCount: Int64(limit), countStyle: .file))")
         }
     }
 }
@@ -771,7 +771,7 @@ public actor MailService {
             let submitted = try response.get(submit)
             if let error = submitted.notCreated?["send"] {
                 failure = .notSubmitted(
-                    reason: error.description ?? "服务器没有发出这封邮件（\(error.type)）", draftId: draft)
+                    reason: error.description ?? String(localized: "服务器没有发出这封邮件（\(error.type)）"), draftId: draft)
             }
         } catch {
             failure = .notSubmitted(reason: error.localizedDescription, draftId: draft)

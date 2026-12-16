@@ -47,7 +47,7 @@ struct DeliveryTestView: View {
                 Button {
                     isRunning ? stop() : start()
                 } label: {
-                    Text(isRunning ? "停止" : "开始测试").submitLabel()
+                    Text(isRunning ? String(localized: "停止") : String(localized: "开始测试")).submitLabel()
                 }
                 .prominentGlassButton()
                 .disabled(!isRunning && !canStart)
@@ -61,7 +61,7 @@ struct DeliveryTestView: View {
                 }
             }
             ForEach(report.groups.filter { !$0.steps.isEmpty }) { group in
-                Section(group.hostname.map { "投递到 \($0)" } ?? "查找") {
+                Section(group.hostname.map { String(localized: "投递到 \($0)") } ?? String(localized: "查找")) {
                     ForEach(group.steps) { step in
                         DeliveryStepRow(step: step)
                     }
@@ -85,7 +85,7 @@ struct DeliveryTestView: View {
             if phase == .background && isRunning {
                 task?.cancel()
                 report.halt()
-                status = .interrupted("Keel 切到了后台，测试停了。回来后可以再测一次。")
+                status = .interrupted(String(localized: "Keel 切到了后台，测试停了。回来后可以再测一次。"))
             }
         }
     }
@@ -100,7 +100,7 @@ struct DeliveryTestView: View {
                 ProgressView()
                 VStack(alignment: .leading, spacing: 2) {
                     Text("正在测试 \(tested)").font(.subheadline.weight(.semibold)).foregroundStyle(.blue)
-                    Text(report.current.map { DeliveryStepRow.title($0.kind) } ?? "正在连接服务器…")
+                    Text(report.current.map { DeliveryStepRow.title($0.kind) } ?? String(localized: "正在连接服务器…"))
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
@@ -110,20 +110,20 @@ struct DeliveryTestView: View {
         case .finished:
             if let host = report.deliveredTo(address: testsAddress) {
                 StatusCard(
-                    color: .green, title: testsAddress ? "对方收这个地址" : "可以投递",
-                    detail: "经由 \(host)")
+                    color: .green, title: testsAddress ? String(localized: "对方收这个地址") : String(localized: "可以投递"),
+                    detail: String(localized: "经由 \(host)"))
             } else if let step = report.failure(address: testsAddress) {
                 StatusCard(
-                    color: .red, title: step.kind == "rcptTo" ? "对方不收这个地址" : "投递不了",
-                    detail: [DeliveryStepRow.title(step.kind), step.detail].compactMap { $0 }.joined(separator: "：")
+                    color: .red, title: step.kind == "rcptTo" ? String(localized: "对方不收这个地址") : String(localized: "投递不了"),
+                    detail: [DeliveryStepRow.title(step.kind), step.detail].compactMap { $0 }.joined(separator: String(localized: "："))
                 )
             } else {
-                StatusCard(color: .red, title: "投递不了", detail: "没有一台收信服务器走完全程。")
+                StatusCard(color: .red, title: String(localized: "投递不了"), detail: String(localized: "没有一台收信服务器走完全程。"))
             }
         case .stopped:
-            StatusCard(color: .blue, title: "已停止", detail: "上面是停止前做完的步骤。")
+            StatusCard(color: .blue, title: String(localized: "已停止"), detail: String(localized: "上面是停止前做完的步骤。"))
         case .interrupted(let why):
-            StatusCard(color: .red, title: "测试中断", detail: why)
+            StatusCard(color: .red, title: String(localized: "测试中断"), detail: why)
         case .refused(let title, let detail):
             StatusCard(color: .red, title: title, detail: detail)
         }
@@ -148,10 +148,10 @@ struct DeliveryTestView: View {
                     status = .finished
                     let delivered = report.deliveredTo(address: testsAddress) != nil
                     if delivered { Feedback.success() } else { Feedback.warning() }
-                    AccessibilityNotification.Announcement(delivered ? "测试完成，可以投递" : "测试完成，投递不了").post()
+                    AccessibilityNotification.Announcement(delivered ? String(localized: "测试完成，可以投递") : String(localized: "测试完成，投递不了")).post()
                 } else {
                     report.halt()
-                    status = .interrupted("服务器没说完就断开了，可以再测一次。")
+                    status = .interrupted(String(localized: "服务器没说完就断开了，可以再测一次。"))
                 }
             } catch {
                 guard !Task.isCancelled else { return }
@@ -171,11 +171,11 @@ struct DeliveryTestView: View {
     static func status(for error: Error) -> Status {
         switch error {
         case JMAPError.http(403, _), JMAPError.unauthorized:
-            return .refused(title: "这个账号不能做投递测试", detail: "要有“投递测试”权限。")
+            return .refused(title: String(localized: "这个账号不能做投递测试"), detail: String(localized: "要有“投递测试”权限。"))
         case JMAPError.http(404, _):
-            return .refused(title: "服务器没有开放投递测试", detail: "可能是版本太旧，或者反向代理没放行 /api/live/。")
+            return .refused(title: String(localized: "服务器没有开放投递测试"), detail: String(localized: "可能是版本太旧，或者反向代理没放行 /api/live/。"))
         case JMAPError.http(400, let problem):
-            return .refused(title: "服务器不接受这个目标", detail: problem?.detail)
+            return .refused(title: String(localized: "服务器不接受这个目标"), detail: problem?.detail)
         default:
             return .interrupted(error.localizedDescription)
         }
@@ -183,20 +183,20 @@ struct DeliveryTestView: View {
 
     /// The result as text, to send to whoever runs the other server.
     private var reportText: String {
-        var lines = ["投递测试：\(tested)", startedAt.formatted(date: .abbreviated, time: .standard)]
+        var lines = [String(localized: "投递测试：\(tested)"), startedAt.formatted(date: .abbreviated, time: .standard)]
         if let host = report.deliveredTo(address: testsAddress) {
-            lines.append("结果：可以投递，经由 \(host)")
+            lines.append(String(localized: "结果：可以投递，经由 \(host)"))
         } else if let step = report.failure(address: testsAddress) {
-            lines.append("结果：投递不了（\(DeliveryStepRow.title(step.kind))：\(step.detail ?? "")）")
+            lines.append(String(localized: "结果：投递不了（\(DeliveryStepRow.title(step.kind))：\(step.detail ?? "")）"))
         }
         for group in report.groups where !group.steps.isEmpty {
             lines.append("")
-            lines.append(group.hostname.map { "投递到 \($0)" } ?? "查找")
+            lines.append(group.hostname.map { String(localized: "投递到 \($0)") } ?? String(localized: "查找"))
             for step in group.steps {
                 var line = "\(DeliveryStepRow.mark(step.state)) \(DeliveryStepRow.title(step.kind))"
-                if let elapsed = step.elapsed { line += "（\(DeliveryStepRow.duration(elapsed))）" }
+                if let elapsed = step.elapsed { line += String(localized: "（\(DeliveryStepRow.duration(elapsed))）") }
                 if let detail = step.detail, !detail.isEmpty {
-                    line += "：" + detail.replacingOccurrences(of: "\n", with: "，")
+                    line += String(localized: "：") + detail.replacingOccurrences(of: "\n", with: String(localized: "，"))
                 }
                 lines.append(line)
             }
@@ -252,20 +252,20 @@ struct DeliveryStepRow: View {
 
     static func title(_ kind: String) -> String {
         switch kind {
-        case "mxLookup": return "查找收信服务器（MX）"
-        case "mtaStsFetch": return "读取加密策略（MTA-STS）"
-        case "tlsRptLookup": return "查找加密报告地址（TLS-RPT）"
-        case "mtaStsVerify": return "符合加密策略（MTA-STS）"
-        case "ipLookup": return "解析 IP 地址"
-        case "tlsaLookup": return "查找证书记录（DANE）"
-        case "connection": return "连接 25 端口"
-        case "readGreeting": return "等对方问候"
-        case "ehlo": return "打招呼（EHLO）"
-        case "startTls": return "加密连接（STARTTLS）"
-        case "daneVerify": return "校验证书（DANE）"
-        case "mailFrom": return "发件人检查（MAIL FROM）"
-        case "rcptTo": return "收件人检查（RCPT TO）"
-        case "quit": return "断开连接"
+        case "mxLookup": return String(localized: "查找收信服务器（MX）")
+        case "mtaStsFetch": return String(localized: "读取加密策略（MTA-STS）")
+        case "tlsRptLookup": return String(localized: "查找加密报告地址（TLS-RPT）")
+        case "mtaStsVerify": return String(localized: "符合加密策略（MTA-STS）")
+        case "ipLookup": return String(localized: "解析 IP 地址")
+        case "tlsaLookup": return String(localized: "查找证书记录（DANE）")
+        case "connection": return String(localized: "连接 25 端口")
+        case "readGreeting": return String(localized: "等对方问候")
+        case "ehlo": return String(localized: "打招呼（EHLO）")
+        case "startTls": return String(localized: "加密连接（STARTTLS）")
+        case "daneVerify": return String(localized: "校验证书（DANE）")
+        case "mailFrom": return String(localized: "发件人检查（MAIL FROM）")
+        case "rcptTo": return String(localized: "收件人检查（RCPT TO）")
+        case "quit": return String(localized: "断开连接")
         default: return kind
         }
     }
@@ -274,33 +274,33 @@ struct DeliveryStepRow: View {
         switch (step.kind, step.state) {
         case ("mtaStsFetch", .succeeded):
             switch step.detail {
-            case "enforce": return "强制加密（enforce）"
-            case "testing": return "只做测试（testing）"
-            case "none": return "未启用（none）"
+            case "enforce": return String(localized: "强制加密（enforce）")
+            case "testing": return String(localized: "只做测试（testing）")
+            case "none": return String(localized: "未启用（none）")
             default: return step.detail
             }
         case ("mtaStsFetch", .absent), ("tlsRptLookup", .absent):
-            return "对方没有设置"
+            return String(localized: "对方没有设置")
         case (_, .stopped):
-            return [step.detail, "没做完"].compactMap { $0 }.joined(separator: "\n")
+            return [step.detail, String(localized: "没做完")].compactMap { $0 }.joined(separator: "\n")
         default:
             return step.detail
         }
     }
 
     static func duration(_ milliseconds: Int) -> String {
-        if milliseconds < 1 { return "< 1 毫秒" }
-        if milliseconds < 1000 { return "\(milliseconds) 毫秒" }
-        return String(format: "%.1f 秒", Double(milliseconds) / 1000)
+        if milliseconds < 1 { return String(localized: "< 1 毫秒") }
+        if milliseconds < 1000 { return String(localized: "\(milliseconds) 毫秒") }
+        return String(format: String(localized: "%.1f 秒"), Double(milliseconds) / 1000)
     }
 
     static func stateName(_ state: DeliveryReport.State) -> String {
         switch state {
-        case .running: return "进行中"
-        case .succeeded: return "成功"
-        case .failed: return "失败"
-        case .absent: return "没有"
-        case .stopped: return "没做完"
+        case .running: return String(localized: "进行中")
+        case .succeeded: return String(localized: "成功")
+        case .failed: return String(localized: "失败")
+        case .absent: return String(localized: "没有")
+        case .stopped: return String(localized: "没做完")
         }
     }
 

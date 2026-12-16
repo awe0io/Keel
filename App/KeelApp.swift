@@ -1,3 +1,4 @@
+import KeelAdmin
 import SwiftUI
 
 @main
@@ -6,6 +7,12 @@ struct KeelApp: App {
     @State private var app = AppModel()
     @State private var network = NetworkMonitor()
     @Environment(\.scenePhase) private var scenePhase
+
+    init() {
+        // The server's settings pages come in English: they're translated
+        // only when Keel itself shows in Chinese (#6).
+        AdminText.chinese = Bundle.main.preferredLocalizations.first?.hasPrefix("zh") ?? true
+    }
 
     var body: some Scene {
         WindowGroup {

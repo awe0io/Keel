@@ -175,21 +175,21 @@ extension JMAPError: LocalizedError {
     public var errorDescription: String? {
         switch self {
         case .unauthorized:
-            return "用户名或密码不对"
+            return String(localized: "用户名或密码不对")
         case .http(let status, let problem):
-            return problem?.detail ?? problem?.title ?? "服务器返回了错误（\(status)）"
+            return problem?.detail ?? problem?.title ?? String(localized: "服务器返回了错误（\(status)）")
         case .method(let error):
-            return error.description ?? "服务器拒绝了这个操作（\(error.type)）"
+            return error.description ?? String(localized: "服务器拒绝了这个操作（\(error.type)）")
         case .missingResponse(let name):
-            return "服务器没有回应 \(name)"
+            return String(localized: "服务器没有回应 \(name)")
         case .decoding(let detail):
-            return "看不懂服务器的回应：\(detail)"
+            return String(localized: "看不懂服务器的回应：\(detail)")
         case .invalidSession(let detail):
             return detail
         case .transport(let detail):
             return detail
         case .cancelled:
-            return "已取消"
+            return String(localized: "已取消")
         }
     }
 }

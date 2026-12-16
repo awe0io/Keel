@@ -27,68 +27,68 @@ struct ServerHomeView: View {
     }
 
     static let groups: [EntryGroup] = [
-        EntryGroup(title: "概况", entries: [
+        EntryGroup(title: String(localized: "概况"), entries: [
             Entry(
-                view: AdminAccess.dashboard, title: "仪表盘", detail: "收发量、拦截和性能",
+                view: AdminAccess.dashboard, title: String(localized: "仪表盘"), detail: String(localized: "收发量、拦截和性能"),
                 symbol: "chart.bar.xaxis", color: .blue),
         ]),
-        EntryGroup(title: "用户和域名", entries: [
+        EntryGroup(title: String(localized: "用户和域名"), entries: [
             Entry(
-                view: "x:Account/User", title: "用户", detail: "",
+                view: "x:Account/User", title: String(localized: "用户"), detail: "",
                 symbol: "person.2.fill", color: .blue, counted: true),
             Entry(
-                view: "x:Account/Group", title: "群组", detail: "多人共用一个地址",
+                view: "x:Account/Group", title: String(localized: "群组"), detail: String(localized: "多人共用一个地址"),
                 symbol: "person.3.fill", color: .indigo, counted: true),
             Entry(
-                view: "x:MailingList", title: "邮件列表", detail: "转发给一组人",
+                view: "x:MailingList", title: String(localized: "邮件列表"), detail: String(localized: "转发给一组人"),
                 symbol: "list.bullet", color: .teal, counted: true),
             Entry(
-                view: "x:Domain", title: "域名", detail: "",
+                view: "x:Domain", title: String(localized: "域名"), detail: "",
                 symbol: "globe", color: .green, counted: true),
         ]),
-        EntryGroup(title: "收发情况", entries: [
+        EntryGroup(title: String(localized: "收发情况"), entries: [
             Entry(
-                view: "x:QueuedMessage", title: "待发送", detail: "",
+                view: "x:QueuedMessage", title: String(localized: "待发送"), detail: "",
                 symbol: "tray.and.arrow.up.fill", color: .orange, counted: true),
             Entry(
-                view: "x:Trace/OutboundDelivery", title: "发信记录", detail: "送达与失败原因",
+                view: "x:Trace/OutboundDelivery", title: String(localized: "发信记录"), detail: String(localized: "送达与失败原因"),
                 symbol: "paperplane.fill", color: .blue),
             Entry(
-                view: "x:Trace/InboundDelivery", title: "收信记录", detail: "收下与拒收原因",
+                view: "x:Trace/InboundDelivery", title: String(localized: "收信记录"), detail: String(localized: "收下与拒收原因"),
                 symbol: "tray.and.arrow.down.fill", color: .green),
         ]),
-        EntryGroup(title: "垃圾邮件和安全", entries: [
+        EntryGroup(title: String(localized: "垃圾邮件和安全"), entries: [
             Entry(
-                view: "x:SpamSettings", title: "垃圾邮件过滤", detail: "",
+                view: "x:SpamSettings", title: String(localized: "垃圾邮件过滤"), detail: "",
                 symbol: "xmark.bin.fill", color: .red),
             Entry(
-                view: "x:MemoryLookupKey/SpamBlockedDomain", title: "拒收的域名", detail: "",
+                view: "x:MemoryLookupKey/SpamBlockedDomain", title: String(localized: "拒收的域名"), detail: "",
                 symbol: "hand.raised.fill", color: .red),
             Entry(
-                view: "x:MemoryLookupKey/SpamTrustedDomain", title: "信任的域名", detail: "",
+                view: "x:MemoryLookupKey/SpamTrustedDomain", title: String(localized: "信任的域名"), detail: "",
                 symbol: "checkmark.seal.fill", color: .green),
             Entry(
-                view: "x:BlockedIp", title: "封禁的 IP", detail: "",
+                view: "x:BlockedIp", title: String(localized: "封禁的 IP"), detail: "",
                 symbol: "nosign", color: .gray, counted: true),
             Entry(
-                view: "x:AllowedIp", title: "放行的 IP", detail: "",
+                view: "x:AllowedIp", title: String(localized: "放行的 IP"), detail: "",
                 symbol: "checkmark.shield.fill", color: .gray),
         ]),
-        EntryGroup(title: "排查问题", entries: [
+        EntryGroup(title: String(localized: "排查问题"), entries: [
             Entry(
-                view: "x:Log", title: "运行日志", detail: "",
+                view: "x:Log", title: String(localized: "运行日志"), detail: "",
                 symbol: "doc.text.fill", color: .gray),
             Entry(
-                view: "x:Task/TaskFailed", title: "失败的后台任务", detail: "",
+                view: "x:Task/TaskFailed", title: String(localized: "失败的后台任务"), detail: "",
                 symbol: "exclamationmark.triangle.fill", color: .orange, counted: true),
             Entry(
-                view: "x:DmarcExternalReport", title: "域名认证报告", detail: "各家邮箱的检查结果",
+                view: "x:DmarcExternalReport", title: String(localized: "域名认证报告"), detail: String(localized: "各家邮箱的检查结果"),
                 symbol: "checkmark.shield", color: .blue),
             Entry(
-                view: AdminAccess.deliveryTest, title: "投递测试", detail: "能不能发到某个域名",
+                view: AdminAccess.deliveryTest, title: String(localized: "投递测试"), detail: String(localized: "能不能发到某个域名"),
                 symbol: "paperplane.circle.fill", color: .teal),
             Entry(
-                view: AdminAccess.liveTracing, title: "实时追踪", detail: "服务器此刻在做的事",
+                view: AdminAccess.liveTracing, title: String(localized: "实时追踪"), detail: String(localized: "服务器此刻在做的事"),
                 symbol: "waveform.path.ecg", color: .indigo),
         ]),
     ]
@@ -105,7 +105,7 @@ struct ServerHomeView: View {
         List {
             if let error = model.error {
                 Section {
-                    StatusCard(color: .red, title: "打不开服务器管理", detail: error)
+                    StatusCard(color: .red, title: String(localized: "打不开服务器管理"), detail: error)
                     Button("重试") { Task { await model.load() } }
                 }
             }
@@ -118,7 +118,7 @@ struct ServerHomeView: View {
                 }
                 Section {
                     StatusCard(
-                        color: .green, title: model.account.config.baseURL.host() ?? "服务器",
+                        color: .green, title: model.account.config.baseURL.host() ?? String(localized: "服务器"),
                         detail: model.account.config.serverImplementation ?? "Stalwart")
                 }
                 ForEach(groups, id: \.group.title) { item in
@@ -139,7 +139,7 @@ struct ServerHomeView: View {
                         AdminAllSettingsView(model: model)
                     } label: {
                         ServerEntryRow(
-                            title: "全部设置", detail: "",
+                            title: String(localized: "全部设置"), detail: "",
                             symbol: "gearshape.2.fill", color: .gray, count: nil)
                     }
                 } footer: {

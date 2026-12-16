@@ -21,7 +21,7 @@ struct ThreadView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                Text(email.subject?.isEmpty == false ? email.subject! : "无主题")
+                Text(email.subject?.isEmpty == false ? email.subject! : String(localized: "无主题"))
                     .font(.title2.bold())
                     .padding(.horizontal, 16)
                     .padding(.top, 8)
@@ -29,7 +29,7 @@ struct ThreadView: View {
                     .textSelection(.enabled)
 
                 if let error {
-                    StatusCard(color: .red, title: "没能打开这封邮件", detail: error)
+                    StatusCard(color: .red, title: String(localized: "没能打开这封邮件"), detail: error)
                         .padding(12)
                         .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                         .padding(.horizontal, 16)
@@ -160,7 +160,7 @@ struct ThreadView: View {
                 Button {
                     toggleFlag()
                 } label: {
-                    Label(isFlagged ? "取消旗标" : "加旗标", systemImage: "flag")
+                    Label(isFlagged ? String(localized: "取消旗标") : String(localized: "加旗标"), systemImage: "flag")
                 }
             } label: {
                 Label("更多", systemImage: "ellipsis")
@@ -170,7 +170,7 @@ struct ThreadView: View {
                 ReplyMenu(account: account, email: latest, compose: compose)
             }
             Button {
-                compose(ComposeRequest(title: "新邮件", message: account.newMessage()))
+                compose(ComposeRequest(title: String(localized: "新邮件"), message: account.newMessage()))
             } label: {
                 Label("写邮件", systemImage: "square.and.pencil")
             }
@@ -187,24 +187,24 @@ struct ReplyMenu: View {
     var body: some View {
         Menu {
             Button {
-                open(.reply, title: "回复")
+                open(.reply, title: String(localized: "回复"))
             } label: {
                 Label("回复", systemImage: "arrowshape.turn.up.left")
             }
             Button {
-                open(.replyAll, title: "全部回复")
+                open(.replyAll, title: String(localized: "全部回复"))
             } label: {
                 Label("全部回复", systemImage: "arrowshape.turn.up.left.2")
             }
             Button {
-                open(.forward, title: "转发")
+                open(.forward, title: String(localized: "转发"))
             } label: {
                 Label("转发", systemImage: "arrowshape.turn.up.right")
             }
         } label: {
             Label("回复", systemImage: "arrowshape.turn.up.left")
         } primaryAction: {
-            open(.reply, title: "回复")
+            open(.reply, title: String(localized: "回复"))
         }
     }
 
@@ -249,7 +249,7 @@ private struct MessageView: View {
                 let content = rendered
                 if content.hasRemoteContent && !allowsRemoteContent {
                     HStack(spacing: 12) {
-                        StatusCard(color: .blue, title: "已阻止远程图片", detail: "加载图片会让发件人知道你打开了邮件。")
+                        StatusCard(color: .blue, title: String(localized: "已阻止远程图片"), detail: String(localized: "加载图片会让发件人知道你打开了邮件。"))
                         Button("加载图片") { allowsRemoteContent = true }
                             .buttonStyle(.bordered)
                             .buttonBorderShape(.capsule)
@@ -289,7 +289,7 @@ private struct MessageView: View {
                 Button(action: toggle) {
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(alignment: .firstTextBaseline) {
-                            Text(email.from?.first?.displayName ?? "无发件人")
+                            Text(email.from?.first?.displayName ?? String(localized: "无发件人"))
                                 .font(.body.weight(.semibold))
                                 .lineLimit(1)
                             Spacer(minLength: 8)
@@ -309,7 +309,7 @@ private struct MessageView: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityHint(isExpanded ? "轻点两下收起这封" : "轻点两下展开这封")
+                .accessibilityHint(isExpanded ? String(localized: "轻点两下收起这封") : String(localized: "轻点两下展开这封"))
                 if isExpanded {
                     recipientsLine
                 }
@@ -326,8 +326,8 @@ private struct MessageView: View {
         let me = account.myAddresses
         if showsRecipients {
             VStack(alignment: .leading, spacing: 2) {
-                if !to.isEmpty { addressLine("收件人", to) }
-                if !cc.isEmpty { addressLine("抄送", cc) }
+                if !to.isEmpty { addressLine(String(localized: "收件人"), to) }
+                if !cc.isEmpty { addressLine(String(localized: "抄送"), cc) }
                 // The time it arrived, as the list and the header show: the
                 // Date the sender wrote can be minutes or hours off (a draft
                 // started earlier, a wrong clock).
@@ -340,10 +340,10 @@ private struct MessageView: View {
             .accessibilityElement(children: .combine)
             .accessibilityAction(named: "收起收件人") { showsRecipients = false }
         } else {
-            let names = (to + cc).map { me.contains($0.email.lowercased()) ? "我" : $0.displayName }
+            let names = (to + cc).map { me.contains($0.email.lowercased()) ? String(localized: "我") : $0.displayName }
             let summary: String = {
-                guard let first = names.first else { return "无收件人" }
-                return names.count == 1 ? "发给 \(first)" : "发给 \(first) 和另外 \(names.count - 1) 人"
+                guard let first = names.first else { return String(localized: "无收件人") }
+                return names.count == 1 ? String(localized: "发给 \(first)") : String(localized: "发给 \(first) 和另外 \(names.count - 1) 人")
             }()
             Button {
                 showsRecipients = true
@@ -361,7 +361,7 @@ private struct MessageView: View {
     }
 
     private func addressLine(_ label: String, _ addresses: [EmailAddress]) -> some View {
-        Text("\(label)：\(addresses.map(AddressFormatter.full).joined(separator: "，"))")
+        Text("\(label)：\(addresses.map(AddressFormatter.full).joined(separator: String(localized: "，")))")
             .font(.footnote)
             .foregroundStyle(.secondary)
             .textSelection(.enabled)
@@ -380,7 +380,7 @@ private struct MessageView: View {
                             .foregroundStyle(.secondary)
                             .frame(width: 28)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(part.name ?? "附件").font(.body).lineLimit(1)
+                            Text(part.name ?? String(localized: "附件")).font(.body).lineLimit(1)
                             Text(MailDateFormatter.byteCount(part.size))
                                 .font(.footnote)
                                 .monospacedDigit()
@@ -422,7 +422,7 @@ private struct MessageView: View {
             message.to = AddressFormatter.parse(components?.path ?? "")
             message.subject = components?.queryItems?.first { $0.name.lowercased() == "subject" }?.value ?? ""
             message.body = components?.queryItems?.first { $0.name.lowercased() == "body" }?.value ?? ""
-            compose(ComposeRequest(title: "新邮件", message: message))
+            compose(ComposeRequest(title: String(localized: "新邮件"), message: message))
         } else if Self.opensOutside(url) {
             openURL(url)
         } else {
@@ -439,7 +439,7 @@ private struct MessageView: View {
 }
 
 private struct LinkRefused: LocalizedError {
-    var errorDescription: String? { "这种链接不会从邮件里直接打开" }
+    var errorDescription: String? { String(localized: "这种链接不会从邮件里直接打开") }
 }
 
 /// Rendered bodies by account, email and remote-content setting (email ids

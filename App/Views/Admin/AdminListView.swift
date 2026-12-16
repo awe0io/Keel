@@ -75,7 +75,7 @@ struct AdminListView: View {
                 AdminObjectPicker(
                     model: model, viewName: filter.objectName ?? "", title: filter.label,
                     selection: pickedBinding(filter), multiple: false, nullable: true, editable: true,
-                    noneLabel: "全部")
+                    noneLabel: String(localized: "全部"))
             }
             .task {
                 if !loaded { await load(reset: true) }
@@ -121,7 +121,7 @@ struct AdminListView: View {
             }
             if let error {
                 Section {
-                    StatusCard(color: .red, title: "出错了", detail: error)
+                    StatusCard(color: .red, title: String(localized: "出错了"), detail: error)
                 }
             }
             let pending = model.unsaved.values.filter { $0.viewName == viewName }.sorted { $0.title < $1.title }
@@ -129,7 +129,7 @@ struct AdminListView: View {
                 Section {
                     ForEach(pending, id: \.id) { edit in
                         StatusCard(
-                            color: .red, title: "“\(edit.title)”的修改没存上", detail: "\(edit.error)。打开它会再存一次。")
+                            color: .red, title: String(localized: "“\(edit.title)”的修改没存上"), detail: String(localized: "\(edit.error)。打开它会再存一次。"))
                     }
                 }
             }
@@ -253,11 +253,11 @@ struct AdminListView: View {
                     .allowsHitTesting(false)
             } else if !chosen.isEmpty {
                 // Below the chips, which stay usable.
-                EmptyState(title: "没有符合条件的项", systemImage: "line.3.horizontal.decrease", detail: "换个筛选条件，或点左边的“×”清除。")
+                EmptyState(title: String(localized: "没有符合条件的项"), systemImage: "line.3.horizontal.decrease", detail: String(localized: "换个筛选条件，或点左边的“×”清除。"))
                     .padding(.top, 56)
                     .allowsHitTesting(false)
             } else {
-                EmptyState(title: "这里还是空的", systemImage: "tray", detail: can(.create) ? "点右上角的“+”添加。" : nil)
+                EmptyState(title: String(localized: "这里还是空的"), systemImage: "tray", detail: can(.create) ? String(localized: "点右上角的“+”添加。") : nil)
                     .allowsHitTesting(false)
             }
         }
@@ -265,7 +265,7 @@ struct AdminListView: View {
 
     private var massActionWarning: String {
         let count = total ?? ids.count
-        return "对这里的全部 \(count) 项执行，执行后不能撤回。"
+        return String(localized: "对这里的全部 \(count) 项执行，执行后不能撤回。")
     }
 
     // MARK: Data
@@ -464,7 +464,7 @@ struct AdminListView: View {
         if let failure {
             error = failure
         } else if kept > 0 {
-            error = "留下了 \(kept) 项：你自己的账号，和你的权限靠着的域名、群组、角色，不能在这里\(action.kind == .delete ? "删" : "改")。"
+            error = String(localized: "留下了 \(kept) 项：你自己的账号，和你的权限靠着的域名、群组、角色，不能在这里\(action.kind == .delete ? String(localized: "删") : String(localized: "改"))。")
         }
     }
 }
@@ -476,7 +476,7 @@ struct SearchIf: ViewModifier {
 
     func body(content: Content) -> some View {
         if enabled {
-            content.searchable(text: $text, prompt: "搜索")
+            content.searchable(text: $text, prompt: String(localized: "搜索"))
         } else {
             content
         }
@@ -540,7 +540,7 @@ struct AdminItemRow: View {
             return model.label(target, id: id) ?? id
         case .set(.objectId(let target, _), _, _):
             let names = (item[column]?.setMembers ?? []).map { model.label(target, id: $0) ?? $0 }
-            return names.isEmpty ? "—" : names.joined(separator: "、")
+            return names.isEmpty ? "—" : names.joined(separator: String(localized: "、"))
         default:
             return schema.summary(item[column], type: field.type)
         }

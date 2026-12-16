@@ -11,6 +11,12 @@ settings:
     MARKETING_VERSION: "0.1.0"
     CURRENT_PROJECT_VERSION: "1"
     ENABLE_USER_SCRIPT_SANDBOXING: YES
+    # Chinese first, with English (#6): the strings live in
+    # App/Resources/Localizable.xcstrings, keyed by the Chinese. The build
+    # pulls the keys out of the code, and scripts/check-strings.py fails CI
+    # when one has no English.
+    LOCALIZATION_PREFERS_STRING_CATALOGS: YES
+    SWIFT_EMIT_LOC_STRINGS: YES
 packages:
   KeelKit:
     path: KeelKit
@@ -52,6 +58,7 @@ targets:
         CFBundleDevelopmentRegion: zh-Hans
         CFBundleLocalizations:
           - zh-Hans
+          - en
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         ITSAppUsesNonExemptEncryption: false
@@ -86,6 +93,9 @@ targets:
     platform: iOS
     sources:
       - path: KeelWidget
+      # The same strings as the app (KeelKit's text comes from the main
+      # bundle, which here is the widget's).
+      - path: App/Resources/Localizable.xcstrings
     dependencies:
       - package: KeelKit
         product: KeelCore
@@ -108,6 +118,9 @@ targets:
       properties:
         CFBundleDisplayName: Keel
         CFBundleDevelopmentRegion: zh-Hans
+        CFBundleLocalizations:
+          - zh-Hans
+          - en
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         NSExtension:

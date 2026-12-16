@@ -199,7 +199,7 @@ final class TempMailStore {
         }
         let address = (addresses ?? []).first { TempMail.isAddressed(mail, to: $0.email) }?.email ?? ""
         arrived = ArrivedCode(code: code, address: address)
-        AccessibilityNotification.Announcement("收到验证码 \(code)").post()
+        AccessibilityNotification.Announcement(String(localized: "收到验证码 \(code)")).post()
     }
 
     func dismissArrived(_ which: ArrivedCode? = nil) {
@@ -340,7 +340,7 @@ struct TempMailView: View {
 
     var body: some View {
         NavigationStack(path: $path) {
-            ManagementGate(account: account, feature: "临时邮箱", systemImage: "timer") { _ in
+            ManagementGate(account: account, feature: String(localized: "临时邮箱"), systemImage: "timer") { _ in
                 TempMailList(store: store, path: $path)
             }
             .navigationTitle("临时邮箱")
@@ -424,7 +424,7 @@ struct TempMailEntryRow: View {
                 .accessibilityHidden(true)
         } else if let expiresAt = newest?.expiresAt {
             let left = expiresAt.timeIntervalSinceNow
-            Text(left < 60 ? "不到 1 分钟" : MaskedText.remaining(until: expiresAt))
+            Text(left < 60 ? String(localized: "不到 1 分钟") : MaskedText.remaining(until: expiresAt))
                 .font(.subheadline)
                 .monospacedDigit()
                 .foregroundStyle(left < 120 ? Color.red : Color.secondary)
@@ -434,7 +434,7 @@ struct TempMailEntryRow: View {
     private func summary(newest: MaskedEmail?, code: String?) -> String {
         guard let newest, let expiresAt = newest.expiresAt else { return "" }
         let left = MaskedText.remaining(until: expiresAt)
-        return code.map { "\(left)，验证码 \($0)" } ?? left
+        return code.map { String(localized: "\(left)，验证码 \($0)") } ?? left
     }
 
     private func make() {
@@ -464,7 +464,7 @@ struct CodeBanner: View {
                 Text("验证码 \(arrived.code)")
                     .font(.body.weight(.semibold))
                     .monospacedDigit()
-                Text(copied ? "已拷贝" : "\(name) · 轻点拷贝")
+                Text(copied ? String(localized: "已拷贝") : String(localized: "\(name) · 轻点拷贝"))
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -541,7 +541,7 @@ private struct TempMailList: View {
             if let error = store.error {
                 Section {
                     // A plain row with red words, not a red card (hard rule 15).
-                    StatusCard(color: .red, title: "出错了", detail: error)
+                    StatusCard(color: .red, title: String(localized: "出错了"), detail: error)
                 }
             }
             ForEach(live) { address in
@@ -682,12 +682,12 @@ private struct TempAddressRow: View {
                 // VoiceOver reads the row as one: the code is in its value,
                 // copying in its actions.
                 if !isExpired {
-                    CopyIconButton(store: store, text: address.email, label: "拷贝地址")
+                    CopyIconButton(store: store, text: address.email, label: String(localized: "拷贝地址"))
                         .accessibilityHidden(true)
                 }
             }
         }
-        .accessibilityValue(code.map { "验证码 \($0)" } ?? "")
+        .accessibilityValue(code.map { String(localized: "验证码 \($0)") } ?? "")
         .accessibilityIdentifier("temp-mail-row")
         .swipeActions {
             Button("作废", role: .destructive) { store.discard(address) }
@@ -733,13 +733,13 @@ private struct TempStatusLine: View {
         let _ = store.tick
         let count = store.mails(for: address).count
         let isExpired = address.isExpired()
-        let mail = count == 0 ? (isExpired ? "没有收到邮件" : "等邮件中") : "\(count) 封邮件"
+        let mail = count == 0 ? (isExpired ? String(localized: "没有收到邮件") : String(localized: "等邮件中")) : String(localized: "\(count) 封邮件")
         Group {
             if store.copied == address.email {
                 Text("已拷贝").foregroundStyle(Color.accentColor)
             } else if let expiresAt = address.expiresAt, !isExpired {
                 let left = expiresAt.timeIntervalSinceNow
-                Text("\(left < 60 ? "不到 1 分钟" : MaskedText.remaining(until: expiresAt)) · \(mail)")
+                Text("\(left < 60 ? String(localized: "不到 1 分钟") : MaskedText.remaining(until: expiresAt)) · \(mail)")
                     .foregroundStyle(left < 120 ? Color.red : Color.secondary)
             } else {
                 Text(mail).foregroundStyle(.secondary)
@@ -762,7 +762,7 @@ private struct TempMailRow: View {
             HStack(alignment: .center, spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack {
-                        Text(mail.from?.first?.displayName ?? "未知发件人")
+                        Text(mail.from?.first?.displayName ?? String(localized: "未知发件人"))
                             .font(.subheadline.weight(mail.isSeen ? .regular : .semibold))
                             .lineLimit(1)
                         Spacer()
@@ -771,7 +771,7 @@ private struct TempMailRow: View {
                             .monospacedDigit()
                             .foregroundStyle(.secondary)
                     }
-                    Text(mail.subject?.isEmpty == false ? mail.subject! : "无主题")
+                    Text(mail.subject?.isEmpty == false ? mail.subject! : String(localized: "无主题"))
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -799,7 +799,7 @@ struct CodeChip: View {
         Button {
             store.copy(code, isCode: true)
         } label: {
-            Text(store.copied == code ? "已拷贝" : code)
+            Text(store.copied == code ? String(localized: "已拷贝") : code)
                 .font(.subheadline.weight(.semibold))
                 .monospacedDigit()
                 .padding(.horizontal, 12)
@@ -861,7 +861,7 @@ private struct TempAddressPage: View {
             content(address)
         } else {
             // Discarded, here or elsewhere.
-            EmptyState(title: "这个地址已作废", systemImage: "timer")
+            EmptyState(title: String(localized: "这个地址已作废"), systemImage: "timer")
         }
     }
 
@@ -876,7 +876,7 @@ private struct TempAddressPage: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("temp-mail-address")
                     Spacer(minLength: 0)
-                    CopyIconButton(store: store, text: address.email, label: "拷贝地址")
+                    CopyIconButton(store: store, text: address.email, label: String(localized: "拷贝地址"))
                 }
                 countdown(address)
             }
@@ -884,7 +884,7 @@ private struct TempAddressPage: View {
                 if mails.isEmpty {
                     HStack(spacing: 12) {
                         if !address.isExpired() { ProgressView() }
-                        Text(address.isExpired() ? "没有收到邮件" : "等邮件中，发到这个地址的会出现在这里")
+                        Text(address.isExpired() ? String(localized: "没有收到邮件") : String(localized: "等邮件中，发到这个地址的会出现在这里"))
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                     }
@@ -934,7 +934,7 @@ private struct TempAddressPage: View {
                 let urgent = left < 120
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
-                        Text(left > 0 ? "还能用" : "已过期，发到这里的邮件会被退回")
+                        Text(left > 0 ? String(localized: "还能用") : String(localized: "已过期，发到这里的邮件会被退回"))
                             .foregroundStyle(.secondary)
                         Spacer()
                         if left > 0 {
@@ -948,7 +948,7 @@ private struct TempAddressPage: View {
                         .tint(urgent ? .red : .accentColor)
                 }
                 .accessibilityElement(children: .combine)
-                .accessibilityLabel(left > 0 ? MaskedText.remaining(until: expiresAt, now: now) : "已过期")
+                .accessibilityLabel(left > 0 ? MaskedText.remaining(until: expiresAt, now: now) : String(localized: "已过期"))
             }
         }
     }

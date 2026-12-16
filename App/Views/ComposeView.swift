@@ -22,7 +22,7 @@ struct ComposeView: View {
     /// A try ended without the server's answer: it may have gone out.
     @State private var unanswered = false
     @State private var error: String?
-    @State private var errorTitle = "没能发送"
+    @State private var errorTitle = String(localized: "没能发送")
     /// Files on their way up: shown with a spinner, and no sending yet.
     @State private var uploading: [Upload] = []
     @State private var picksPhotos = false
@@ -147,10 +147,10 @@ struct ComposeView: View {
                         .padding(.horizontal, 16)
                         .padding(.vertical, 8)
                 }
-                addressRow("收件人", text: $to, field: .to)
+                addressRow(String(localized: "收件人"), text: $to, field: .to)
                 if showsCopies {
-                    addressRow("抄送", text: $cc, field: .cc)
-                    addressRow("密送", text: $bcc, field: .bcc)
+                    addressRow(String(localized: "抄送"), text: $cc, field: .cc)
+                    addressRow(String(localized: "密送"), text: $bcc, field: .bcc)
                     fromRow
                 } else {
                     Button {
@@ -265,7 +265,7 @@ struct ComposeView: View {
                 ForEach(message.attachments.filter { !message.isHTMLImage($0) }, id: \.self) { part in
                     HStack(spacing: 6) {
                         Image(systemName: part.symbol).foregroundStyle(.secondary)
-                        Text(part.name?.isEmpty == false ? part.name! : "附件").lineLimit(1)
+                        Text(part.name?.isEmpty == false ? part.name! : String(localized: "附件")).lineLimit(1)
                         Text(MailDateFormatter.byteCount(part.size))
                             .monospacedDigit()
                             .foregroundStyle(.secondary)
@@ -281,7 +281,7 @@ struct ComposeView: View {
                         .buttonStyle(.plain)
                         .padding(.vertical, -6)
                         .padding(.trailing, -6)
-                        .accessibilityLabel("移除 \(part.name ?? "附件")")
+                        .accessibilityLabel("移除 \(part.name ?? String(localized: "附件"))")
                     }
                     .font(.subheadline)
                     .padding(.leading, 12)
@@ -299,7 +299,7 @@ struct ComposeView: View {
     private func attach(_ item: PhotosPickerItem) async {
         let type = item.supportedContentTypes.first ?? .jpeg
         let number = message.attachments.count + uploading.count + 1
-        var name = "照片 \(number).\(type.preferredFilenameExtension ?? "jpg")"
+        var name = String(localized: "照片 \(number).\(type.preferredFilenameExtension ?? "jpg")")
         await upload(name: name) {
             // As a file first: a long video is not read into memory just to
             // learn it is too large.
@@ -315,7 +315,7 @@ struct ComposeView: View {
             {
                 data = jpeg
                 mime = "image/jpeg"
-                name = "照片 \(number).jpg"
+                name = String(localized: "照片 \(number).jpg")
             }
             return (data, name, mime)
         }
@@ -334,7 +334,7 @@ struct ComposeView: View {
 
     /// A new selection: what went wrong with the last one is past.
     private func clearAttachError() {
-        if errorTitle == "没能添加附件" { error = nil }
+        if errorTitle == String(localized: "没能添加附件") { error = nil }
     }
 
     /// A file's contents, once its size is known to be within what the
@@ -359,14 +359,14 @@ struct ComposeView: View {
             withAnimation(Motion.standard) { message.attachments.append(part) }
         } catch {
             Feedback.warning()
-            let line = "“\(name)”：\(error.localizedDescription)"
+            let line = String(localized: "“\(name)”：\(error.localizedDescription)")
             // Each file that failed, not just the last.
-            if errorTitle == "没能添加附件", let earlier = self.error {
+            if errorTitle == String(localized: "没能添加附件"), let earlier = self.error {
                 self.error = earlier + "\n" + line
             } else {
                 self.error = line
             }
-            errorTitle = "没能添加附件"
+            errorTitle = String(localized: "没能添加附件")
         }
     }
 
@@ -452,11 +452,11 @@ struct ComposeView: View {
                     unanswered = false
                     message.messageId = OutgoingMessage.newMessageId(from: message.from)
                     Feedback.warning()
-                    errorTitle = "没能发送"
-                    self.error = "改动之前的那一版其实已经发出去了。要把改过的这一版也发出去，再点一次发送。"
+                    errorTitle = String(localized: "没能发送")
+                    self.error = String(localized: "改动之前的那一版其实已经发出去了。要把改过的这一版也发出去，再点一次发送。")
                     return
                 }
-                account.toast = Toast(message: "刚才那次其实已经发出去了，没有再发一遍")
+                account.toast = Toast(message: String(localized: "刚才那次其实已经发出去了，没有再发一遍"))
             }
             didSend = true
             dismiss()
@@ -465,7 +465,7 @@ struct ComposeView: View {
             // Saved but not sent: the next try replaces that copy.
             if case MailError.notSubmitted(_, let saved?) = error { draftId = saved }
             Feedback.warning()
-            errorTitle = "没能发送"
+            errorTitle = String(localized: "没能发送")
             self.error = error.localizedDescription
         }
     }

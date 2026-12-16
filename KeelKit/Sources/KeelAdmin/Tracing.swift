@@ -140,26 +140,26 @@ public indirect enum TraceValue: Sendable, Hashable {
         switch self {
         case .string(let text), .ip(let text): return text
         case .integer(let number): return String(number)
-        case .boolean(let flag): return flag ? "是" : "否"
+        case .boolean(let flag): return flag ? String(localized: "是") : String(localized: "否")
         case .float(let number): return number.formatted(.number.precision(.fractionLength(0...3)))
         case .date(let date): return JMAPCoding.formatDate(date)
         case .duration(let ms): return Self.duration(ms)
         case .list(let items): return items.map(\.text).joined(separator: ", ")
         case .event(let name, let values):
             let inner = values.map { "\($0.key)=\($0.value.text)" }.joined(separator: ", ")
-            return inner.isEmpty ? name : "\(name)（\(inner)）"
+            return inner.isEmpty ? name : String(localized: "\(name)（\(inner)）")
         case .null: return ""
         }
     }
 
     /// "850 毫秒", "2.5 秒", "3 分 20 秒".
     public static func duration(_ ms: Double) -> String {
-        if ms < 1000 { return "\(Int(ms.rounded())) 毫秒" }
+        if ms < 1000 { return String(localized: "\(Int(ms.rounded())) 毫秒") }
         let seconds = ms / 1000
-        if seconds < 60 { return "\(seconds.formatted(.number.precision(.fractionLength(0...1)))) 秒" }
+        if seconds < 60 { return String(localized: "\(seconds.formatted(.number.precision(.fractionLength(0...1)))) 秒") }
         let whole = Int(seconds.rounded())
-        if whole < 3600 { return "\(whole / 60) 分 \(whole % 60) 秒" }
-        return "\(whole / 3600) 小时 \(whole % 3600 / 60) 分"
+        if whole < 3600 { return String(localized: "\(whole / 60) 分 \(whole % 60) 秒") }
+        return String(localized: "\(whole / 3600) 小时 \(whole % 3600 / 60) 分")
     }
 }
 

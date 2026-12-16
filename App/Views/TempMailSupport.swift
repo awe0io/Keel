@@ -19,10 +19,10 @@ enum TempLifetime: Int, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .hour: "1 小时"
-        case .day: "1 天"
+        case .hour: String(localized: "1 小时")
+        case .day: String(localized: "1 天")
         // No-break space: “10 分钟” broke after the number.
-        default: "\(rawValue)\u{00A0}分钟"
+        default: String(localized: "\(rawValue)\u{00A0}分钟")
         }
     }
 
@@ -35,8 +35,8 @@ enum MaskedText {
     /// "14:32" under an hour, "5:14:32" under a day, else "还剩 3 天".
     static func countdown(until date: Date, now: Date = Date()) -> String {
         let seconds = Int(date.timeIntervalSince(now).rounded(.up))
-        if seconds <= 0 { return "已过期" }
-        if seconds >= 86_400 { return "还剩 \(seconds / 86_400) 天" }
+        if seconds <= 0 { return String(localized: "已过期") }
+        if seconds >= 86_400 { return String(localized: "还剩 \(seconds / 86_400) 天") }
         let h = seconds / 3600, m = seconds % 3600 / 60, s = seconds % 60
         return h > 0
             ? String(format: "%d:%02d:%02d", h, m, s)
@@ -46,15 +46,15 @@ enum MaskedText {
     /// "还剩 5 分钟", for a row that doesn't tick.
     static func remaining(until date: Date, now: Date = Date()) -> String {
         let seconds = date.timeIntervalSince(now)
-        if seconds <= 0 { return "已过期" }
-        if seconds < 3600 { return "还剩 \(max(1, Int(seconds / 60))) 分钟" }
-        if seconds < 86_400 { return "还剩 \(Int(seconds / 3600)) 小时" }
-        return "还剩 \(Int(seconds / 86_400)) 天"
+        if seconds <= 0 { return String(localized: "已过期") }
+        if seconds < 3600 { return String(localized: "还剩 \(max(1, Int(seconds / 60))) 分钟") }
+        if seconds < 86_400 { return String(localized: "还剩 \(Int(seconds / 3600)) 小时") }
+        return String(localized: "还剩 \(Int(seconds / 86_400)) 天")
     }
 
     static func message(for error: Error) -> String {
         if case MailError.rejected(let rejection) = error, rejection.type == "overQuota" {
-            return "地址数量到服务器的上限了，删掉不用的再建。"
+            return String(localized: "地址数量到服务器的上限了，删掉不用的再建。")
         }
         return error.localizedDescription
     }
@@ -71,8 +71,8 @@ struct ManagementGate<Content: View>: View {
 
     var body: some View {
         if account.needsSignIn {
-            EmptyState(title: "登录已失效", systemImage: "person.crop.circle.badge.exclamationmark",
-                detail: "关掉这页，在邮箱列表里重新登录后再用。")
+            EmptyState(title: String(localized: "登录已失效"), systemImage: "person.crop.circle.badge.exclamationmark",
+                detail: String(localized: "关掉这页，在邮箱列表里重新登录后再用。"))
         } else if account.features.management, let service = account.service {
             content(service)
         } else if account.needsManagementGrant {
@@ -90,7 +90,7 @@ struct ManagementGate<Content: View>: View {
             }
         } else if account.service == nil || !account.managementChecked {
             if let error = account.connectionError {
-                EmptyState(title: "连不上服务器", systemImage: "wifi.exclamationmark", detail: error)
+                EmptyState(title: String(localized: "连不上服务器"), systemImage: "wifi.exclamationmark", detail: error)
             } else {
                 ProgressView()
             }
@@ -105,7 +105,7 @@ struct ManagementGate<Content: View>: View {
             }
             .inUpperThird()
         } else {
-            EmptyState(title: "服务器没开放\(feature)", systemImage: systemImage, detail: "要 Stalwart 1.2 以上的服务器。")
+            EmptyState(title: String(localized: "服务器没开放\(feature)"), systemImage: systemImage, detail: String(localized: "要 Stalwart 1.2 以上的服务器。"))
         }
     }
 }

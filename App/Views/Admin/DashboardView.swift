@@ -83,7 +83,7 @@ struct DashboardView: View {
             }
         }
         .background(Color(.systemGroupedBackground))
-        .navigationTitle(dashboard?.label ?? "仪表盘")
+        .navigationTitle(dashboard?.label ?? String(localized: "仪表盘"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbarTitleMenu { titleMenu }
         .toolbar {
@@ -145,10 +145,10 @@ struct DashboardView: View {
         }
         if loadedHistory, historyError == nil, history.isEmpty, access?.readsMetricHistory == true {
             VStack(alignment: .leading, spacing: 8) {
-                NoticeRow(color: .blue, text: "这段时间没有记下的数据。指标要在“指标存储”里开启才会记录。")
+                NoticeRow(color: .blue, text: String(localized: "这段时间没有记下的数据。指标要在“指标存储”里开启才会记录。"))
                 if let access, access.isVisible("x:MetricsStore") {
                     NavigationLink("打开指标存储设置") {
-                        AdminPageView(model: model, viewName: "x:MetricsStore", title: "指标存储")
+                        AdminPageView(model: model, viewName: "x:MetricsStore", title: String(localized: "指标存储"))
                     }
                     .font(.subheadline)
                 }
@@ -160,9 +160,9 @@ struct DashboardView: View {
 
     /// The pages grouped by what they are about; ones Keel doesn't know go last.
     private static let groups: [(title: String, ids: [String])] = [
-        ("收发", ["overview", "delivery", "network"]),
-        ("安全", ["security", "authentication", "encryption"]),
-        ("系统", ["performance", "storage", "search-index", "tasks", "cache"]),
+        (String(localized: "收发"), ["overview", "delivery", "network"]),
+        (String(localized: "安全"), ["security", "authentication", "encryption"]),
+        (String(localized: "系统"), ["performance", "storage", "search-index", "tasks", "cache"]),
     ]
 
     @ViewBuilder
@@ -275,7 +275,7 @@ struct DashboardView: View {
             loadedHistory = true
         } catch {
             guard !Task.isCancelled, !(error is CancellationError) else { return }
-            historyError = Self.describe(error, what: "历史数据")
+            historyError = Self.describe(error, what: String(localized: "历史数据"))
         }
     }
 
@@ -299,7 +299,7 @@ struct DashboardView: View {
                 }
             } catch {
                 guard !Task.isCancelled else { return }
-                liveError = Self.describe(error, what: "实时数据")
+                liveError = Self.describe(error, what: String(localized: "实时数据"))
                 // Refused: asking again won't help, and failed sign-ins
                 // can get the address banned.
                 switch error {
@@ -314,11 +314,11 @@ struct DashboardView: View {
     static func describe(_ error: Error, what: String) -> String {
         switch error {
         case JMAPError.http(403, _), JMAPError.unauthorized:
-            return "这个账号不能看\(what)。"
+            return String(localized: "这个账号不能看\(what)。")
         case JMAPError.http(404, _):
-            return "服务器没有开放\(what)，可能是反向代理没放行 /api/live/。"
+            return String(localized: "服务器没有开放\(what)，可能是反向代理没放行 /api/live/。")
         default:
-            return "\(what)读不出来：\(error.localizedDescription)"
+            return String(localized: "\(what)读不出来：\(error.localizedDescription)")
         }
     }
 }
@@ -636,7 +636,7 @@ private struct StatDetailSheet: View {
                     LabeledContent("数值") {
                         Text(exact).monospacedDigit()
                     }
-                    LabeledContent("范围", value: live ? "实时" : "最近 \(period.title)")
+                    LabeledContent("范围", value: live ? String(localized: "实时") : String(localized: "最近 \(period.title)"))
                     if let change {
                         LabeledContent("后半段比前半段") {
                             Text(MetricText.change(change))

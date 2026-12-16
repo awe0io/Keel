@@ -11,13 +11,13 @@ public enum AdminError: Error, LocalizedError, Equatable {
         case .rejected(let error):
             var text = error.description ?? Self.describe(error.type)
             if let properties = error.properties, !properties.isEmpty, properties != [""] {
-                text += "（\(properties.joined(separator: "、"))）"
+                text += String(localized: "（\(properties.joined(separator: String(localized: "、")))）")
             }
             return text
         case .notFound:
-            return "服务器上已经没有这一项了"
+            return String(localized: "服务器上已经没有这一项了")
         case .badSchema(let detail):
-            return "服务器的界面描述读不懂：\(detail)"
+            return String(localized: "服务器的界面描述读不懂：\(detail)")
         }
     }
 
@@ -44,12 +44,12 @@ public enum AdminError: Error, LocalizedError, Equatable {
 
     private static func describe(_ type: String) -> String {
         switch type {
-        case "forbidden": return "没有权限"
-        case "notFound": return "服务器上已经没有这一项了"
-        case "invalidProperties", "invalidPatch": return "有的值不对"
-        case "alreadyExists": return "已经有一样的了"
-        case "singleton": return "这一项不能新建或删除"
-        default: return "服务器拒绝了：\(type)"
+        case "forbidden": return String(localized: "没有权限")
+        case "notFound": return String(localized: "服务器上已经没有这一项了")
+        case "invalidProperties", "invalidPatch": return String(localized: "有的值不对")
+        case "alreadyExists": return String(localized: "已经有一样的了")
+        case "singleton": return String(localized: "这一项不能新建或删除")
+        default: return String(localized: "服务器拒绝了：\(type)")
         }
     }
 }

@@ -7,20 +7,25 @@ import Foundation
 /// English. Field descriptions aren't shown, so they aren't translated.
 /// See docs/ADMIN.md.
 public enum AdminText {
+    /// Whether the app shows in Chinese. On an English phone the schema's
+    /// own English is the translation, so nothing is looked up. The app
+    /// sets it at launch from the language it runs in.
+    nonisolated(unsafe) public static var chinese = true
+
     public static func zh(_ english: String) -> String {
-        table[english] ?? english
+        chinese ? table[english] ?? english : english
     }
 
     /// The names in the navigation. The same table, except that the
     /// "Account" tree is the signed-in user's own.
     public static func navigation(_ english: String) -> String {
-        english == "Account" ? "我的账号" : zh(english)
+        english == "Account" ? String(localized: "我的账号") : zh(english)
     }
 
     /// Locales by their identifier, as the system names them in Chinese
-    /// ("zh-CN" is 中文（中国）); the schema's English where it can't.
+    /// ("zh-CN" is 中文（中国）, or Chinese (China) in English); the schema's English where it can't.
     public static func locale(_ identifier: String, english: String) -> String {
-        chinese.localizedString(forIdentifier: identifier) ?? english
+        (chinese ? zhHans : Locale.current).localizedString(forIdentifier: identifier) ?? english
     }
 
     static let table: [String: String] = {
@@ -31,7 +36,7 @@ public enum AdminText {
         return table
     }()
 
-    private static let chinese = Locale(identifier: "zh-Hans")
+    private static let zhHans = Locale(identifier: "zh-Hans")
 }
 
 extension AdminSchema {

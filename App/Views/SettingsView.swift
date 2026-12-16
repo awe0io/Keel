@@ -55,7 +55,7 @@ struct SettingsView: View {
                                 ServerHomeView(model: server)
                             } label: {
                                 ServerEntryRow(
-                                    title: "服务器管理", detail: "",
+                                    title: String(localized: "服务器管理"), detail: "",
                                     symbol: "server.rack", color: .blue, count: nil)
                             }
                         case .accountSettings:
@@ -63,13 +63,13 @@ struct SettingsView: View {
                             // narrower administrator's other pages with them.
                             let accountOnly = server.access?.navigation(native: AdminModel.native)
                                 .allSatisfy { $0.name == "Account" } ?? true
-                            let title = accountOnly ? "账号安全" : "服务器设置"
+                            let title = accountOnly ? String(localized: "账号安全") : String(localized: "服务器设置")
                             NavigationLink {
                                 AdminAllSettingsView(model: server, title: title)
                             } label: {
                                 ServerEntryRow(
                                     title: title,
-                                    detail: accountOnly ? "密码和两步验证" : "",
+                                    detail: accountOnly ? String(localized: "密码和两步验证") : "",
                                     symbol: "lock.shield", color: .blue, count: nil)
                             }
                         case .failed:
@@ -77,7 +77,7 @@ struct SettingsView: View {
                                 Task { await load(server) }
                             } label: {
                                 ServerEntryRow(
-                                    title: "服务器管理", detail: "读取失败，点一下重试",
+                                    title: String(localized: "服务器管理"), detail: String(localized: "读取失败，点一下重试"),
                                     symbol: "server.rack", color: .red, count: nil)
                             }
                             .foregroundStyle(Color.primary)
@@ -89,7 +89,7 @@ struct SettingsView: View {
                             grantingManagement = true
                         } label: {
                             ServerEntryRow(
-                                title: "服务器管理", detail: "需要再授权一次",
+                                title: String(localized: "服务器管理"), detail: String(localized: "需要再授权一次"),
                                 symbol: "server.rack", color: .blue, count: nil)
                         }
                         .foregroundStyle(Color.primary)
@@ -147,9 +147,9 @@ private struct AccountRow: View {
 
     private var status: (String, Color)? {
         guard isOnScreen else { return nil }
-        if account.needsSignIn { return ("登录已失效", .red) }
-        if account.connectionError != nil { return ("连不上服务器", .red) }
-        return ("已连接", .green)
+        if account.needsSignIn { return (String(localized: "登录已失效"), .red) }
+        if account.connectionError != nil { return (String(localized: "连不上服务器"), .red) }
+        return (String(localized: "已连接"), .green)
     }
 
     var body: some View {
@@ -185,13 +185,13 @@ struct AccountSettingsView: View {
             if isOnScreen {
                 Section {
                     if account.needsSignIn {
-                        StatusCard(color: .red, title: "登录已失效", detail: "密码改了或授权被撤销，请重新登录。")
+                        StatusCard(color: .red, title: String(localized: "登录已失效"), detail: String(localized: "密码改了或授权被撤销，请重新登录。"))
                         Button("重新登录") { reauthenticating = true }
                     } else if let error = account.connectionError {
-                        StatusCard(color: .red, title: "连不上服务器", detail: error)
+                        StatusCard(color: .red, title: String(localized: "连不上服务器"), detail: error)
                     } else {
                         StatusCard(
-                            color: .green, title: "已连接",
+                            color: .green, title: String(localized: "已连接"),
                             detail: [account.config.serverImplementation, account.config.baseURL.host()]
                                 .compactMap { $0 }.joined(separator: " · ")
                         )
@@ -206,7 +206,7 @@ struct AccountSettingsView: View {
                 LabeledContent("服务器", value: account.config.baseURL.host() ?? "")
                 LabeledContent("登录方式", value: authDescription)
                 if account.identities.count > 1 {
-                    LabeledContent("发件地址", value: "\(account.identities.count) 个")
+                    LabeledContent("发件地址", value: String(localized: "\(account.identities.count) 个"))
                 }
             }
 
@@ -221,7 +221,7 @@ struct AccountSettingsView: View {
                                     Text("修改没存上").foregroundStyle(.red)
                                 }
                             } else {
-                                LabeledContent("自动回复", value: vacationOn.map { $0 ? "开启" : "关闭" } ?? "")
+                                LabeledContent("自动回复", value: vacationOn.map { $0 ? String(localized: "开启") : String(localized: "关闭") } ?? "")
                             }
                         }
                     }
@@ -278,14 +278,14 @@ struct AccountSettingsView: View {
 
     private var signOutWarning: String {
         let pending = account.pendingDrafts.count
-        guard pending > 0 else { return "退出后，这个账号在这台设备上的缓存会被清除。" }
-        return "还有 \(pending) 封草稿只存在这台设备上，退出登录会把它们一起删掉。"
+        guard pending > 0 else { return String(localized: "退出后，这个账号在这台设备上的缓存会被清除。") }
+        return String(localized: "还有 \(pending) 封草稿只存在这台设备上，退出登录会把它们一起删掉。")
     }
 
     private var authDescription: String {
         switch account.config.auth {
-        case .password: return "应用密码"
-        case .oauth: return "Stalwart 登录页"
+        case .password: return String(localized: "应用密码")
+        case .oauth: return String(localized: "Stalwart 登录页")
         }
     }
 }
@@ -307,7 +307,7 @@ private struct QuotaRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text(quota.name ?? (isOctets ? "邮件" : "数量"))
+                Text(quota.name ?? (isOctets ? String(localized: "邮件") : String(localized: "数量")))
                 Spacer()
                 Text("\(format(quota.used)) / \(format(quota.hardLimit))")
                     .monospacedDigit()

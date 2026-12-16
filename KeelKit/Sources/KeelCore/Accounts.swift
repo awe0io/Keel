@@ -138,7 +138,7 @@ public struct KeychainStore: SecretStore {
 
 public struct KeychainError: Error, LocalizedError, Equatable {
     public let status: OSStatus
-    public var errorDescription: String? { "钥匙串出错（\(status)）" }
+    public var errorDescription: String? { String(localized: "钥匙串出错（\(status)）") }
 }
 
 public final class InMemorySecretStore: SecretStore, @unchecked Sendable {

@@ -25,7 +25,7 @@ struct VacationView: View {
         Form {
             if let error {
                 Section {
-                    StatusCard(color: .red, title: "没能存到服务器", detail: error)
+                    StatusCard(color: .red, title: String(localized: "没能存到服务器"), detail: error)
                 }
             }
             if vacation != nil {
@@ -273,7 +273,7 @@ struct RulesView: View {
         List {
             if let error {
                 Section {
-                    StatusCard(color: .red, title: "出错了", detail: error)
+                    StatusCard(color: .red, title: String(localized: "出错了"), detail: error)
                     if let unsaved {
                         Button("再存一次") { Task { await saveEdit(unsaved.form, of: unsaved.rule) } }
                     }
@@ -305,12 +305,12 @@ struct RulesView: View {
             if rules == nil && error == nil {
                 ProgressView()
             } else if rules?.isEmpty == true {
-                EmptyState(title: "还没有收信规则", systemImage: "line.3.horizontal.decrease", detail: "点右上角的 + 加一条，比如把账单自动归档。")
+                EmptyState(title: String(localized: "还没有收信规则"), systemImage: "line.3.horizontal.decrease", detail: String(localized: "点右上角的 + 加一条，比如把账单自动归档。"))
             }
         }
         .overlay(alignment: .bottom) {
             if let deleted {
-                UndoBar(title: "已删除“\(RuleText.title(deleted, account: account))”") { restore(deleted) }
+                UndoBar(title: String(localized: "已删除“\(RuleText.title(deleted, account: account))”")) { restore(deleted) }
             }
         }
         .animation(Motion.standard, value: deleted?.id)
@@ -355,7 +355,7 @@ struct RulesView: View {
             Button {
                 setEnabled(rule, !rule.isEnabled)
             } label: {
-                Label(rule.isEnabled ? "停用" : "启用", systemImage: rule.isEnabled ? "pause" : "play")
+                Label(rule.isEnabled ? String(localized: "停用") : String(localized: "启用"), systemImage: rule.isEnabled ? "pause" : "play")
             }
             .tint(rule.isEnabled ? .gray : .green)
             .disabled(switchingTo[rule.id] != nil)
@@ -423,7 +423,7 @@ struct RulesView: View {
                 guard isLatest() else { return }
                 Feedback.warning()
                 pendingEdits[rule.id] = nil
-                let message = "“\(RuleText.title(rule, account: account))”的修改没存上：\(error.localizedDescription)"
+                let message = String(localized: "“\(RuleText.title(rule, account: account))”的修改没存上：\(error.localizedDescription)")
                 await load()
                 // A newer edit made while that read was out goes next and
                 // reports for itself; this one would show a stale retry.
@@ -518,33 +518,33 @@ enum RuleText {
     static func title(_ rule: MailRule, account: AccountModel) -> String {
         let name = rule.name.trimmingCharacters(in: .whitespaces)
         if !name.isEmpty { return name }
-        guard let form = SimpleRule(rule) else { return "未命名规则" }
+        guard let form = SimpleRule(rule) else { return String(localized: "未命名规则") }
         return test(form)
     }
 
     static func test(_ form: SimpleRule) -> String {
         let value = form.value.trimmingCharacters(in: .whitespaces)
-        return "\(field(form.field))\(form.match == .is ? "是" : "包含")“\(value)”"
+        return String(localized: "\(field(form.field))\(form.match == .is ? String(localized: "是") : String(localized: "包含"))“\(value)”")
     }
 
     static func summary(_ rule: MailRule, account: AccountModel) -> String {
-        guard let form = SimpleRule(rule) else { return "在 Stalwart 网页后台设置的规则，这里只能启用、停用和删除" }
+        guard let form = SimpleRule(rule) else { return String(localized: "在 Stalwart 网页后台设置的规则，这里只能启用、停用和删除") }
         var actions: [String] = []
         if let id = form.moveTo {
-            let title = account.mailbox(id: id).map(MailboxTree.title(for:)) ?? "已删除的邮箱"
-            actions.append("移到“\(title)”")
+            let title = account.mailbox(id: id).map(MailboxTree.title(for:)) ?? String(localized: "已删除的邮箱")
+            actions.append(String(localized: "移到“\(title)”"))
         }
-        if form.markRead { actions.append("标为已读") }
-        if form.flag { actions.append("加旗标") }
-        let effect = actions.joined(separator: "、")
-        return rule.name.isEmpty ? effect : "\(test(form))，\(effect)"
+        if form.markRead { actions.append(String(localized: "标为已读")) }
+        if form.flag { actions.append(String(localized: "加旗标")) }
+        let effect = actions.joined(separator: String(localized: "、"))
+        return rule.name.isEmpty ? effect : String(localized: "\(test(form))，\(effect)")
     }
 
     static func field(_ field: SimpleRule.Field) -> String {
         switch field {
-        case .from: return "发件人"
-        case .recipient: return "收件人"
-        case .subject: return "主题"
+        case .from: return String(localized: "发件人")
+        case .recipient: return String(localized: "收件人")
+        case .subject: return String(localized: "主题")
         }
     }
 }
@@ -602,11 +602,11 @@ struct RuleEditor: View {
         Form {
             if let error {
                 Section {
-                    StatusCard(color: .red, title: "没能存到服务器", detail: error)
+                    StatusCard(color: .red, title: String(localized: "没能存到服务器"), detail: error)
                 }
             }
             Section {
-                TextField("名称", text: $form.name, prompt: Text(form.value.isEmpty ? "名称（可不填）" : RuleText.test(form)))
+                TextField("名称", text: $form.name, prompt: Text(form.value.isEmpty ? String(localized: "名称（可不填）") : RuleText.test(form)))
             }
             Section("收到的邮件") {
                 Picker("如果", selection: $form.field) {
@@ -618,7 +618,7 @@ struct RuleEditor: View {
                 }
                 TextField(
                     "内容", text: $form.value,
-                    prompt: Text(form.field == .subject ? "发票" : "billing@example.com"))
+                    prompt: Text(form.field == .subject ? String(localized: "发票") : "billing@example.com"))
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
             }
@@ -634,7 +634,7 @@ struct RuleEditor: View {
             }
         }
         .pickerStyle(.menu)
-        .navigationTitle(isNew ? "添加规则" : "编辑规则")
+        .navigationTitle(isNew ? String(localized: "添加规则") : String(localized: "编辑规则"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if isNew {
@@ -686,7 +686,7 @@ struct AppPasswordsView: View {
         List {
             if let error {
                 Section {
-                    StatusCard(color: .red, title: "出错了", detail: error)
+                    StatusCard(color: .red, title: String(localized: "出错了"), detail: error)
                 }
             }
             Section {
@@ -695,7 +695,7 @@ struct AppPasswordsView: View {
                 }
                 ForEach(passwords ?? []) { password in
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(password.description.isEmpty ? "未命名" : password.description)
+                        Text(password.description.isEmpty ? String(localized: "未命名") : password.description)
                         if let created = password.createdAt {
                             Text("创建于 \(MailDateFormatter.listString(for: created))")
                                 .font(.footnote)
@@ -778,7 +778,7 @@ private struct NewAppPasswordView: View {
             Form {
                 if let error {
                     Section {
-                        StatusCard(color: .red, title: "没能生成", detail: error)
+                        StatusCard(color: .red, title: String(localized: "没能生成"), detail: error)
                     }
                 }
                 if let secret {
@@ -792,7 +792,7 @@ private struct NewAppPasswordView: View {
                             copied = true
                             Feedback.success()
                         } label: {
-                            Label(copied ? "已拷贝" : "拷贝密码", systemImage: copied ? "checkmark" : "doc.on.doc")
+                            Label(copied ? String(localized: "已拷贝") : String(localized: "拷贝密码"), systemImage: copied ? "checkmark" : "doc.on.doc")
                         }
                     } header: {
                         Text(name)

@@ -79,13 +79,13 @@ struct AdminFieldRow: View {
             AdminObjectIdRow(model: model, label: label, target: target, nullable: nullable, editable: editable, value: $value)
         case .object(let name, let nullable):
             if value.isNull && !editable {
-                LabeledContent(label, value: "未设置")
+                LabeledContent(label, value: String(localized: "未设置"))
             } else {
                 NavigationLink {
                     AdminObjectEditor(
                         model: model, objectName: name, title: label, value: $value, editable: editable, nullable: nullable)
                 } label: {
-                    LabeledContent(label, value: value.isNull ? "未设置" : summary)
+                    LabeledContent(label, value: value.isNull ? String(localized: "未设置") : summary)
                 }
             }
         case .objectList(let name, _, let maxItems):
@@ -132,7 +132,7 @@ struct AdminFieldRow: View {
                 AdminRevealedSecret(label: label, secret: secret)
             } else if editable {
                 AdminTextField(
-                    label: label, placeholder: value == .string(maskedSecret) ? "已设置" : "未设置", format: format,
+                    label: label, placeholder: value == .string(maskedSecret) ? String(localized: "已设置") : String(localized: "未设置"), format: format,
                     nullable: nullable, secure: true, value: $value)
             } else {
                 LabeledContent(label, value: summary)
@@ -153,8 +153,8 @@ struct AdminFieldRow: View {
     private func setSummary(_ element: FieldType) -> String {
         if case .objectId(let target, _) = element {
             let names = value.setMembers.map { model.label(target, id: $0) ?? $0 }
-            if names.isEmpty { return "无" }
-            return names.count <= 3 ? names.joined(separator: "、") : "\(names.count) 项"
+            if names.isEmpty { return String(localized: "无") }
+            return names.count <= 3 ? names.joined(separator: String(localized: "、")) : String(localized: "\(names.count) 项")
         }
         return summary
     }
@@ -249,7 +249,7 @@ private struct AdminRevealedSecret: View {
                 copied = true
                 Feedback.success()
             } label: {
-                Label(copied ? "已拷贝" : "拷贝", systemImage: copied ? "checkmark" : "doc.on.doc")
+                Label(copied ? String(localized: "已拷贝") : String(localized: "拷贝"), systemImage: copied ? "checkmark" : "doc.on.doc")
             }
             .buttonStyle(.bordered)
             .buttonBorderShape(.capsule)
@@ -301,7 +301,7 @@ struct AdminTextPage: View {
                     copied = true
                     Feedback.success()
                 } label: {
-                    Label(copied ? "已拷贝" : "拷贝", systemImage: copied ? "checkmark" : "doc.on.doc")
+                    Label(copied ? String(localized: "已拷贝") : String(localized: "拷贝"), systemImage: copied ? "checkmark" : "doc.on.doc")
                 }
                 .disabled(text.isEmpty)
             }
@@ -349,7 +349,7 @@ struct AdminNumberField: View {
     var body: some View {
         LabeledContent(label) {
             HStack(spacing: 8) {
-                TextField(label, text: $text, prompt: Text(nullable ? "不设" : "0"))
+                TextField(label, text: $text, prompt: Text(nullable ? String(localized: "不设") : "0"))
                     // The number pads have no minus sign; some settings take one.
                     .keyboardType(.numbersAndPunctuation)
                     .multilineTextAlignment(.trailing)
@@ -475,7 +475,7 @@ struct AdminObjectIdRow: View {
     @Binding var value: JSONValue
 
     private var shown: String {
-        guard let id = value.stringValue else { return "无" }
+        guard let id = value.stringValue else { return String(localized: "无") }
         return model.label(target, id: id) ?? id
     }
 
@@ -509,7 +509,7 @@ struct AdminObjectPicker: View {
     let nullable: Bool
     let editable: Bool
     /// The first row's name when nothing is chosen ("全部" for a filter).
-    var noneLabel = "无"
+    var noneLabel = String(localized: "无")
 
     @State private var ids: [String] = []
     @State private var items: [String: JSONValue] = [:]
@@ -535,7 +535,7 @@ struct AdminObjectPicker: View {
         List {
             if let error {
                 Section {
-                    StatusCard(color: .red, title: "出错了", detail: error)
+                    StatusCard(color: .red, title: String(localized: "出错了"), detail: error)
                 }
             }
             if view == nil || list == nil {
@@ -821,7 +821,7 @@ struct AdminObjectListEditor: View {
         }
         .overlay {
             if items.isEmpty {
-                EmptyState(title: "还没有内容", systemImage: "list.bullet", detail: editable ? "点右上角的“+”添加。" : nil)
+                EmptyState(title: String(localized: "还没有内容"), systemImage: "list.bullet", detail: editable ? String(localized: "点右上角的“+”添加。") : nil)
             }
         }
     }
@@ -832,7 +832,7 @@ struct AdminObjectListEditor: View {
                 // By key, not position: an item keeps its key (and its
                 // secret) when others are removed.
                 AdminObjectEditor(
-                    model: model, objectName: objectName, title: "第 \(index + 1) 项", value: $value.entry(key),
+                    model: model, objectName: objectName, title: String(localized: "第 \(index + 1) 项"), value: $value.entry(key),
                     editable: editable, nullable: false)
             } label: {
                 Text(describe(items[index], index: index)).lineLimit(2)
@@ -846,7 +846,7 @@ struct AdminObjectListEditor: View {
 
     /// The type, then the first filled-in field.
     private func describe(_ item: JSONValue, index: Int) -> String {
-        guard let schema = model.schema else { return "第 \(index + 1) 项" }
+        guard let schema = model.schema else { return String(localized: "第 \(index + 1) 项") }
         var parts: [String] = []
         if let type = item.typeName {
             parts.append(schema.variantLabel(of: objectName, type: type) ?? type)
@@ -856,11 +856,11 @@ struct AdminObjectListEditor: View {
                 guard let field = form.fields.properties[formField.name] else { return nil }
                 if case .object = field.type { return nil }
                 let text = schema.summary(item[formField.name], type: field.type)
-                return text == "—" || text == "无" ? nil : text
+                return text == "—" || text == String(localized: "无") ? nil : text
             }.first
             if let first { parts.append(first) }
         }
-        return parts.isEmpty ? "第 \(index + 1) 项" : parts.joined(separator: " · ")
+        return parts.isEmpty ? String(localized: "第 \(index + 1) 项") : parts.joined(separator: " · ")
     }
 
     /// Reordering renumbers every item, so the list is sent whole. With
@@ -971,7 +971,7 @@ struct AdminSetEditor: View {
         }
         .overlay {
             if members.isEmpty && !editable {
-                EmptyState(title: "没有内容", systemImage: "list.bullet")
+                EmptyState(title: String(localized: "没有内容"), systemImage: "list.bullet")
             }
         }
     }
@@ -1033,11 +1033,11 @@ struct AdminMapEditor: View {
         }
         .overlay {
             if keys.isEmpty {
-                EmptyState(title: "还没有内容", systemImage: "list.bullet", detail: editable ? "点右上角的“+”添加。" : nil)
+                EmptyState(title: String(localized: "还没有内容"), systemImage: "list.bullet", detail: editable ? String(localized: "点右上角的“+”添加。") : nil)
             }
         }
         .alert("添加", isPresented: $addingKey) {
-            TextField(keyLabel ?? "名称", text: $newKey)
+            TextField(keyLabel ?? String(localized: "名称"), text: $newKey)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
             Button("添加") { add(newKey) }

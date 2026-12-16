@@ -90,11 +90,11 @@ enum QuickActions {
             return
         }
         var items = [
-            item(.compose, "写邮件", symbol: "square.and.pencil"),
-            item(.search, "搜索邮件", symbol: "magnifyingglass"),
+            item(.compose, String(localized: "写邮件"), symbol: "square.and.pencil"),
+            item(.search, String(localized: "搜索邮件"), symbol: "magnifyingglass"),
         ]
         if tempMail {
-            items.append(item(.newTempAddress, "生成临时邮箱", subtitle: "生成后自动拷贝", symbol: "timer"))
+            items.append(item(.newTempAddress, String(localized: "生成临时邮箱"), subtitle: String(localized: "生成后自动拷贝"), symbol: "timer"))
         }
         UIApplication.shared.shortcutItems = items
     }

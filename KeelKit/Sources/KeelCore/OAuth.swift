@@ -98,16 +98,16 @@ public enum OAuthError: Error, Sendable, Equatable, LocalizedError {
 
     public var errorDescription: String? {
         switch self {
-        case .notSupported: return "这台服务器没有开启 OAuth 登录，请改用应用密码"
-        case .registrationFailed(let detail): return "服务器拒绝注册 Keel：\(detail)"
+        case .notSupported: return String(localized: "这台服务器没有开启 OAuth 登录，请改用应用密码")
+        case .registrationFailed(let detail): return String(localized: "服务器拒绝注册 Keel：\(detail)")
         case .server(let code, let description):
-            if code == "access_denied" { return "你取消了授权" }
-            if code == "invalid_grant" { return "登录已过期，请重新登录" }
-            return description ?? "登录失败（\(code)）"
-        case .stateMismatch, .issuerMismatch: return "登录回调对不上，请重试"
-        case .missingCode: return "服务器没有返回授权码"
-        case .invalidResponse: return "看不懂服务器的登录回应"
-        case .untrustedServer: return "服务器的登录设置和它的地址对不上，为了安全没有用 OAuth 登录"
+            if code == "access_denied" { return String(localized: "你取消了授权") }
+            if code == "invalid_grant" { return String(localized: "登录已过期，请重新登录") }
+            return description ?? String(localized: "登录失败（\(code)）")
+        case .stateMismatch, .issuerMismatch: return String(localized: "登录回调对不上，请重试")
+        case .missingCode: return String(localized: "服务器没有返回授权码")
+        case .invalidResponse: return String(localized: "看不懂服务器的登录回应")
+        case .untrustedServer: return String(localized: "服务器的登录设置和它的地址对不上，为了安全没有用 OAuth 登录")
         }
     }
 }
@@ -190,7 +190,7 @@ public struct OAuthClient: Sendable {
         let (data, _) = try await transport.data(for: request)
         let reply = try? JMAPCoding.decoder.decode(JSONValue.self, from: data)
         if let clientId = reply?["client_id"]?.stringValue { return clientId }
-        let detail = reply?["error_description"]?.stringValue ?? reply?["error"]?.stringValue ?? "未知错误"
+        let detail = reply?["error_description"]?.stringValue ?? reply?["error"]?.stringValue ?? String(localized: "未知错误")
         throw OAuthError.registrationFailed(detail)
     }
 

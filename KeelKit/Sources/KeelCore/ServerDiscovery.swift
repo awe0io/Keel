@@ -28,9 +28,9 @@ public enum DiscoveryError: Error, Sendable, Equatable, LocalizedError {
 
     public var errorDescription: String? {
         switch self {
-        case .invalidAddress: return "邮箱地址或服务器地址不对"
-        case .notFound(let tried): return "在 \(tried.joined(separator: "、")) 都没找到 Stalwart，请手动填写服务器地址"
-        case .notJMAP(let host): return "\(host) 不是 Stalwart 服务器"
+        case .invalidAddress: return String(localized: "邮箱地址或服务器地址不对")
+        case .notFound(let tried): return String(localized: "在 \(tried.joined(separator: String(localized: "、"))) 都没找到 Stalwart，请手动填写服务器地址")
+        case .notJMAP(let host): return String(localized: "\(host) 不是 Stalwart 服务器")
         }
     }
 }
@@ -106,7 +106,7 @@ public struct ServerDiscovery: Sendable {
                 // Redirected from HTTPS to plain HTTP: the password would go
                 // out unencrypted to an address the user never typed.
                 if base.scheme?.lowercased() == "https", sessionURL.scheme?.lowercased() != "https" {
-                    lastError = JMAPError.transport("服务器把连接转到了不加密的地址，为了安全没有继续")
+                    lastError = JMAPError.transport(String(localized: "服务器把连接转到了不加密的地址，为了安全没有继续"))
                     break
                 }
                 if response.statusCode == 200, let session = try? JMAPCoding.decoder.decode(Session.self, from: data) {

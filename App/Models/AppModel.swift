@@ -88,7 +88,7 @@ final class AppModel {
         // Every window shows the same account: switching now would close a
         // composer that is still sending, in this window or another.
         if let current = account, current.sending > 0 {
-            current.toast = Toast(message: "正在发送邮件，发完再切换账号")
+            current.toast = Toast(message: String(localized: "正在发送邮件，发完再切换账号"))
             return
         }
         currentId = id
@@ -106,7 +106,7 @@ final class AppModel {
             config.email = same.config.email
             try didReauthenticate(config, credential: credential, id: same.config.id)
             select(same.config.id)
-            same.toast = Toast(message: "\(same.config.email) 已经在 Keel 里了，更新了它的登录信息")
+            same.toast = Toast(message: String(localized: "\(same.config.email) 已经在 Keel 里了，更新了它的登录信息"))
             return
         }
         try store.save(config, credential: credential)
@@ -250,7 +250,7 @@ final class AppModel {
         let newest = arrived.filter { isSignedIn($0.0) }.sorted { $0.1.receivedAt > $1.1.receivedAt }.prefix(5)
         for (account, email) in newest where isSignedIn(account) {
             let content = UNMutableNotificationContent()
-            content.title = email.from?.first?.displayName ?? "新邮件"
+            content.title = email.from?.first?.displayName ?? String(localized: "新邮件")
             content.body = email.subject?.isEmpty == false ? email.subject! : (email.preview ?? "")
             if accounts.count > 1 { content.subtitle = account.config.email }
             content.sound = .default

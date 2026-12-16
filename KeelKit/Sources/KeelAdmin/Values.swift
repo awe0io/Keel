@@ -95,15 +95,15 @@ public struct ValueUnit: Sendable, Hashable, Identifiable {
     }
 
     public static let durations: [ValueUnit] = [
-        ValueUnit(label: "毫秒", factor: 1),
-        ValueUnit(label: "秒", factor: 1000),
-        ValueUnit(label: "分钟", factor: 60_000),
-        ValueUnit(label: "小时", factor: 3_600_000),
-        ValueUnit(label: "天", factor: 86_400_000),
+        ValueUnit(label: String(localized: "毫秒"), factor: 1),
+        ValueUnit(label: String(localized: "秒"), factor: 1000),
+        ValueUnit(label: String(localized: "分钟"), factor: 60_000),
+        ValueUnit(label: String(localized: "小时"), factor: 3_600_000),
+        ValueUnit(label: String(localized: "天"), factor: 86_400_000),
     ]
 
     public static let sizes: [ValueUnit] = [
-        ValueUnit(label: "字节", factor: 1),
+        ValueUnit(label: String(localized: "字节"), factor: 1),
         ValueUnit(label: "KB", factor: 1024),
         ValueUnit(label: "MB", factor: 1024 * 1024),
         ValueUnit(label: "GB", factor: 1024 * 1024 * 1024),
@@ -152,7 +152,7 @@ extension AdminSchema {
         case .string(let format, _, _):
             guard let text = value.stringValue else { return "—" }
             switch format {
-            case .secret, .secretText: return text.isEmpty ? "未设置" : "已设置"
+            case .secret, .secretText: return text.isEmpty ? String(localized: "未设置") : String(localized: "已设置")
             case .text, .html, .sieve:
                 let first = text.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
                 return first.isEmpty ? "—" : first
@@ -166,40 +166,40 @@ extension AdminSchema {
             default: return AdminFormat.number(number)
             }
         case .boolean:
-            return value.boolValue == true ? "是" : "否"
+            return value.boolValue == true ? String(localized: "是") : String(localized: "否")
         case .enumeration(let name, _):
             guard let raw = value.stringValue else { return "—" }
             return enumLabel(name, value: raw)
         case .object(let name, _):
             if let type = value.typeName { return variantLabel(of: name, type: type) ?? type }
-            return "已设置"
+            return String(localized: "已设置")
         case .objectId:
             return value.stringValue ?? "—"
         case .objectList:
             let count = value.listItems.count
-            return count == 0 ? "无" : "\(count) 项"
+            return count == 0 ? String(localized: "无") : String(localized: "\(count) 项")
         case .set(let element, _, _):
             let members = value.setMembers
-            if members.isEmpty { return "无" }
+            if members.isEmpty { return String(localized: "无") }
             let shown: [String]
             if case .enumeration(let name, _) = element {
                 shown = members.map { enumLabel(name, value: $0) }
             } else {
                 shown = members
             }
-            return shown.count <= 3 ? shown.joined(separator: "、") : "\(shown.count) 项"
+            return shown.count <= 3 ? shown.joined(separator: String(localized: "、")) : String(localized: "\(shown.count) 项")
         case .map:
             let count = value.objectValue?.count ?? 0
-            return count == 0 ? "无" : "\(count) 项"
+            return count == 0 ? String(localized: "无") : String(localized: "\(count) 项")
         case .utcDateTime:
             return value.stringValue.map(AdminFormat.date) ?? "—"
         case .blobId:
-            return value.stringValue == nil ? "—" : "文件"
+            return value.stringValue == nil ? "—" : String(localized: "文件")
         case .unknown:
             switch value {
             case .string(let text): return text
             case .int, .double: return AdminFormat.number(value.doubleValue ?? 0)
-            case .bool(let flag): return flag ? "是" : "否"
+            case .bool(let flag): return flag ? String(localized: "是") : String(localized: "否")
             default: return "…"
             }
         }
