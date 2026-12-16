@@ -57,8 +57,9 @@ final class AdminModel {
         isLoading = true
         defer { isLoading = false }
         do {
-            // In Chinese off the main actor: the server only has English.
-            async let schema = AdminSchemaStore.shared.schema(using: service.client).inChinese()
+            // Translated in the store, off the main actor, once per server
+            // version: the server only has English.
+            async let schema = AdminSchemaStore.shared.localizedSchema(using: service.client)
             async let account = service.accountInfo()
             async let me = AdminSelf.load(accountId: service.accountId, using: service)
             let loaded = AdminAccess(schema: try await schema, account: try await account)

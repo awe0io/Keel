@@ -102,6 +102,13 @@ struct AdminAccessTests {
         #expect(!access.isVisible("x:Http/HttpSecurity"))
         #expect(!access.isVisible("x:Certificate"))
         #expect(access.isVisible("x:BlockedIp"))
+        // Every view of a web-only object, not just the names listed (a
+        // list's "view" link may name another one), and the bare objects.
+        #expect(!access.isVisible("x:Jmap"))
+        #expect(!access.isVisible("x:SystemSettings"))
+        // A queued message's menu links to its delivery history: not on
+        // the community edition (#73).
+        #expect(!access.isVisible("x:Trace/OutboundDelivery"))
         #expect(access.isVisible("x:Imap"))
         // Their groups go when nothing is left in them.
         let tree = try #require(trees.first { $0.name == "Settings" })
@@ -176,6 +183,39 @@ struct AdminValueTests {
         settled.rebase(sent: sent, onto: fresh)
         #expect(!settled.isChanged)
         #expect(settled.current == .object(fresh))
+    }
+
+    /// Merged by key only while the keys still name the same things: not
+    /// once another admin removed an item (the rest moved up) or a variant
+    /// changed (#73).
+    @Test func carriesNothingAcrossMovedItemsOrVariants() {
+        let sent: JSONValue = [
+            "0": ["@type": "AppPassword", "description": "a"], "1": ["@type": "AppPassword", "description": "b"],
+        ]
+        let edited: JSONValue = [
+            "0": ["@type": "AppPassword", "description": "a"], "1": ["@type": "AppPassword", "description": "b2"],
+        ]
+        // Item 0 went on the server: what was item 1 is item 0 now.
+        let moved: JSONValue = ["0": ["@type": "AppPassword", "description": "b", "secret": "****"]]
+        #expect(AdminDraft.carry(edited, sent: sent, fresh: moved) == edited)
+        // Switched to another variant while the save was on its way.
+        let before: JSONValue = ["@type": "Plain", "user": "x"]
+        let switched: JSONValue = ["@type": "OAuth", "token": "t"]
+        let fresh: JSONValue = ["@type": "Plain", "user": "x", "createdAt": "2026-12-10T10:00:00Z"]
+        #expect(AdminDraft.carry(switched, sent: before, fresh: fresh) == switched)
+        // Another admin added one at the end: the edit goes on top, and
+        // theirs stays (not removed by saving the list as it was here).
+        let appended: JSONValue = [
+            "0": ["@type": "AppPassword", "description": "a", "secret": "****"],
+            "1": ["@type": "AppPassword", "description": "b", "secret": "****"],
+            "2": ["@type": "AppPassword", "description": "c", "secret": "****"],
+        ]
+        #expect(
+            AdminDraft.carry(edited, sent: sent, fresh: appended) == [
+                "0": ["@type": "AppPassword", "description": "a", "secret": "****"],
+                "1": ["@type": "AppPassword", "description": "b2", "secret": "****"],
+                "2": ["@type": "AppPassword", "description": "c", "secret": "****"],
+            ])
     }
 
     @Test func knowsWhenASaveRenumbersAList() {
@@ -366,6 +406,22 @@ struct AdminSelfTests {
         #expect(AdminSelf(accountId: "d333333", account: nil) == AdminSelf(accountId: "d333333"))
     }
 
+    /// The server won't show a sub-admin its own account: every role,
+    /// domain and tenant is kept as if it were its own (#73).
+    @Test func keepsEverythingWhenItCantSeeItself() {
+        let blind = AdminSelf(accountId: "c", unknown: true)
+        #expect(blind.protection("x:Role", id: "z") == AdminSelf.unknownNote)
+        #expect(blind.protection("x:Domain", id: "z") == AdminSelf.unknownNote)
+        #expect(blind.protection("x:Tenant", id: "z") == AdminSelf.unknownNote)
+        #expect(blind.protection("x:Account", id: "c") != nil)
+        #expect(blind.protection("x:Account", id: "z") == nil)
+        #expect(blind.lockedFields("x:Domain", id: "z").contains("directoryId"))
+        #expect(blind.lockedFields("x:Role", id: "z").contains("enabledPermissions"))
+        // Knowing itself, only its own are kept.
+        #expect(me.protection("x:Role", id: "z") == nil)
+        #expect(me.lockedFields("x:Domain", id: "b").contains("directoryId"))
+    }
+
     @Test func keepsItsFoundationsFromBeingDeleted() {
         #expect(me.protection("x:Account", id: "c") != nil)
         #expect(me.protection("x:Account", id: "d") != nil)
@@ -417,7 +473,8 @@ struct AdminSelfTests {
     /// Not allowed to read accounts: nothing to protect beyond the account.
     @Test func anAccountThatCannotReadAccountsKeepsOnlyItself() async throws {
         let me = try await AdminSelf.load(accountId: "d", using: loading(["forbidden"]))
-        #expect(me == AdminSelf(accountId: "d"))
+        // Its own groups, roles and domain are not known: kept all round.
+        #expect(me == AdminSelf(accountId: "d", unknown: true))
     }
 
     /// The network failing half way does not open the admin with less
@@ -432,7 +489,7 @@ struct AdminSelfTests {
         #expect(
             me.lockedFields("x:Account", id: "c")
                 == ["roles", "permissions", "memberGroupIds", "domainId", "name", "credentials", "memberTenantId"])
-        #expect(me.lockedFields("x:Domain", id: "b") == ["enable", "name"])
+        #expect(me.lockedFields("x:Domain", id: "b") == ["enable", "name", "directoryId"])
         #expect(me.lockedFields("x:Domain", id: "c").isEmpty)
         #expect(me.lockedFields("x:Account", id: "d") == ["roles", "permissions"])
         #expect(me.lockedFields("x:Role", id: "b").contains("enabledPermissions"))

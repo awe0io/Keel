@@ -15,32 +15,51 @@ public actor AdminSchemaStore {
 
     private let directory: URL
     private var decoded: [String: AdminSchema] = [:]
+    /// The same in Chinese, by the same key: translating 1.2 MB of schema
+    /// is done once, here off the main actor, not on each open (#73).
+    private var translated: [String: AdminSchema] = [:]
 
     public init(directory: URL) {
         self.directory = directory
     }
 
     public func schema(using client: JMAPClient) async throws -> AdminSchema {
+        try await load(using: client).schema
+    }
+
+    /// The schema in the app's language: Chinese when the app shows in
+    /// Chinese (`AdminText.chinese`), else the server's English.
+    public func localizedSchema(using client: JMAPClient) async throws -> AdminSchema {
+        let (schema, key) = try await load(using: client)
+        guard AdminText.chinese else { return schema }
+        if let key, let done = translated[key] { return done }
+        let done = schema.inChinese()
+        if let key { translated[key] = done }
+        return done
+    }
+
+    /// The schema and the key it is kept under (nil when served directly).
+    private func load(using client: JMAPClient) async throws -> (schema: AdminSchema, key: String?) {
         let (data, response) = try await client.fetch(path: "/api/schema", followRedirects: false)
         guard (300..<400).contains(response.statusCode),
             let location = response.value(forHTTPHeaderField: "Location")
         else {
             // Served directly: nothing to key a cache on.
-            return try decode(data)
+            return (try decode(data), nil)
         }
         let key = Self.cacheKey(location)
-        if let schema = decoded[key] { return schema }
+        if let schema = decoded[key] { return (schema, key) }
         let file = directory.appending(path: "\(key).json")
         if let cached = try? Data(contentsOf: file), let schema = try? decode(cached) {
             decoded[key] = schema
-            return schema
+            return (schema, key)
         }
         let (body, _) = try await client.fetch(path: location)
         let schema = try decode(body)
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try? body.write(to: file, options: .atomic)
         decoded[key] = schema
-        return schema
+        return (schema, key)
     }
 
     /// The last path component, kept to safe characters.

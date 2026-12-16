@@ -14,11 +14,16 @@ public struct AdminSelf: Sendable, Equatable {
     public var groupIds: Set<String>
     /// Enterprise: the tenant the account belongs to.
     public var tenantId: String?
+    /// The server wouldn't show the account its own `x:Account` (no right
+    /// to read accounts): what its rights stand on isn't known, so every
+    /// role, domain and tenant is kept as if it were its own (#73).
+    public var unknown: Bool
 
     public init(
         accountId: String, domainId: String? = nil, roleIds: Set<String> = [], groupIds: Set<String> = [],
-        tenantId: String? = nil
+        tenantId: String? = nil, unknown: Bool = false
     ) {
+        self.unknown = unknown
         self.accountId = accountId
         self.domainId = domainId
         self.roleIds = roleIds
@@ -67,15 +72,20 @@ public struct AdminSelf: Sendable, Equatable {
     /// protected. Anything else that goes wrong (the network) throws: the
     /// admin does not open with less protected than there is.
     public static func load(accountId: String, using service: AdminService) async throws -> AdminSelf {
+        var refused = false
         func read(_ objectName: String, _ ids: Set<String>, _ properties: [String]) async throws -> [JSONValue] {
             do {
                 return try await service.get(objectName, ids: ids.sorted(), properties: properties)
             } catch JMAPError.method(let error) where Self.refusals.contains(error.type) {
+                refused = true
                 return []
             }
         }
-        guard let account = try await read("x:Account", [accountId], properties).first
-        else { return AdminSelf(accountId: accountId) }
+        guard let account = try await read("x:Account", [accountId], properties).first else {
+            // Not there at all: the recovery admin, which stands on nothing.
+            // Not shown: unknown, so kept safe.
+            return AdminSelf(accountId: accountId, unknown: refused)
+        }
         var me = AdminSelf(accountId: accountId, account: account)
         if !me.groupIds.isEmpty {
             for group in try await read("x:Account", me.groupIds, ["roles"]) { me.include(group: group) }
@@ -110,10 +120,17 @@ public struct AdminSelf: Sendable, Equatable {
             return String(localized: "你的账号用着这个角色，删掉它可能就没有管理权限了。")
         case "x:Tenant" where id == tenantId:
             return String(localized: "你的账号属于这个租户，删掉它你的账号也会受影响。")
+        case "x:Role" where unknown, "x:Domain" where unknown, "x:Tenant" where unknown:
+            return Self.unknownNote
         default:
             return nil
         }
     }
+
+    /// Why nothing an account's rights may stand on is deleted when the
+    /// server won't show the account itself.
+    public static let unknownNote = String(
+        localized: "读不到你自己的账号（缺少读取账号的权限），没法确认你的权限是不是靠着它。要删请用网页后台或别的管理员账号。")
 
     /// Fields shown but not changed from Keel: what gives this item's
     /// rights to the signed-in account. The account's own domain is one:
@@ -127,12 +144,15 @@ public struct AdminSelf: Sendable, Equatable {
             return ["roles", "permissions"]
         case "x:Role" where roleIds.contains(id):
             return ["enabledPermissions", "disabledPermissions", "roleIds"]
-        case "x:Domain" where id == domainId:
-            // Turned off or renamed, the account no longer signs in.
-            return ["enable", "name"]
-        case "x:Tenant" where id == tenantId:
+        case "x:Domain" where id == domainId || unknown:
+            // Turned off, renamed or moved to another directory, the
+            // account no longer signs in.
+            return ["enable", "name", "directoryId"]
+        case "x:Tenant" where id == tenantId || unknown:
             // Its roles and permissions may be where the account's come from.
             return ["roles", "permissions"]
+        case "x:Role" where unknown:
+            return ["enabledPermissions", "disabledPermissions", "roleIds"]
         default:
             return []
         }

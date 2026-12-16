@@ -5,6 +5,8 @@ public enum AdminError: Error, LocalizedError, Equatable {
     case rejected(SetError)
     case notFound
     case badSchema(String)
+    /// More items than one action on a whole list takes.
+    case tooMany(limit: Int)
 
     public var errorDescription: String? {
         switch self {
@@ -18,6 +20,8 @@ public enum AdminError: Error, LocalizedError, Equatable {
             return String(localized: "服务器上已经没有这一项了")
         case .badSchema(let detail):
             return String(localized: "服务器的界面描述读不懂：\(detail)")
+        case .tooMany(let limit):
+            return String(localized: "一次最多处理 \(limit) 项，先用筛选缩小范围再执行")
         }
     }
 
@@ -106,22 +110,35 @@ public struct AdminService: Sendable {
         return AdminPage(ids: ids, items: items, total: total, position: position)
     }
 
+    static let maxIds = 100_000
+
     /// Every id matching `filter`, a page at a time (for actions on a
-    /// whole list).
+    /// whole list). More than `maxIds` throws `tooMany`.
     public func allIds(_ objectName: String, filter: [String: JSONValue] = [:], pageSize: Int = 500) async throws
         -> [String]
     {
         var ids: [String] = []
+        var seen = Set<String>()
+        var position = 0
         while true {
             var request = builder()
             var arguments: [String: JSONValue] = [
-                "accountId": .string(accountId), "position": .int(ids.count), "limit": .int(pageSize),
+                "accountId": .string(accountId), "position": .int(position), "limit": .int(pageSize),
             ]
             if !filter.isEmpty { arguments["filter"] = .object(filter) }
             let query = request.call("\(objectName)/query", arguments, as: QueryResponse.self)
             let page = try await client.send(request).get(query).ids
-            ids += page
-            if page.count < pageSize || ids.count >= 100_000 { return ids }
+            position += page.count
+            // A list that changes while it is paged may hand one id out
+            // twice; it goes in once (#73).
+            for id in page where seen.insert(id).inserted { ids.append(id) }
+            // Not cut short in silence: an action on the first 100,000 that
+            // says it did them all would be wrong (#73). Exactly the limit
+            // is fine; one more is not.
+            if ids.count > Self.maxIds { throw AdminError.tooMany(limit: Self.maxIds) }
+            if page.count < pageSize { return ids }
+            // A list moving under the pages without end.
+            if position > 2 * Self.maxIds { throw AdminError.tooMany(limit: Self.maxIds) }
         }
     }
 
@@ -183,6 +200,9 @@ public struct AdminService: Sendable {
     /// Sets the same properties on many items, in batches the server takes.
     public func update(_ objectName: String, ids: [String], _ patch: [String: JSONValue], batch: Int = 100) async throws {
         let batch = max(1, min(batch, await limits().maxObjectsInSet))
+        // Each id once: a dictionary with the same key twice would trap.
+        var seen = Set<String>()
+        let ids = ids.filter { seen.insert($0).inserted }
         for start in stride(from: 0, to: ids.count, by: batch) {
             let chunk = ids[start..<min(start + batch, ids.count)]
             let update = JSONValue.object(Dictionary(uniqueKeysWithValues: chunk.map { ($0, JSONValue.object(patch)) }))
@@ -193,6 +213,9 @@ public struct AdminService: Sendable {
 
     public func destroy(_ objectName: String, ids: [String], batch: Int = 100) async throws {
         let batch = max(1, min(batch, await limits().maxObjectsInSet))
+        // Each id once: a dictionary with the same key twice would trap.
+        var seen = Set<String>()
+        let ids = ids.filter { seen.insert($0).inserted }
         for start in stride(from: 0, to: ids.count, by: batch) {
             let chunk = Array(ids[start..<min(start + batch, ids.count)])
             let response = try await set(objectName, ["destroy": .strings(chunk)])
