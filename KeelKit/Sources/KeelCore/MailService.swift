@@ -861,48 +861,54 @@ public actor MailService {
         _ = try await client.send(followUp)
     }
 
-    /// Where an earlier try of a message ended up: in Sent, or left in
-    /// Drafts. Matched by Message-ID among the newest of both, read as
-    /// they are (the server's search index can lag behind).
     /// Copies of a message by Message-ID: one that went out (in Sent, or
     /// moved on to the archive by the user or a rule), and the ones left in
     /// Drafts. Paged through, newest first, so a busy Sent folder doesn't
-    /// hide it past the first page (#73). Not a header search: the search
-    /// index lags behind a message sent a moment ago.
+    /// hide it past the first page (#73). Sent and Drafts are looked through
+    /// apart from the archive, so a busy archive doesn't use up the pages.
+    /// Not a header search: the search index lags behind a message sent a
+    /// moment ago.
     func copies(of messageId: String, sent: String, drafts: String) async throws -> (sent: String?, drafts: [String]) {
-        var places = [sent, drafts]
-        if let archive = mailbox(role: .archive)?.id { places.append(archive) }
-        let pageSize = 100
+        var groups = [[sent, drafts]]
+        if let archive = mailbox(role: .archive)?.id, archive != sent, archive != drafts { groups.append([archive]) }
+        // Within the server's Email/get limit: the ids go to one call.
+        let pageSize = max(1, min(100, await limits().maxObjectsInGet))
         var sentCopy: String?
         var draftCopies: [String] = []
-        for page in 0..<10 {
-            var builder = RequestBuilder()
-            let query = builder.call(
-                "Email/query",
-                [
-                    "accountId": .string(accountId),
-                    "filter": ["operator": "OR", "conditions": .array(places.map { ["inMailbox": .string($0)] })],
-                    "sort": [["property": "receivedAt", "isAscending": false]],
-                    "position": .int(page * pageSize),
-                    "limit": .int(pageSize),
-                ],
-                as: QueryResponse.self)
-            let get = builder.call(
-                "Email/get",
-                Args.get(
-                    accountId: accountId, idsFrom: query.reference("/ids"), properties: ["id", "mailboxIds", "messageId"]),
-                as: GetResponse<Email>.self)
-            let response = try await client.send(builder)
-            let ids = try response.get(query).ids
-            let found = try response.get(get).list.filter { $0.messageId?.contains(messageId) == true }
-            for email in found {
-                if email.isIn(drafts) {
-                    draftCopies.append(email.id)
-                } else if sentCopy == nil {
-                    sentCopy = email.id
+        for places in groups where sentCopy == nil {
+            let filter: JSONValue = places.count == 1
+                ? ["inMailbox": .string(places[0])]
+                : ["operator": "OR", "conditions": .array(places.map { ["inMailbox": .string($0)] })]
+            for page in 0..<10 {
+                var builder = RequestBuilder()
+                let query = builder.call(
+                    "Email/query",
+                    [
+                        "accountId": .string(accountId),
+                        "filter": filter,
+                        "sort": [["property": "receivedAt", "isAscending": false]],
+                        "position": .int(page * pageSize),
+                        "limit": .int(pageSize),
+                    ],
+                    as: QueryResponse.self)
+                let get = builder.call(
+                    "Email/get",
+                    Args.get(
+                        accountId: accountId, idsFrom: query.reference("/ids"),
+                        properties: ["id", "mailboxIds", "messageId"]),
+                    as: GetResponse<Email>.self)
+                let response = try await client.send(builder)
+                let ids = try response.get(query).ids
+                let found = try response.get(get).list.filter { $0.messageId?.contains(messageId) == true }
+                for email in found {
+                    if email.isIn(drafts) {
+                        if !draftCopies.contains(email.id) { draftCopies.append(email.id) }
+                    } else if sentCopy == nil {
+                        sentCopy = email.id
+                    }
                 }
+                if sentCopy != nil || ids.count < pageSize { break }
             }
-            if sentCopy != nil || ids.count < pageSize { break }
         }
         return (sentCopy, draftCopies)
     }
