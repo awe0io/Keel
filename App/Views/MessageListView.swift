@@ -306,6 +306,7 @@ struct MessageListView: View {
                 Spacer()
             }
         }
+        .withoutSharedGlass()
         ToolbarItem(id: "compose", placement: .bottomBar) {
             Button {
                 compose(ComposeRequest(
