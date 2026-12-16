@@ -16,7 +16,7 @@ export const DEFAULT_MINUTES = 15;
 
 const ADMIN = [CORE, MAIL, STALWART];
 const MASKED_PROPERTIES = ["id", "email", "description", "enable", "createdAt", "expiresAt"];
-const LIST_PROPERTIES = ["id", "threadId", "mailboxIds", "receivedAt", "from", "to", "cc", "bcc", "subject", "preview", "hasAttachment"];
+const LIST_PROPERTIES = ["id", "threadId", "mailboxIds", "keywords", "receivedAt", "from", "to", "cc", "bcc", "subject", "preview", "hasAttachment"];
 /** How many mails since an address was made are looked through for its own. */
 const SCAN = 500;
 /** Expired this long ago: nothing more arrives, so it is cleared away. */
@@ -231,6 +231,9 @@ export class TempMail {
     if (!addresses.length) return [];
     const boxes = await this.mailboxes();
     const trash = boxes.find((b) => b.role === "trash")?.id;
+    // Only mail that came in: a draft or the sent copy of a reply from the
+    // address is not its mail, and clearing it away must not take them.
+    const outgoing = boxes.filter((b) => b.role === "drafts" || b.role === "sent").map((b) => b.id);
     const wanted = addresses.map((a) => a.email);
     const pageSize = 100;
     const found = [];
@@ -251,6 +254,7 @@ export class TempMail {
         const email = byId.get(id);
         if (!email) continue;
         if (trash && email.mailboxIds?.[trash]) continue;
+        if (email.keywords?.$draft || outgoing.some((box) => email.mailboxIds?.[box])) continue;
         if (wanted.some((address) => isAddressed(email, address))) found.push(email);
       }
       if (query.ids.length < pageSize) break;
@@ -289,7 +293,11 @@ export class TempMail {
   async trashMail(addresses) {
     if (!addresses.length) return;
     const from = new Date(Math.min(...addresses.map((a) => since(a).getTime())));
-    const theirs = await this.mailTo(addresses, from, { scan: Number.MAX_SAFE_INTEGER });
+    // Not a mail also sent to an address still in use: it stays there.
+    const going = new Set(addresses.map((a) => a.id));
+    const staying = (await this.addresses({ includeExpired: false })).filter((a) => !going.has(a.id)).map((a) => a.email);
+    const theirs = (await this.mailTo(addresses, from, { scan: Number.MAX_SAFE_INTEGER }))
+      .filter((email) => !staying.some((address) => isAddressed(email, address)));
     if (!theirs.length) return;
     const trash = (await this.mailboxes()).find((b) => b.role === "trash")?.id;
     if (!trash) throw new ApiError(502, "missingMailbox", "找不到废纸篓");
@@ -330,7 +338,12 @@ export class TempMail {
       fetchHTMLBodyValues: true,
       maxBodyValueBytes: 256 * 1024,
     }]]);
-    const email = result.list[0];
+    let email = result.list[0];
+    // Deleted (in the trash) is gone from here too, as in the lists.
+    if (email) {
+      const trash = (await this.mailboxes()).find((b) => b.role === "trash")?.id;
+      if (trash && email.mailboxIds?.[trash]) email = undefined;
+    }
     const addresses = email ? await this.addresses() : [];
     const address = email && addresses.find((a) => isAddressed(email, a.email));
     // Only the temporary addresses' mail: the rest of the account is not this API's.

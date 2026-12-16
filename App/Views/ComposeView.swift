@@ -463,7 +463,7 @@ struct ComposeView: View {
         } catch {
             if MailService.mayHaveSent(after: error) { unanswered = true }
             // Saved but not sent: the next try replaces that copy.
-            if case MailError.notSubmitted(_, let saved?) = error { draftId = saved }
+            if case MailError.notSubmitted(_, let saved?, _) = error { draftId = saved }
             Feedback.warning()
             errorTitle = String(localized: "没能发送")
             self.error = error.localizedDescription
