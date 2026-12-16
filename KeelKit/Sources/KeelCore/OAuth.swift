@@ -149,21 +149,21 @@ public struct OAuthClient: Sendable {
         return metadata
     }
 
-    /// Metadata that holds together (RFC 8414 §3.3): its `issuer` is the
-    /// server asked (or the one it redirected to), or else the server all
-    /// its endpoints are on: Stalwart names its public URL, which may be
-    /// another name for the server than the one typed. Nothing in it drops
-    /// to plain HTTP. Otherwise the sign-in page, the code and the tokens
-    /// could go somewhere the callback's `iss` would not tell apart.
+    /// Metadata that holds together (RFC 8414 §3.3): every endpoint is on
+    /// the `issuer`'s origin, whether or not the issuer is the server asked
+    /// (Stalwart names its public URL, which may be another name for the
+    /// server than the one typed; the sign-in screen shows it then).
+    /// Nothing in it drops to plain HTTP. Otherwise the sign-in page, the
+    /// code and the tokens could go to a third party the callback's `iss`
+    /// would not tell apart.
     static func trusts(_ metadata: OAuthMetadata, from base: URL, answeredBy answered: URL?) -> Bool {
         guard let issuer = URL(string: metadata.issuer),
             let scheme = issuer.scheme?.lowercased(), issuer.host != nil,
             issuer.path.isEmpty || issuer.path == "/", issuer.query == nil, issuer.fragment == nil
         else { return false }
-        let endpoints = [metadata.authorizationEndpoint, metadata.tokenEndpoint] + [metadata.registrationEndpoint]
-            .compactMap { $0 }
-        let asked = Origin.same(issuer, base) || answered.map { Origin.same(issuer, $0) } == true
-        guard asked || endpoints.allSatisfy({ Origin.same($0, issuer) }) else { return false }
+        let endpoints = [metadata.authorizationEndpoint, metadata.tokenEndpoint]
+            + [metadata.registrationEndpoint, metadata.revocationEndpoint].compactMap { $0 }
+        guard endpoints.allSatisfy({ Origin.same($0, issuer) }) else { return false }
         if base.scheme?.lowercased() == "https" || scheme == "https" {
             guard scheme == "https", endpoints.allSatisfy({ $0.scheme?.lowercased() == "https" }) else { return false }
         }
@@ -187,7 +187,9 @@ public struct OAuthClient: Sendable {
             "scope": .string(Self.scope(for: metadata)),
         ]
         request.httpBody = try JMAPCoding.encoder.encode(body)
-        let (data, _) = try await transport.data(for: request)
+        // Not on to wherever a redirect points: the endpoint was checked
+        // against the issuer, a redirect target wasn't.
+        let (data, _) = try await transport.data(for: request, followRedirects: false)
         let reply = try? JMAPCoding.decoder.decode(JSONValue.self, from: data)
         if let clientId = reply?["client_id"]?.stringValue { return clientId }
         let detail = reply?["error_description"]?.stringValue ?? reply?["error"]?.stringValue ?? String(localized: "未知错误")

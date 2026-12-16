@@ -56,7 +56,9 @@ docker run -d --name keel-tempmail -p 127.0.0.1:8787:8787 \
 - `Authorization: Bearer <Stalwart 的 OAuth 访问令牌>`（要带 `urn:stalwart:oauth:scope:full`，否则管不了隐藏地址）
 - `Authorization: Bearer <KEEL_API_TOKEN>`（配了固定令牌时）
 
-Stalwart 会封禁反复登录失败的 IP，而所有调用方共用这台服务的 IP。所以被拒过的凭据 15 分钟内不再转给 Stalwart（直接回 401），10 分钟里失败满 5 次就暂停尝试新凭据（回 429），已经登录成功的不受影响。
+配了 `KEEL_API_TOKEN` 后，这台服务只给那一个账号用：别的凭据（包括对不上的令牌）直接回 401，不转给 Stalwart。
+
+Stalwart 会封禁反复登录失败的 IP，而所有调用方共用这台服务的 IP。所以被拒过的凭据 15 分钟内不再转给 Stalwart（直接回 401），10 分钟里失败满 5 次就暂停尝试新凭据（回 429），24 小时内登录成功过的凭据（包括会话 10 分钟到期后续期）不受影响。
 
 ## REST API
 

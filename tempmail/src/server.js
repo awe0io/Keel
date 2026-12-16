@@ -32,8 +32,11 @@ export function createApp(config) {
     const header = request.headers.authorization?.trim();
     if (!header) return null;
     if (config.apiToken) {
+      // With a fixed token the service is that one account's: anything
+      // else is turned down here, never tried on Stalwart, so strangers
+      // can't spend the sign-in failures the service's address may have.
       const match = /^Bearer\s+(.+)$/i.exec(header);
-      if (match && same(match[1], config.apiToken)) return basic(config.user, config.password);
+      return match && same(match[1].trim(), config.apiToken) ? basic(config.user, config.password) : null;
     }
     if (/^(Basic|Bearer)\s+\S+/i.test(header)) return header;
     return null;
@@ -41,7 +44,11 @@ export function createApp(config) {
 
   function openMail(request) {
     const authorization = authorizationFor(request);
-    if (!authorization) throw new ApiError(401, "unauthorized", "缺少凭据：用 HTTP Basic（账号:应用密码）或 Bearer 令牌");
+    if (!authorization) {
+      throw config.apiToken
+        ? new ApiError(401, "unauthorized", "凭据不对：这台服务只认 Authorization: Bearer <KEEL_API_TOKEN>")
+        : new ApiError(401, "unauthorized", "缺少凭据：用 HTTP Basic（账号:应用密码）或 Bearer 令牌");
+    }
     return new TempMail(new JMAPClient(config.stalwartUrl, authorization, { guard, fetch: config.fetch }));
   }
 
