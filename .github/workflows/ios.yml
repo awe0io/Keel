@@ -157,6 +157,9 @@ jobs:
       - name: Generate the project
         if: ${{ !cancelled() }}
         run: xcodegen generate
+      # Signed to run locally (ad hoc, no certificate), as screenshots.sh
+      # builds it: the unit tests below launch it, and an unsigned build
+      # failed to start the test runner (Mach error -308, #98).
       # Pull requests (and runs by hand on a branch) only compile the app
       # and its UI tests: minutes, not the 40 the screenshots take. Those
       # run by hand (screenshots.yml).
@@ -171,7 +174,6 @@ jobs:
             -configuration Debug \
             -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath build/DerivedData \
-            CODE_SIGNING_ALLOWED=NO \
             build-for-testing | { if command -v xcbeautify >/dev/null; then xcbeautify --renderer github-actions; else cat; fi; }
       # The app's own unit tests (KeelTests) on a simulator, from that
       # build: seconds, not the UI tests' minutes.

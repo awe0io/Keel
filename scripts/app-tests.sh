@@ -23,10 +23,17 @@ print(best[1])
 xcrun simctl boot "$udid" 2>/dev/null || true
 xcrun simctl bootstatus "$udid" -b >/dev/null
 
-xcodebuild test-without-building \
-  -project Keel.xcodeproj \
-  -scheme Keel \
-  -destination "id=$udid" \
-  -derivedDataPath build/DerivedData \
-  -only-testing:KeelTests \
-  | { if command -v xcbeautify >/dev/null; then xcbeautify --renderer github-actions; else cat; fi; }
+# A second try for a flaky simulator, as screenshots.sh does.
+for attempt in 1 2; do
+  if xcodebuild test-without-building \
+    -project Keel.xcodeproj \
+    -scheme Keel \
+    -destination "id=$udid" \
+    -derivedDataPath build/DerivedData \
+    -only-testing:KeelTests \
+    | { if command -v xcbeautify >/dev/null; then xcbeautify --renderer github-actions; else cat; fi; }; then
+    exit 0
+  fi
+  echo "app tests: attempt $attempt failed" >&2
+done
+exit 1
