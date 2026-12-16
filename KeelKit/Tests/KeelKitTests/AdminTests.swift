@@ -203,6 +203,19 @@ struct AdminValueTests {
         let switched: JSONValue = ["@type": "OAuth", "token": "t"]
         let fresh: JSONValue = ["@type": "Plain", "user": "x", "createdAt": "2026-12-10T10:00:00Z"]
         #expect(AdminDraft.carry(switched, sent: before, fresh: fresh) == switched)
+        // Another admin added one at the end: the edit goes on top, and
+        // theirs stays (not removed by saving the list as it was here).
+        let appended: JSONValue = [
+            "0": ["@type": "AppPassword", "description": "a", "secret": "****"],
+            "1": ["@type": "AppPassword", "description": "b", "secret": "****"],
+            "2": ["@type": "AppPassword", "description": "c", "secret": "****"],
+        ]
+        #expect(
+            AdminDraft.carry(edited, sent: sent, fresh: appended) == [
+                "0": ["@type": "AppPassword", "description": "a", "secret": "****"],
+                "1": ["@type": "AppPassword", "description": "b2", "secret": "****"],
+                "2": ["@type": "AppPassword", "description": "c", "secret": "****"],
+            ])
     }
 
     @Test func knowsWhenASaveRenumbersAList() {

@@ -341,9 +341,13 @@ public struct AdminDraft: Sendable, Equatable {
         // or on the server, or a list's items moved (another admin removed
         // one). Merged by key, fields of one would land in another (an
         // edit on the wrong credential, an old variant's fields in the new
-        // one), so the edit is kept as it is (#73).
+        // one), so the edit is kept as it is (#73). Items only added at
+        // the end, with the rest where they were, merge as usual: what was
+        // added stays.
         if now["@type"] != before["@type"] || before["@type"] != after["@type"] { return edited }
-        if isList(before) || isList(after), Set(before.keys) != Set(after.keys) { return edited }
+        if isList(before) || isList(after), Set(before.keys) != Set(after.keys), !onlyAppended(before, after) {
+            return edited
+        }
         var result: [String: JSONValue] = [:]
         for (key, value) in now {
             if let old = before[key], let new = after[key] {
@@ -359,9 +363,18 @@ public struct AdminDraft: Sendable, Equatable {
         return .object(result)
     }
 
-    /// An object list as the server sends it: keys "0", "1", ….
-    private static func isList(_ object: [String: JSONValue]) -> Bool {
-        !object.isEmpty && object.keys.allSatisfy { Int($0) != nil }
+    /// `after` is `before` with items added at its end, each earlier item
+    /// still the same one (what was sent is all still there; the server
+    /// may have added fields of its own).
+    private static func onlyAppended(_ before: [String: JSONValue], _ after: [String: JSONValue]) -> Bool {
+        guard isList(after), before.isEmpty || isList(before), after.count > before.count else { return false }
+        return before.allSatisfy { key, value in after[key].map { contains($0, value) } ?? false }
+    }
+
+    /// Everything in `part` is in `whole`, which may hold more fields.
+    private static func contains(_ whole: JSONValue, _ part: JSONValue) -> Bool {
+        guard case .object(let big) = whole, case .object(let small) = part else { return whole == part }
+        return small.allSatisfy { key, value in big[key].map { contains($0, value) } ?? false }
     }
 
     /// Whether saving this list makes Stalwart number it afresh: its keys
