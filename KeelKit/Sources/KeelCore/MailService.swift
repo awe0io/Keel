@@ -895,7 +895,7 @@ public actor MailService {
                     "Email/get",
                     Args.get(
                         accountId: accountId, idsFrom: query.reference("/ids"),
-                        properties: ["id", "mailboxIds", "messageId"]),
+                        properties: ["id", "mailboxIds", "messageId", "keywords"]),
                     as: GetResponse<Email>.self)
                 let response = try await client.send(builder)
                 let ids = try response.get(query).ids
@@ -903,7 +903,8 @@ public actor MailService {
                 for email in found {
                     if email.isIn(drafts) {
                         if !draftCopies.contains(email.id) { draftCopies.append(email.id) }
-                    } else if sentCopy == nil {
+                    } else if sentCopy == nil, email.keywords[Keyword.draft] != true {
+                        // A draft moved to the archive was never sent.
                         sentCopy = email.id
                     }
                 }
