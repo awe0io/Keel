@@ -16,6 +16,7 @@ struct ArrivedCode: Identifiable, Equatable {
 /// and each address's page, so both show the same thing as it arrives.
 @Observable @MainActor
 final class TempMailStore {
+    /// The account keeps its store too (`tempMailStore()`) until it stops.
     let account: AccountModel
     /// Keel's temporary addresses, newest first; expired ones until cleared.
     private(set) var addresses: [MaskedEmail]?
@@ -44,6 +45,17 @@ final class TempMailStore {
     /// Codes found in the whole text of mails whose preview had none.
     private var bodyCodes: [String: String] = [:]
     private var bodyChecked: Set<String> = []
+    /// Being read now: not read twice by overlapping looks (#73).
+    private var bodyChecking: Set<String> = []
+    /// When a window last polled: others on screen skip a turn.
+    private var lastPoll = Date.distantPast
+
+    /// Whether this window should poll now: none did in the last 10 seconds.
+    func claimPoll() -> Bool {
+        guard Date().timeIntervalSince(lastPoll) >= 10 else { return false }
+        lastPoll = Date()
+        return true
+    }
     /// Made here: kept when a list fetched before it came back without it.
     private var made: [MaskedEmail] = []
     /// Discarded here: a list fetched before that doesn't bring them back.
@@ -216,10 +228,12 @@ final class TempMailStore {
         var seen: Set<String> = []
         let unread = (addresses ?? []).flatMap { address in
             mails(for: address).prefix(3).filter {
-                VerificationCode.find(in: $0) == nil && !bodyChecked.contains($0.id)
+                VerificationCode.find(in: $0) == nil && !bodyChecked.contains($0.id) && !bodyChecking.contains($0.id)
             }
         }
         .filter { seen.insert($0.id).inserted }
+        bodyChecking.formUnion(unread.map(\.id))
+        defer { bodyChecking.subtract(unread.map(\.id)) }
         for mail in unread {
             let code: String?
             do {

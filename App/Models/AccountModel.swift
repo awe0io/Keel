@@ -339,8 +339,7 @@ final class AccountModel {
                 // Rejected meanwhile: ask nothing more with these credentials.
                 guard !needsSignIn, generation == connectGeneration else { return }
                 if isActive { startPush() }
-                identities = (try? await service.identities()) ?? []
-                quotas = (try? await service.quotas()) ?? []
+                await refreshAccountDetails()
             } catch JMAPError.unauthorized {
                 // Final: retrying wrong credentials gets the address banned.
                 guard generation == connectGeneration else { return }
@@ -424,6 +423,10 @@ final class AccountModel {
         guard isActive, !needsSignIn else { return }
         reconnectDelay = 2
         if service == nil {
+            // A try still waiting on the dead network would hold the new
+            // one back until it times out: started again (#73).
+            connectTask?.cancel()
+            connectTask = nil
             connect()
         } else if networkRefreshTask == nil {
             startPush()
@@ -466,8 +469,30 @@ final class AccountModel {
     /// Signed out: nothing more is written to the device or sent.
     private(set) var isClosed = false
 
+    /// Identities and storage, read again on each refresh, not only the
+    /// first connection; a failed read keeps what was there (#73).
+    private func refreshAccountDetails() async {
+        guard let service, !needsSignIn else { return }
+        if let found = try? await service.identities() { identities = found }
+        if let found = try? await service.quotas() { quotas = found }
+    }
+
+    /// The temporary mail of this account, one for all its windows.
+    func tempMailStore() -> TempMailStore {
+        if let tempMail { return tempMail }
+        let store = TempMailStore(account: self)
+        tempMail = store
+        return store
+    }
+
+    @ObservationIgnored private var tempMail: TempMailStore?
+
     func stop() {
         isClosed = true
+        // A connection still on its way doesn't come up after this (#73).
+        connectGeneration += 1
+        // The store holds the account as well: let both go.
+        tempMail = nil
         if let client = service?.client { Task { await client.close() } }
         for client in retiringClients { Task { await client.close() } }
         retiringClients = []
@@ -554,6 +579,7 @@ final class AccountModel {
         threadCache.removeAll()
         await flushDrafts(announce: false)
         await refreshMailboxes()
+        await refreshAccountDetails()
         for id in visible {
             guard !needsSignIn else { return }
             await refreshList(id)
@@ -752,7 +778,10 @@ final class AccountModel {
         }
         // Gone from the server: nothing more to read in it.
         guard let full = fetched else { return nil }
+        // The plain part may only say "open the HTML": both, as the Node
+        // service reads them (#73).
         return VerificationCode.find(subject: full.subject, text: ReplyComposer.plainText(of: full))
+            ?? VerificationCode.find(subject: full.subject, text: ReplyComposer.htmlText(of: full))
     }
 
     func search(_ text: String, position: Int = 0) async throws -> EmailPage {

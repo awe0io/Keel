@@ -72,6 +72,13 @@ public enum VerificationCode {
 
     /// The code in the subject or the text, without its separator.
     public static func find(subject: String?, text: String?) -> String? {
+        // CRLF as LF: a blank line ends the gap whichever way it was written,
+        // as in the Node service (#73).
+        func lines(_ value: String?) -> String? {
+            value?.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+        }
+        let subject = lines(subject)
+        let text = lines(text)
         for part in [subject, text].compactMap({ $0 }) where !part.isEmpty {
             if let code = near(part) { return code }
         }

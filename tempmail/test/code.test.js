@@ -35,3 +35,10 @@ test("reads a code out of HTML", () => {
   assert.equal(findCode("Sign in", htmlToText(html)), "731204");
   assert.equal(htmlToText("a &amp;lt; &#x4e2d;&#25991; &#99999999;"), "a &lt; 中文");
 });
+
+test("reads CRLF as LF, as the app does", () => {
+  for (const text of ["Your code is:\n\nSee below\n\n482913", "验证码\n123456\n\n订单 2048", "Code\n\n\nK7M2QX"]) {
+    assert.equal(findCode(null, text.replace(/\n/g, "\r\n")), findCode(null, text));
+  }
+  assert.equal(htmlToText("<p>a</p>\r\n\r\n\r\n<p>b</p>"), htmlToText("<p>a</p>\n\n\n<p>b</p>"));
+});

@@ -70,6 +70,9 @@ function near(text) {
 
 /** The code in the subject or the text, without its separator, or null. */
 export function findCode(subject, text) {
+  // CRLF as LF: a blank line between "\r\n"s still ends the gap, as in the app (#73).
+  subject = subject?.replace(/\r\n?/g, "\n");
+  text = text?.replace(/\r\n?/g, "\n");
   for (const part of [subject, text]) {
     if (!part) continue;
     const code = near(part);
@@ -88,6 +91,7 @@ export function findCode(subject, text) {
 /** Plain text of an HTML body, good enough to look for a code in. */
 export function htmlToText(html) {
   return html
+    .replace(/\r\n?/g, "\n")
     .replace(/<(script|style|head)[\s\S]*?<\/\1>/gi, " ")
     .replace(/<br\s*\/?>/gi, "\n")
     .replace(/<\/(p|div|tr|li|h[1-6]|table)>/gi, "\n")

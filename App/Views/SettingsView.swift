@@ -181,6 +181,9 @@ struct AccountSettingsView: View {
     @State private var reauthenticating = false
     @State private var grantingManagement = false
     @State private var vacationOn: Bool?
+    /// Counts each time this page shows, so the reply's state is read again
+    /// on the way back from its page (#73).
+    @State private var appearances = 0
 
     var body: some View {
         Form {
@@ -273,7 +276,8 @@ struct AccountSettingsView: View {
         }
         // Features come from the cache before connecting: look again once
         // the connection is up, not only when they change.
-        .task(id: account.features.vacation && account.service != nil) {
+        .onAppear { appearances += 1 }
+        .task(id: "\(account.features.vacation && account.service != nil)-\(appearances)") {
             // Again on the way back from the automatic reply.
             guard account.features.vacation, let service = account.service else { return }
             // A change still on its way from that page lands first.
