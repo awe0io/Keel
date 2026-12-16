@@ -20,7 +20,10 @@ struct ThreadView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
+            // Lazy: a long conversation does not make a web view for every
+            // open message at once, only as they scroll into view (#73).
+            // Made ones stay, with their measured heights.
+            LazyVStack(alignment: .leading, spacing: 0) {
                 Text(email.subject?.isEmpty == false ? email.subject! : String(localized: "无主题"))
                     .font(.title2.bold())
                     .padding(.horizontal, 16)
@@ -66,27 +69,58 @@ struct ThreadView: View {
             error = nil
             await load()
         }
+        // A reply that arrived, or a change made elsewhere, while it is
+        // open: read again, keeping what is folded and unfolded (#73).
+        // A task, so a newer change or leaving the reader cancels it: an
+        // older answer never lands, and nothing is marked read after.
+        .task(id: account.mailChanges) {
+            guard !emails.isEmpty else { return }
+            await reload()
+        }
         .toolbar { toolbar }
+    }
+
+    /// Drafts and deleted copies of a conversation stay out of the reader
+    /// unless that is where it was opened.
+    private func shown(_ thread: [Email]) -> [Email] {
+        let trash = account.mailbox(role: .trash)?.id
+        let visible = thread.filter { message in
+            if message.isIn(mailboxId) { return true }
+            if let trash, message.isIn(trash) { return false }
+            return !message.isDraft
+        }
+        return visible.isEmpty ? thread : visible
+    }
+
+    /// The conversation again after a change on the server. New messages
+    /// open (they are what changed); the rest stay as the user left them.
+    /// Gone altogether: left as it is, the list takes the row away.
+    private func reload() async {
+        guard let thread = try? await account.thread(email.threadId), !thread.isEmpty, !Task.isCancelled
+        else { return }
+        let next = shown(thread)
+        guard next != emails else { return }
+        let known = Set(emails.map(\.id))
+        let arrived = next.filter { !known.contains($0.id) }
+        withAnimation(Motion.standard) {
+            emails = next
+            expanded.formIntersection(next.map(\.id))
+            // All folded on purpose stays folded, but for what is new.
+            expanded.formUnion(arrived.filter { !$0.isSeen }.map(\.id))
+        }
+        account.markRead(arrived)
     }
 
     private func load() async {
         do {
             let thread = try await account.thread(email.threadId)
-            // Drafts and deleted copies of a conversation stay out of the reader
-            // unless that is where it was opened.
-            let trash = account.mailbox(role: .trash)?.id
-            let visible = thread.filter { message in
-                if message.isIn(mailboxId) { return true }
-                if let trash, message.isIn(trash) { return false }
-                return !message.isDraft
-            }
             // Deleted meanwhile (opened from an old list or the widget):
             // said so, not a spinner for good (#73).
             guard !thread.isEmpty else {
                 error = String(localized: "这封邮件已经不在了")
                 return
             }
-            emails = visible.isEmpty ? thread : visible
+            emails = shown(thread)
             // The newest and the unread ones open; older read ones fold.
             expanded = Set(emails.filter { !$0.isSeen }.map(\.id))
             if let last = emails.last { expanded.insert(last.id) }
