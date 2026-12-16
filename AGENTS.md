@@ -33,6 +33,7 @@
 - `scripts/dev-stalwart.sh`：在本机起一个临时 Stalwart（恢复模式，`127.0.0.1:18890`，账号 `admin` / `keel-dev-pass`，数据每次清空）。CI 和本地抓数据都用它。
 - `scripts/capture-fixtures.py`：往临时 Stalwart 里灌测试邮件，再把真实响应写进 Fixtures。
 - `scripts/demo-account.py`：在临时 Stalwart 里建演示账号 林晓 `lin@keel.test` / `keel-demo-pass`（普通用户，权限同 Stalwart 默认的 User 角色），灌一批像真实收件箱的邮件。截图用它，需要普通用户的集成测试也可以用（`--no-mail` 只建账号）。
+- `KeelTests/`：App 自己的单测（`AccountModel` 等状态层，KeelKit 的 `swift test` 够不到的部分），以 App 为宿主在模拟器上跑；CI 在“Build for the simulator”之后用 `scripts/app-tests.sh` 跑。
 - `KeelUITests/`：UI 测试，登录演示账号，逐页截图；`scripts/screenshots.sh` 在 iPhone 和 iPad 模拟器上跑它，把截图按名字导出来。
 
 ## 构建和测试
