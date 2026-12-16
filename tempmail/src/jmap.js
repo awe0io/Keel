@@ -104,16 +104,34 @@ export class JMAPClient {
     this.fetch = fetchImpl;
   }
 
+  /** Stalwart's address may be http only for a server on this machine. */
+  sameServer(url) {
+    const base = new URL(this.baseUrl);
+    const target = new URL(url);
+    return target.origin === base.origin;
+  }
+
   async request(url, init = {}) {
     let response;
-    try {
-      response = await this.fetch(url, {
-        ...init,
-        headers: { Authorization: this.authorization, Accept: "application/json", ...init.headers },
-        redirect: "follow",
-      });
-    } catch (error) {
-      throw new ApiError(502, "serverUnreachable", `连不上 Stalwart：${error.cause?.message ?? error.message}`);
+    // Redirects followed by hand, and only on Stalwart's own origin: the
+    // credentials never go to another site or down to plain HTTP (#73).
+    for (let hops = 0; ; hops++) {
+      try {
+        response = await this.fetch(url, {
+          ...init,
+          headers: { Authorization: this.authorization, Accept: "application/json", ...init.headers },
+          redirect: "manual",
+        });
+      } catch (error) {
+        throw new ApiError(502, "serverUnreachable", `连不上 Stalwart：${error.cause?.message ?? error.message}`);
+      }
+      if (response.status < 300 || response.status >= 400) break;
+      const location = response.headers.get("location");
+      const next = location ? new URL(location, url).toString() : null;
+      if (!next || hops >= 3 || !this.sameServer(next)) {
+        throw new ApiError(502, "serverError", `Stalwart 把请求转去了 ${next ?? "别处"}，为了不把凭据带过去，已经停下`);
+      }
+      url = next;
     }
     if (response.status === 401) {
       sessions.delete(this.key);
@@ -163,6 +181,10 @@ export class JMAPClient {
     }
     session.accountId = accountId;
     session.resolvedApiUrl = new URL(session.apiUrl, url).toString();
+    // The API on another site or on plain HTTP would get the credentials.
+    if (!this.sameServer(session.resolvedApiUrl)) {
+      throw new ApiError(502, "serverError", `Stalwart 的会话把 API 放在 ${session.resolvedApiUrl}，不是 ${this.baseUrl}，为了不把凭据带过去，已经停下`);
+    }
     session.hasStalwart = Boolean(session.accounts[accountId].accountCapabilities?.[STALWART]);
     sessions.set(this.key, { session, at: Date.now() });
     this.guard?.succeed(this.key);

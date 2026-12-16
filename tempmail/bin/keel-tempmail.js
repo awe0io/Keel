@@ -38,7 +38,8 @@ if (command === "serve") {
   if (apiToken && apiToken.length < 24) fail("KEEL_API_TOKEN 太短，至少 24 个字符（例如 openssl rand -hex 24）");
   const port = Number(env.PORT ?? 8787);
   const host = env.HOST ?? "127.0.0.1";
-  await serve({ stalwartUrl, apiToken, user, password }, { port, host });
+  const allowedOrigins = (env.KEEL_ALLOWED_ORIGINS ?? "").split(",").map((origin) => origin.trim()).filter(Boolean);
+  await serve({ stalwartUrl, apiToken, user, password, allowedOrigins }, { port, host });
   console.error(`keel-tempmail 在 http://${host}:${port} 上（REST /v1，MCP /mcp），连 ${stalwartUrl}`);
 } else {
   if (!user || !password) fail("stdio 模式要设置 KEEL_USER 和 KEEL_PASSWORD（应用密码）");

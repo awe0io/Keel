@@ -10,6 +10,8 @@ import { TempMail } from "./tempmail.js";
 import { handleMessage, SERVER_INFO } from "./mcp.js";
 
 const MAX_BODY = 1024 * 1024;
+/** Calls in one MCP batch: each may wait minutes for a code. */
+const MAX_BATCH = 10;
 
 export function basic(user, password) {
   return `Basic ${Buffer.from(`${user}:${password}`).toString("base64")}`;
@@ -22,10 +24,11 @@ function same(a, b) {
 }
 
 /**
- * @param {{ stalwartUrl: string, apiToken?: string, user?: string, password?: string, fetch?: typeof fetch }} config
+ * @param {{ stalwartUrl: string, apiToken?: string, user?: string, password?: string, allowedOrigins?: string[], fetch?: typeof fetch }} config
  */
 export function createApp(config) {
   const guard = new SignInGuard();
+  const allowedOrigins = new Set((config.allowedOrigins ?? []).map((origin) => origin.replace(/\/+$/, "").toLowerCase()));
 
   /** The Authorization header to sign in to Stalwart with, or null. */
   function authorizationFor(request) {
@@ -69,10 +72,21 @@ export function createApp(config) {
     const controller = new AbortController();
     response.on("close", () => controller.abort());
 
-    response.setHeader("Access-Control-Allow-Origin", "*");
-    response.setHeader("Access-Control-Allow-Headers", "Authorization, Content-Type, Mcp-Session-Id, Mcp-Protocol-Version");
-    response.setHeader("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS");
-    response.setHeader("Access-Control-Expose-Headers", "WWW-Authenticate");
+    // Scripts and agents send no Origin. A web page does, and only the
+    // ones listed in KEEL_ALLOWED_ORIGINS get in: otherwise any site the
+    // user opens could drive a service on localhost (DNS rebinding; MCP's
+    // Streamable HTTP asks servers to check it).
+    const origin = request.headers.origin;
+    if (origin) {
+      if (!allowedOrigins.has(origin.replace(/\/+$/, "").toLowerCase())) {
+        return send(response, 403, { error: { code: "forbiddenOrigin", message: `不接受来自 ${origin} 的网页请求` } });
+      }
+      response.setHeader("Access-Control-Allow-Origin", origin);
+      response.setHeader("Vary", "Origin");
+      response.setHeader("Access-Control-Allow-Headers", "Authorization, Content-Type, Mcp-Session-Id, Mcp-Protocol-Version");
+      response.setHeader("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS");
+      response.setHeader("Access-Control-Expose-Headers", "WWW-Authenticate");
+    }
     if (request.method === "OPTIONS") return send(response, 204);
 
     try {
@@ -84,9 +98,18 @@ export function createApp(config) {
         const match = pattern.exec(path);
         if (!match) continue;
         if (request.method !== method) continue;
+        // Credentials before the body: a stranger can't hold a connection
+        // open by sending one slowly.
+        const mail = openMail(request);
         const body = method === "POST" ? await readJSON(request, true) : undefined;
-        const params = match.slice(1).map(decodeURIComponent);
-        const result = await run(openMail(request), params, url.searchParams, body, controller.signal);
+        const params = match.slice(1).map((part) => {
+          try {
+            return decodeURIComponent(part);
+          } catch {
+            throw new ApiError(400, "invalidArguments", "地址里的编码不对");
+          }
+        });
+        const result = await run(mail, params, url.searchParams, body, controller.signal);
         return send(response, status, result);
       }
       if (routes.some(([, pattern]) => pattern.test(path))) {
@@ -114,6 +137,9 @@ export function createApp(config) {
     // them hears 401 before it lists the tools, not in the middle of a call.
     const mailFor = () => openMail(request);
     const batch = Array.isArray(message);
+    if (batch && message.length > MAX_BATCH) {
+      return send(response, 400, { jsonrpc: "2.0", id: null, error: { code: -32600, message: `一次最多 ${MAX_BATCH} 个调用` } });
+    }
     const answers = [];
     for (const one of batch ? message : [message]) {
       if (one?.method && one.method !== "initialize" && !one.method.startsWith("notifications/") && one.method !== "ping") {
@@ -169,8 +195,10 @@ async function readJSON(request, optional) {
 
 export function serve(config, { port = 8787, host = "127.0.0.1" } = {}) {
   const server = createServer(createApp(config));
-  // Waiting for a code can take minutes.
-  server.requestTimeout = 0;
+  // The whole request (headers and body) has to arrive in this time, so a
+  // slow sender can't hold connections. Answering may still take minutes
+  // (waiting for a code): that isn't counted.
+  server.requestTimeout = 30_000;
   server.headersTimeout = 30_000;
   return new Promise((resolve) => server.listen(port, host, () => resolve(server)));
 }

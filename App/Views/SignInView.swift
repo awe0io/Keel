@@ -131,7 +131,11 @@ struct SignInView: View {
         }
         if let found = model.found, step != .email, step != .server {
             answers.append(
-                Answer(id: .server, label: String(localized: "服务器"), value: found.baseURL.host() ?? model.server, verified: found.isStalwart))
+                Answer(
+                    id: .server, label: String(localized: "服务器"),
+                    // Where the password will go, not just what was typed.
+                    value: found.redirectedHost ?? found.baseURL.host() ?? model.server,
+                    verified: found.isStalwart && found.redirectedHost == nil))
         }
         if step == .password, model.usernameDiffers {
             answers.append(Answer(id: .username, label: String(localized: "用户名"), value: model.username, verified: false))
@@ -253,6 +257,14 @@ struct SignInView: View {
                     SecureField("密码", text: $model.password, prompt: Text("密码或应用密码"))
                         .textContentType(.password)
                         .submitLabel(.go)
+                }
+                if let found = model.found, let moved = found.redirectedHost {
+                    // The server sent the sign-in on to another host: the
+                    // password goes there, so say so before it's typed.
+                    Label("\(found.baseURL.host() ?? model.server) 把登录转到了 \(moved)，密码会发到那里。确认是你的服务器再继续。", systemImage: "exclamationmark.triangle.fill")
+                        .font(.footnote)
+                        .foregroundStyle(.blue)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 hint(for: .password)
             }
