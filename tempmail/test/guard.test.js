@@ -21,3 +21,16 @@ test("after a few failures no new credentials are tried", () => {
   now = 5101;
   guard.check("d", false);
 });
+
+test("credentials that signed in before get through a pause", () => {
+  let now = 0;
+  const guard = new SignInGuard({ rejectFor: 10, window: 5000, maxFailures: 3, now: () => now });
+  guard.succeed("mine");
+  for (const key of ["a", "b", "c"]) guard.fail(key);
+  now = 100;
+  assert.throws(() => guard.check("d"), (e) => e.status === 429);
+  guard.check("mine");
+  // Turned down once, they are strangers again.
+  guard.fail("mine");
+  assert.throws(() => guard.check("mine"), (e) => e.status === 401);
+});

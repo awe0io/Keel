@@ -33,10 +33,33 @@ export class SignInGuard {
     this.now = now;
     this.rejected = new Map();
     this.failures = [];
+    /** Credentials that signed in, by when: they get through the pause
+     * after a burst of failures, which strangers' wrong ones cause. */
+    this.signedIn = new Map();
+    this.knownFor = 24 * 60 * 60_000;
+    this.pruned = 0;
   }
 
-  check(key, known) {
+  isKnown(key) {
+    const at = this.signedIn.get(key);
+    return at !== undefined && at > this.now() - this.knownFor;
+  }
+
+  succeed(key) {
+    this.signedIn.set(key, this.now());
+  }
+
+  /** Drops what has run out, so the maps don't grow without end. */
+  prune(now) {
+    if (now - this.pruned < 60_000) return;
+    this.pruned = now;
+    for (const [key, until] of this.rejected) if (until <= now) this.rejected.delete(key);
+    for (const [key, at] of this.signedIn) if (at <= now - this.knownFor) this.signedIn.delete(key);
+  }
+
+  check(key, known = this.isKnown(key)) {
     const now = this.now();
+    this.prune(now);
     const until = this.rejected.get(key);
     if (until && until > now) throw unauthorized();
     if (until) this.rejected.delete(key);
@@ -48,6 +71,7 @@ export class SignInGuard {
 
   fail(key) {
     const now = this.now();
+    this.signedIn.delete(key);
     this.rejected.set(key, now + this.rejectFor);
     this.failures.push(now);
   }
@@ -125,7 +149,10 @@ export class JMAPClient {
     // Signed in meanwhile, by a request that queued ahead.
     const cached = sessions.get(this.key);
     if (cached && cached.at > Date.now() - SESSION_TTL) return cached.session;
-    this.guard?.check(this.key, false);
+    // Credentials that signed in before (the fixed token's account renewing
+    // its session) still get through while strangers' failures pause
+    // new ones.
+    this.guard?.check(this.key);
     const url = `${this.baseUrl}/jmap/session`;
     const session = await this.request(url);
     // Signed in, but nothing to use: Stalwart says so for a failed login too.
@@ -138,6 +165,7 @@ export class JMAPClient {
     session.resolvedApiUrl = new URL(session.apiUrl, url).toString();
     session.hasStalwart = Boolean(session.accounts[accountId].accountCapabilities?.[STALWART]);
     sessions.set(this.key, { session, at: Date.now() });
+    this.guard?.succeed(this.key);
     return session;
   }
 

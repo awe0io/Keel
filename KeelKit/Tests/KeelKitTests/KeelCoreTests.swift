@@ -751,6 +751,7 @@ extension OAuthTests {
         metadata.authorizationEndpoint = moved(metadata.authorizationEndpoint)
         metadata.tokenEndpoint = token.map { URL(string: $0)! } ?? moved(metadata.tokenEndpoint)
         metadata.registrationEndpoint = metadata.registrationEndpoint.map(moved)
+        metadata.revocationEndpoint = metadata.revocationEndpoint.map(moved)
         return metadata
     }
 
@@ -773,6 +774,19 @@ extension OAuthTests {
         // Redirected to another HTTPS server: that one answers for itself.
         let moved = URL(string: "https://login.example.org/.well-known/oauth-authorization-server")!
         #expect(OAuthClient.trusts(try metadata(issuer: "https://login.example.org"), from: base, answeredBy: moved))
+        // The server asked, with an endpoint on a third party: not taken,
+        // even though the issuer is right (#73).
+        for path in [\OAuthMetadata.authorizationEndpoint, \.tokenEndpoint] {
+            var elsewhere = try metadata(issuer: "https://mail.example.org")
+            elsewhere[keyPath: path] = URL(string: "https://evil.example/oauth")!
+            #expect(!OAuthClient.trusts(elsewhere, from: base, answeredBy: nil))
+        }
+        var registration = try metadata(issuer: "https://mail.example.org")
+        registration.registrationEndpoint = URL(string: "https://evil.example/register")!
+        #expect(!OAuthClient.trusts(registration, from: base, answeredBy: nil))
+        var revocation = try metadata(issuer: "https://mail.example.org")
+        revocation.revocationEndpoint = URL(string: "https://evil.example/revoke")!
+        #expect(!OAuthClient.trusts(revocation, from: base, answeredBy: nil))
         // A local server on plain HTTP, as the captured metadata comes.
         let local = URL(string: "http://127.0.0.1:18890")!
         #expect(OAuthClient.trusts(try metadata(issuer: "http://127.0.0.1:18890"), from: local, answeredBy: nil))

@@ -18,17 +18,25 @@ const token = "test-token-0123456789abcdefghij";
 
 let server;
 let base;
+/** The same service with a fixed token: it is that one account's. */
+let tokenServer;
+let tokenBase;
 
 before(async () => {
   if (skip) return;
-  server = await serve({ stalwartUrl: url, apiToken: token, user, password }, { port: 0 });
+  server = await serve({ stalwartUrl: url, user, password }, { port: 0 });
   base = `http://127.0.0.1:${server.address().port}`;
+  tokenServer = await serve({ stalwartUrl: url, apiToken: token, user, password }, { port: 0 });
+  tokenBase = `http://127.0.0.1:${tokenServer.address().port}`;
 });
 
-after(() => server?.close());
+after(() => {
+  server?.close();
+  tokenServer?.close();
+});
 
-async function api(method, path, { body, authorization = auth } = {}) {
-  const response = await fetch(base + path, {
+async function api(method, path, { body, authorization = auth, at = base } = {}) {
+  const response = await fetch(at + path, {
     method,
     headers: { ...(authorization ? { Authorization: authorization } : {}), ...(body ? { "Content-Type": "application/json" } : {}) },
     body: body ? JSON.stringify(body) : undefined,
@@ -151,8 +159,11 @@ test("REST: bad input and missing credentials", { skip }, async () => {
   assert.match(anonymous.headers.get("www-authenticate"), /Basic/);
   assert.equal((await api("GET", "/v1/nope")).status, 404);
   assert.equal((await api("PUT", "/v1/addresses")).status, 405);
-  // The fixed token stands for the configured account.
-  assert.equal((await api("GET", "/v1/addresses", { authorization: `Bearer ${token}` })).status, 200);
+  // The fixed token stands for the configured account, and with one set
+  // nothing else gets through, not even the account's own password.
+  assert.equal((await api("GET", "/v1/addresses", { authorization: `Bearer ${token}`, at: tokenBase })).status, 200);
+  assert.equal((await api("GET", "/v1/addresses", { at: tokenBase })).status, 401);
+  assert.equal((await api("GET", "/v1/addresses", { authorization: "Bearer not-the-token", at: tokenBase })).status, 401);
 });
 
 test("REST: rejected credentials are not sent to Stalwart twice", { skip }, async () => {
