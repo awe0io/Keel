@@ -499,13 +499,7 @@ struct CodeBanner: View {
         .floatingGlass(in: Capsule())
         .padding(.horizontal, 16)
         .contentShape(Capsule())
-        .onTapGesture {
-            store.copy(arrived.code, isCode: true)
-            Task {
-                try? await Task.sleep(for: .seconds(1.2))
-                withAnimation(Motion.standard) { store.dismissArrived(arrived) }
-            }
-        }
+        .onTapGesture(perform: copyAndDismiss)
         .gesture(
             DragGesture(minimumDistance: 12).onEnded { drag in
                 if drag.translation.height < 0 {
@@ -523,7 +517,15 @@ struct CodeBanner: View {
         .accessibilityLabel("验证码 \(arrived.code)，发到 \(name)")
         .accessibilityAddTraits(.isButton)
         .accessibilityHint("轻点拷贝")
-        .accessibilityAction { store.copy(arrived.code, isCode: true) }
+        .accessibilityAction { copyAndDismiss() }
+    }
+
+    private func copyAndDismiss() {
+        store.copy(arrived.code, isCode: true)
+        Task {
+            try? await Task.sleep(for: .seconds(1.2))
+            withAnimation(Motion.standard) { store.dismissArrived(arrived) }
+        }
     }
 
     /// The address's name, before the dot the server adds.

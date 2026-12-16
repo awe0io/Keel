@@ -147,7 +147,7 @@ struct LiveTracingView: View {
                     }
                 } header: {
                     HStack {
-                        Text("\(shown.count) 条")
+                        Text("\(shown.count) 条").monospacedDigit()
                         Spacer()
                         Menu {
                             Picker("类别", selection: $kind) {

@@ -339,6 +339,7 @@ private struct MessageView: View {
                 // started earlier, a wrong clock).
                 Text(MailDateFormatter.detailString(for: email.receivedAt))
                     .font(.footnote)
+                    .monospacedDigit()
                     .foregroundStyle(.secondary)
             }
             .contentShape(Rectangle())

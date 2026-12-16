@@ -141,6 +141,14 @@ struct AdminFieldRow: View {
         case .secret, .secretText:
             if revealsSecrets, let secret = value.stringValue, !secret.isEmpty, secret != maskedSecret {
                 AdminRevealedSecret(label: label, secret: secret)
+            } else if editable && format == .secretText {
+                // A key or certificate runs over many lines: a one-line
+                // secure field would lose them.
+                NavigationLink {
+                    AdminTextPage(title: label, value: $value, editable: true, monospaced: true, nullable: nullable, secret: true)
+                } label: {
+                    LabeledContent(label, value: summary)
+                }
             } else if editable {
                 AdminTextField(
                     label: label, placeholder: value == .string(maskedSecret) ? String(localized: "已设置") : String(localized: "未设置"), format: format,
@@ -277,6 +285,9 @@ struct AdminTextPage: View {
     let editable: Bool
     let monospaced: Bool
     let nullable: Bool
+    /// A secret the server masks: the page opens empty, and leaving it
+    /// empty keeps the one the server has.
+    var secret = false
     @State private var text = ""
     /// What the page opened with: only a change to it goes back.
     @State private var opened = ""
@@ -292,6 +303,16 @@ struct AdminTextPage: View {
                     .textInputAutocapitalization(monospaced ? .never : .sentences)
                     .autocorrectionDisabled(monospaced)
                     .padding(.horizontal, 12)
+                    .overlay(alignment: .topLeading) {
+                        if secret && text.isEmpty {
+                            Text(value == .string(maskedSecret) ? "已设置。留空就保留原来的。" : "未设置")
+                                .font(font)
+                                .foregroundStyle(.tertiary)
+                                .padding(.horizontal, 17)
+                                .padding(.vertical, 8)
+                                .allowsHitTesting(false)
+                        }
+                    }
             } else {
                 ScrollView {
                     Text(text.isEmpty ? "—" : text)
@@ -308,7 +329,7 @@ struct AdminTextPage: View {
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
-                    Clipboard.copy(text)
+                    Clipboard.copy(text, expiresIn: secret ? 300 : nil)
                     copied = true
                     Feedback.success()
                 } label: {
@@ -318,7 +339,8 @@ struct AdminTextPage: View {
             }
         }
         .onAppear {
-            text = value.stringValue ?? ""
+            let current = value.stringValue ?? ""
+            text = secret && current == maskedSecret ? "" : current
             opened = text
         }
         // Also when the page turned read-only while it was open (the form

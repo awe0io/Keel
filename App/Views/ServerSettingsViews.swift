@@ -699,6 +699,7 @@ struct AppPasswordsView: View {
                         if let created = password.createdAt {
                             Text("创建于 \(MailDateFormatter.listString(for: created))")
                                 .font(.footnote)
+                                .monospacedDigit()
                                 .foregroundStyle(.secondary)
                         }
                     }

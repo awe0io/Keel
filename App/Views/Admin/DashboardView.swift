@@ -526,7 +526,7 @@ private struct ChartTile: View {
                 AxisMarks(position: .leading, values: .automatic(desiredCount: 3)) { value in
                     AxisGridLine()
                     AxisValueLabel {
-                        if let number = value.as(Double.self) { Text(MetricText.format(number, item.format)) }
+                        if let number = value.as(Double.self) { Text(MetricText.format(number, item.format)).monospacedDigit() }
                     }
                 }
             }
@@ -534,7 +534,7 @@ private struct ChartTile: View {
                 AxisMarks(values: .automatic(desiredCount: 4)) { value in
                     AxisGridLine()
                     AxisValueLabel {
-                        if let date = value.as(Date.self) { Text(tick(date)) }
+                        if let date = value.as(Date.self) { Text(tick(date)).monospacedDigit() }
                     }
                 }
             }
