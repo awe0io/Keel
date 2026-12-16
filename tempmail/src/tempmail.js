@@ -235,7 +235,8 @@ export class TempMail {
     // address is not its mail, and clearing it away must not take them.
     const outgoing = boxes.filter((b) => b.role === "drafts" || b.role === "sent").map((b) => b.id);
     const wanted = addresses.map((a) => a.email);
-    const pageSize = 100;
+    // One Email/get per page: within what the server takes in a get.
+    const pageSize = Math.max(1, Math.min(100, await this.client.limit("maxObjectsInGet", 500)));
     const found = [];
     // A minute's grace for the server's clock and this one disagreeing.
     const after = jmapDate(new Date(from.getTime() - 60_000));
@@ -269,8 +270,11 @@ export class TempMail {
     const ids = found.filter((e) => inbox && e.mailboxIds?.[inbox]).map((e) => e.id);
     if (!ids.length) return;
     const folder = await this.folder(boxes);
-    const update = Object.fromEntries(ids.map((id) => [id, { [`mailboxIds/${inbox}`]: null, [`mailboxIds/${folder}`]: true }]));
-    await this.client.call([["Email/set", { update }]]);
+    const size = await this.client.limit("maxObjectsInSet", 500);
+    for (const part of chunks(ids, size)) {
+      const update = Object.fromEntries(part.map((id) => [id, { [`mailboxIds/${inbox}`]: null, [`mailboxIds/${folder}`]: true }]));
+      await this.client.call([["Email/set", { update }]]);
+    }
     for (const email of found) {
       if (!ids.includes(email.id)) continue;
       delete email.mailboxIds[inbox];

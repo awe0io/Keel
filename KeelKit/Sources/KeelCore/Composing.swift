@@ -303,7 +303,9 @@ public enum AddressFormatter {
     /// `Alice Chen <alice@example.org>`, or just the address.
     public static func full(_ address: EmailAddress) -> String {
         guard let name = address.name, !name.isEmpty, name != address.email else { return address.email }
-        let needsQuotes = name.contains(where: { ",;<>\"@".contains($0) })
+        // Quoted when it holds what `parse` splits on, the full-width
+        // comma and semicolon of a Chinese name too (#73).
+        let needsQuotes = name.contains(where: { ",;<>\"@，；\n".contains($0) })
         return needsQuotes ? "\"\(name.replacingOccurrences(of: "\"", with: ""))\" <\(address.email)>" : "\(name) <\(address.email)>"
     }
 
