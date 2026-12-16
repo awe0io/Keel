@@ -23,7 +23,6 @@ print(best[1])
 xcrun simctl boot "$udid" 2>/dev/null || true
 xcrun simctl bootstatus "$udid" -b >/dev/null
 
-set -o pipefail
 xcodebuild test-without-building \
   -project Keel.xcodeproj \
   -scheme Keel \

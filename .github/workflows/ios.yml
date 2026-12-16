@@ -161,6 +161,7 @@ jobs:
       # and its UI tests: minutes, not the 40 the screenshots take. Those
       # run by hand (screenshots.yml).
       - name: Build for the simulator
+        id: simulator
         if: ${{ !cancelled() && needs.plan.outputs.simulator == 'true' }}
         run: |
           set -o pipefail
@@ -175,7 +176,7 @@ jobs:
       # The app's own unit tests (KeelTests) on a simulator, from that
       # build: seconds, not the UI tests' minutes.
       - name: App unit tests
-        if: ${{ !cancelled() && needs.plan.outputs.simulator == 'true' }}
+        if: ${{ !cancelled() && steps.simulator.outcome == 'success' }}
         run: scripts/app-tests.sh
       # Every Chinese string the build pulled out needs English in the
       # String Catalog (#6), or it shows in Chinese on an English phone.

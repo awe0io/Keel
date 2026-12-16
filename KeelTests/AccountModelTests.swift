@@ -18,6 +18,8 @@ struct AccountModelTests {
             auth: .password, serverImplementation: nil)
     }
 
+    /// Only the account list goes here; the model keeps drafts and the
+    /// cache in the app's own folder, under the account's (fresh) id.
     func store() -> AccountStore {
         AccountStore(directory: FileManager.default.temporaryDirectory.appending(path: "keel-tests-\(UUID().uuidString)"))
     }
@@ -33,7 +35,11 @@ struct AccountModelTests {
     @Test func anOfflineDraftIsKeptOnTheDevice() async throws {
         let id = UUID()
         let account = AccountModel(config: config(id: id), store: store())
-        defer { account.outbox.clear() }
+        defer {
+            // Closed first: a flush the model queued finds it closed.
+            account.stop()
+            account.outbox.clear()
+        }
         let pending = UUID()
         account.keepDraft(message("写到一半"), replacing: "server-draft", pending: pending, announce: false)
         #expect(account.pendingDrafts.map(\.id) == [pending])
@@ -53,7 +59,11 @@ struct AccountModelTests {
     /// Kept again from the same composer: one copy, the newest.
     @Test func keepingAgainReplacesTheDeviceCopy() {
         let account = AccountModel(config: config(), store: store())
-        defer { account.outbox.clear() }
+        defer {
+            // Closed first: a flush the model queued finds it closed.
+            account.stop()
+            account.outbox.clear()
+        }
         let pending = UUID()
         account.keepDraft(message("一"), replacing: nil, pending: pending, announce: false)
         account.keepDraft(message("一二"), replacing: nil, pending: pending, announce: false)
@@ -65,7 +75,11 @@ struct AccountModelTests {
     @Test func aDiscardedDraftIsGoneForGood() {
         let id = UUID()
         let account = AccountModel(config: config(id: id), store: store())
-        defer { account.outbox.clear() }
+        defer {
+            // Closed first: a flush the model queued finds it closed.
+            account.stop()
+            account.outbox.clear()
+        }
         let pending = UUID()
         account.keepDraft(message("不要了"), replacing: nil, pending: pending, announce: false)
         account.discardPendingDraft(pending)
