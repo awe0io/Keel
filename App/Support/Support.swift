@@ -90,6 +90,19 @@ extension CustomizableToolbarContent {
     }
 }
 
+extension ToolbarContent {
+    /// Plain text in a bar, without the glass capsule iOS 26 puts around
+    /// each item, which makes it look like a button (#68).
+    @ToolbarContentBuilder
+    func withoutSharedGlass() -> some ToolbarContent {
+        if #available(iOS 26.0, *) {
+            self.sharedBackgroundVisibility(.hidden)
+        } else {
+            self
+        }
+    }
+}
+
 extension EnvironmentValues {
     /// The namespace sheets zoom out of their toolbar buttons in.
     @Entry var sheetZoom: Namespace.ID?

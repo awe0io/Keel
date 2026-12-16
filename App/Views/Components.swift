@@ -114,6 +114,8 @@ struct UndoBar: View {
         .padding(.leading, 20)
         .padding(.trailing, 8)
         .padding(.vertical, 8)
+        // As tall as the offline bar: the two take the same place (#68).
+        .frame(minHeight: 44)
         .floatingGlass(in: Capsule())
         .padding(.horizontal, 16)
         .padding(.bottom, 8)
