@@ -251,15 +251,25 @@ jobs:
           set -euo pipefail
           (cd release && sha256sum -- *.ipa > SHA256SUMS.txt)
           tag="v$VERSION"
-          if ! gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+          # A draft first, made public only once the files are on it: a run
+          # that stops halfway leaves no empty release behind (which would
+          # also count as the newest and skip the next evening's run).
+          if draft=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft -q .isDraft 2>/dev/null); then
+            if [ "$draft" = false ]; then
+              # Already out: a run again doesn't swap the files people downloaded.
+              echo "$tag is already published; its files stay as they are"
+              exit 0
+            fi
+          else
             gh release create "$tag" \
               --repo "$GITHUB_REPOSITORY" \
               --target "$GITHUB_SHA" \
               --title "Keel $VERSION" \
               --generate-notes \
-              --latest
+              --draft
           fi
           gh release upload "$tag" release/* --clobber --repo "$GITHUB_REPOSITORY"
+          gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --latest
 
   preview:
     name: Preview build

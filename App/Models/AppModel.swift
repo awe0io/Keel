@@ -88,7 +88,7 @@ final class AppModel {
         // Every window shows the same account: switching now would close a
         // composer that is still sending, in this window or another.
         if let current = account, current.sending > 0 {
-            current.toast = Toast(message: String(localized: "正在发送邮件，发完再切换账号"))
+            current.toast = Toast(message: String(localized: "正在发送邮件，发完再切换账号"), kind: .info)
             return
         }
         currentId = id
@@ -106,7 +106,7 @@ final class AppModel {
             config.email = same.config.email
             try didReauthenticate(config, credential: credential, id: same.config.id)
             select(same.config.id)
-            same.toast = Toast(message: String(localized: "\(same.config.email) 已经在 Keel 里了，更新了它的登录信息"))
+            same.toast = Toast(message: String(localized: "\(same.config.email) 已经在 Keel 里了，更新了它的登录信息"), kind: .success)
             return
         }
         try store.save(config, credential: credential)

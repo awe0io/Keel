@@ -61,6 +61,9 @@ struct SignInView: View {
         .scrollBounceBehavior(.basedOnSize)
         .safeAreaInset(edge: .bottom) { actions }
         .background(Color.keelBackground)
+        // In a sheet: not swiped away while signing in or welcoming, which
+        // would carry on and switch accounts out of sight.
+        .interactiveDismissDisabled(model.isWorking || justFound || welcome != nil)
         .animation(reduceMotion ? .easeInOut(duration: 0.2) : Motion.gentle, value: step)
         .animation(reduceMotion ? .easeInOut(duration: 0.2) : Motion.gentle, value: welcome)
         .animation(Motion.standard, value: model.error)
@@ -164,7 +167,7 @@ struct SignInView: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .disabled(model.isWorking || welcome != nil || !canGoBack(to: answer.id))
+                .disabled(model.isWorking || justFound || welcome != nil || !canGoBack(to: answer.id))
                 .accessibilityLabel("\(answer.label) \(answer.value)")
                 .accessibilityHint(canGoBack(to: answer.id) ? String(localized: "回去修改") : "")
                 .transition(.opacity)
@@ -531,9 +534,12 @@ struct SignInView: View {
             step = model.usesPassword ? .password : .method
             return
         }
+        let from = step
         justFound = true
         try? await Task.sleep(for: .milliseconds(reduceMotion ? 300 : 700))
         justFound = false
+        // The address changed during the pause: stay where it is now.
+        guard step == from, model.found == found else { return }
         step = model.usesPassword ? .password : .method
     }
 

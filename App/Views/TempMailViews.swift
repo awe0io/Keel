@@ -124,6 +124,9 @@ final class TempMailStore {
             var tidied: [MaskedEmail] = []
             if !due.isEmpty, (try? await trashMail(of: due)) != nil { tidied = due }
             let stale = (try? await service.clearExpiredTemporaryAddresses(among: tidied, before: cutoff)) ?? []
+            // A newer look began while tidying: its list is the one to show,
+            // and this older one would drop an address made in between.
+            guard generation == loadGeneration else { return }
             // Switched off elsewhere: it takes no mail, so it is not offered.
             let fetched = all.filter {
                 TempMail.isOurs($0) && $0.enable && !stale.contains($0.id) && !discarded.contains($0.id)
@@ -418,7 +421,7 @@ struct TempMailEntryRow: View {
         } else if let newest, store.copied == newest.email {
             Text("地址已拷贝")
                 .font(.subheadline)
-                .foregroundStyle(Color.accentColor)
+                .foregroundStyle(Color.green)
         } else if let code {
             CodeChip(store: store, code: code)
                 .accessibilityHidden(true)
@@ -736,7 +739,7 @@ private struct TempStatusLine: View {
         let mail = count == 0 ? (isExpired ? String(localized: "没有收到邮件") : String(localized: "等邮件中")) : String(localized: "\(count) 封邮件")
         Group {
             if store.copied == address.email {
-                Text("已拷贝").foregroundStyle(Color.accentColor)
+                Text("已拷贝").foregroundStyle(Color.green)
             } else if let expiresAt = address.expiresAt, !isExpired {
                 let left = expiresAt.timeIntervalSinceNow
                 Text("\(left < 60 ? String(localized: "不到 1 分钟") : MaskedText.remaining(until: expiresAt)) · \(mail)")
@@ -805,7 +808,8 @@ struct CodeChip: View {
                 .padding(.horizontal, 12)
                 .frame(minHeight: 30)
                 .background(Color.keelAccentSoft, in: Capsule())
-                .foregroundStyle(Color.accentColor)
+                // Copied is done: green, as everywhere (hard rule 21).
+                .foregroundStyle(store.copied == code ? Color.green : Color.accentColor)
                 // The capsule stays small; the tap area is 44 high.
                 .padding(.vertical, 7)
                 .contentShape(Rectangle())
@@ -827,7 +831,7 @@ private struct CopyIconButton: View {
         } label: {
             Image(systemName: store.copied == text ? "checkmark" : "doc.on.doc")
                 .font(.body)
-                .foregroundStyle(Color.accentColor)
+                .foregroundStyle(store.copied == text ? Color.green : Color.accentColor)
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
                 .contentTransition(.symbolEffect(.replace))

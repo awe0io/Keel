@@ -221,6 +221,8 @@ struct AccountRootView: View {
                 VStack(spacing: 8) {
                     if let toast = account.toast {
                         ToastView(toast: toast) {
+                            // Only this one: a newer toast stays.
+                            guard account.toast?.id == toast.id else { return }
                             withAnimation(Motion.standard) { account.toast = nil }
                         }
                     }

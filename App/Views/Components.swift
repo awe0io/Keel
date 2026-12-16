@@ -162,14 +162,14 @@ struct OfflineBar: View {
     }
 }
 
-/// An error at the top of the screen; goes away on its own or on a tap.
+/// A note at the top of the screen; goes away on its own or on a tap.
 struct ToastView: View {
     let toast: Toast
     let dismiss: () -> Void
 
     var body: some View {
         HStack(spacing: 8) {
-            Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.red)
+            Image(systemName: symbol).foregroundStyle(tint)
             Text(toast.message).font(.subheadline).lineLimit(3)
         }
         .padding(.horizontal, 16)
@@ -180,11 +180,29 @@ struct ToastView: View {
         .task(id: toast.id) {
             // VoiceOver says it: nothing has focus up there.
             AccessibilityNotification.Announcement(toast.message).post()
-            try? await Task.sleep(for: .seconds(5))
+            // Replaced by another toast: this task is cancelled, and must
+            // not take the new one away with it.
+            do { try await Task.sleep(for: .seconds(5)) } catch { return }
             dismiss()
         }
         .slideTransition(from: .top)
         .accessibilityAddTraits(.isButton)
+    }
+
+    private var symbol: String {
+        switch toast.kind {
+        case .error: "exclamationmark.circle.fill"
+        case .info: "info.circle.fill"
+        case .success: "checkmark.circle.fill"
+        }
+    }
+
+    private var tint: Color {
+        switch toast.kind {
+        case .error: .red
+        case .info: .blue
+        case .success: .green
+        }
     }
 }
 

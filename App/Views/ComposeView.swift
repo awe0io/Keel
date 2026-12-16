@@ -456,7 +456,7 @@ struct ComposeView: View {
                     self.error = String(localized: "改动之前的那一版其实已经发出去了。要把改过的这一版也发出去，再点一次发送。")
                     return
                 }
-                account.toast = Toast(message: String(localized: "刚才那次其实已经发出去了，没有再发一遍"))
+                account.toast = Toast(message: String(localized: "刚才那次其实已经发出去了，没有再发一遍"), kind: .info)
             }
             didSend = true
             dismiss()
