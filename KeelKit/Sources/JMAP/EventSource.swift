@@ -68,9 +68,15 @@ public struct EventSourceParser: Sendable {
 }
 
 /// Splits bytes into lines on `\n`, `\r\n` or `\r`, keeping empty lines.
+/// A byte order mark at the very start is dropped (as the standard says),
+/// and a line longer than `maxLine` is cut there, so a server that never
+/// ends one can't fill the memory.
 public struct EventSourceLineSplitter: Sendable {
+    public static let maxLine = 1 << 20
     private var buffer: [UInt8] = []
     private var lastWasCR = false
+    /// Bytes of a byte order mark seen at the start, until it is ruled out.
+    private var start: [UInt8]? = []
 
     public init() {}
 
@@ -83,6 +89,17 @@ public struct EventSourceLineSplitter: Sendable {
     }
 
     public mutating func feed(_ byte: UInt8) -> String? {
+        if var seen = start {
+            let bom: [UInt8] = [0xEF, 0xBB, 0xBF]
+            if byte == bom[seen.count] {
+                seen.append(byte)
+                start = seen.count == bom.count ? nil : seen
+                return nil
+            }
+            // Not a byte order mark after all: what was held back is text.
+            start = nil
+            buffer.append(contentsOf: seen)
+        }
         switch byte {
         case 0x0A:  // \n
             if lastWasCR {
@@ -95,13 +112,17 @@ public struct EventSourceLineSplitter: Sendable {
             return flush()
         default:
             lastWasCR = false
-            buffer.append(byte)
+            if buffer.count < Self.maxLine { buffer.append(byte) }
             return nil
         }
     }
 
     public mutating func finish() -> [String] {
-        buffer.isEmpty ? [] : [flush()]
+        if let seen = start {
+            buffer.append(contentsOf: seen)
+            start = nil
+        }
+        return buffer.isEmpty ? [] : [flush()]
     }
 
     private mutating func flush() -> String {

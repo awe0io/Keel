@@ -187,8 +187,15 @@ enum WidgetBridge {
         guard snapshot != written, let store = WidgetStore.shared() else { return }
         written = snapshot
         queue.async {
-            try? store.save(snapshot)
-            WidgetCenter.shared.reloadTimelines(ofKind: WidgetSnapshot.kind)
+            do {
+                try store.save(snapshot)
+                WidgetCenter.shared.reloadTimelines(ofKind: WidgetSnapshot.kind)
+            } catch {
+                // Not on disk: the same snapshot is written again next time,
+                // not skipped as done, or the widget keeps an old account's
+                // mail after signing out (#73).
+                Task { @MainActor in if written == snapshot { written = nil } }
+            }
         }
     }
 }

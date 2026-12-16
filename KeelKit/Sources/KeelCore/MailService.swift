@@ -345,6 +345,9 @@ public actor MailService {
     }
 
     private func query(filter: JSONValue, position: Int, limit: Int) async throws -> EmailPage {
+        // The ids go to one Email/get and one Thread/get: no more than the
+        // server takes in a get (#73). A shorter page loads more as it scrolls.
+        let limit = min(limit, max(1, await limits().maxObjectsInGet))
         var builder = RequestBuilder()
         let query = builder.call(
             "Email/query",

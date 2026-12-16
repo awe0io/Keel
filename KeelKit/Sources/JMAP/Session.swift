@@ -127,7 +127,10 @@ public struct SessionEndpoints: Sendable, Equatable {
     }
 
     public func downloadURL(accountId: String, blobId: String, name: String, type: String) -> URL? {
-        resolve(
+        // "", "." or ".." would be read as a path step and take the blob id
+        // with it (`…/blob/../file` is `…/file`).
+        let name = name.allSatisfy { $0 == "." } ? "attachment" : name
+        return resolve(
             Self.expand(
                 session.downloadUrl,
                 ["accountId": accountId, "blobId": blobId, "name": name, "type": type]

@@ -502,6 +502,16 @@ public actor JMAPClient {
             if closed { throw JMAPError.cancelled }
             request.setValue(header, forHTTPHeaderField: "Authorization")
             (data, response) = try await send(request, followRedirects: followRedirects, repeatable: repeatable)
+        } else if response.statusCode == 401, !endsSession, !closed {
+            // Not refreshed for it (above), but a token renewed by another
+            // request while this one was on its way is tried once (#73).
+            let renewed = try await authorizationHeader()
+            if closed { throw JMAPError.cancelled }
+            if renewed != header {
+                header = renewed
+                request.setValue(header, forHTTPHeaderField: "Authorization")
+                (data, response) = try await send(request, followRedirects: followRedirects, repeatable: repeatable)
+            }
         }
         switch response.statusCode {
         case 200..<300:

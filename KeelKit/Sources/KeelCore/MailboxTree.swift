@@ -61,7 +61,8 @@ public enum MailboxTree {
         }
         var result = system.map { MailboxNode(mailbox: $0, depth: 0, title: title(for: $0), symbol: symbol(for: $0)) }
 
-        let custom = mailboxes.filter { $0.role == nil }
+        // No id: nothing could open or hold it.
+        let custom = mailboxes.filter { $0.role == nil && !$0.id.isEmpty }
         let customIds = Set(custom.map(\.id))
         let children = Dictionary(grouping: custom) { mailbox -> String in
             // Folders under a system mailbox or a missing parent start a tree.
@@ -74,13 +75,16 @@ public enum MailboxTree {
                     ? a.sortOrder < b.sortOrder : a.name.localizedStandardCompare(b.name) == .orderedAscending
             }
         }
-        func walk(_ parent: String, depth: Int) {
-            for mailbox in sorted(children[parent] ?? []) {
-                result.append(MailboxNode(mailbox: mailbox, depth: depth, title: mailbox.name, symbol: "folder"))
-                walk(mailbox.id, depth: depth + 1)
-            }
+        var placed = Set<String>()
+        func place(_ mailbox: Mailbox, depth: Int) {
+            // Each once: a server's loop of parents doesn't go round forever.
+            guard placed.insert(mailbox.id).inserted else { return }
+            result.append(MailboxNode(mailbox: mailbox, depth: depth, title: mailbox.name, symbol: "folder"))
+            for child in sorted(children[mailbox.id] ?? []) { place(child, depth: depth + 1) }
         }
-        walk("", depth: 0)
+        for mailbox in sorted(children[""] ?? []) { place(mailbox, depth: 0) }
+        // Folders in such a loop have no way up to the top: listed there.
+        for mailbox in sorted(custom) where !placed.contains(mailbox.id) { place(mailbox, depth: 0) }
         return result
     }
 

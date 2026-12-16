@@ -119,6 +119,10 @@ public enum MessageRenderer {
         var last = 0
         for match in cidReference.matches(in: html, range: NSRange(location: 0, length: source.length)) {
             guard let group = (1...3).map({ match.range(at: $0) }).first(where: { $0.location != NSNotFound }) else { continue }
+            // Only where a page loads from: inside a tag (src, style) or a
+            // style sheet. "cid:" written in the text is just text, and its
+            // attachment still goes with a forward (#73).
+            guard inMarkup(source, at: match.range.location) else { continue }
             let token = source.substring(with: group)
             // No Content-ID runs this long: left as written, so a body of
             // "cid:&a&a&a…" costs no more than reading it.
@@ -144,6 +148,17 @@ public enum MessageRenderer {
             }
         }
         return (result + source.substring(from: last), found)
+    }
+
+    /// Whether `location` is inside a tag or a `<style>` element.
+    static func inMarkup(_ source: NSString, at location: Int) -> Bool {
+        let before = NSRange(location: 0, length: location)
+        let open = source.range(of: "<", options: .backwards, range: before).location
+        let close = source.range(of: ">", options: .backwards, range: before).location
+        if open != NSNotFound, close == NSNotFound || open > close { return true }
+        let style = source.range(of: "<style", options: [.backwards, .caseInsensitive], range: before).location
+        let styleEnd = source.range(of: "</style", options: [.backwards, .caseInsensitive], range: before).location
+        return style != NSNotFound && (styleEnd == NSNotFound || style > styleEnd)
     }
 
     static func bodyValue(_ email: Email, _ part: EmailBodyPart) -> String? {

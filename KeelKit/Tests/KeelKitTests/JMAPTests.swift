@@ -34,6 +34,11 @@ struct SessionTests {
         #expect(download?.path.hasPrefix("/jmap/download/d333333/abc/") == true)
         #expect(download?.absoluteString.contains("%2F") == true)
         #expect(download?.absoluteString.contains("accept=application%2Fpdf") == true)
+        // A name that is only dots would be read as a path step, losing the blob.
+        for name in ["..", ".", ""] {
+            let odd = endpoints.downloadURL(accountId: "d333333", blobId: "abc", name: name, type: "text/plain")
+            #expect(odd?.path.hasPrefix("/jmap/download/d333333/abc/attachment") == true, "\(name)")
+        }
         let events = endpoints.eventSourceURL(ping: 60)?.absoluteString
         #expect(events == "http://127.0.0.1:18890/jmap/eventsource/?types=*&closeafter=no&ping=60")
     }
@@ -177,6 +182,23 @@ struct EventSourceTests {
         var splitter = EventSourceLineSplitter()
         let lines = splitter.feed(Array("a\r\n\r\nb\rc\n".utf8)) + splitter.finish()
         #expect(lines == ["a", "", "b", "c"])
+    }
+
+    /// A byte order mark at the start is not part of the first field, and
+    /// a line that never ends stops growing (#73).
+    @Test func dropsTheByteOrderMarkAndCapsLongLines() {
+        var splitter = EventSourceLineSplitter()
+        let lines = splitter.feed([0xEF, 0xBB, 0xBF] + Array("event: state\n".utf8)) + splitter.finish()
+        #expect(lines == ["event: state"])
+        // Only at the very start.
+        var plain = EventSourceLineSplitter()
+        #expect(plain.feed(Array("a\n".utf8)) + plain.feed([0xEF, 0xBB, 0xBF, 0x0A]) == ["a", "\u{FEFF}"])
+        // The first bytes only looked like one.
+        var almost = EventSourceLineSplitter()
+        #expect(almost.feed([0xEF, 0x41, 0x0A]).first?.hasSuffix("A") == true)
+        var long = EventSourceLineSplitter()
+        let line = long.feed(Array(repeating: 0x61, count: EventSourceLineSplitter.maxLine + 10) + [0x0A])
+        #expect(line.first?.utf8.count == EventSourceLineSplitter.maxLine)
     }
 }
 

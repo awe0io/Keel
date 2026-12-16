@@ -32,6 +32,20 @@ struct MailboxTreeTests {
         #expect(nodes.map(\.depth) == [0, 0, 0, 0, 1])
         #expect(MailboxTree.moveTargets(mailboxes, excluding: "i").map(\.id) == ["a", "x", "w", "p"])
     }
+
+    /// Folders that are each other's parent still show, once each, and one
+    /// with no id doesn't (#73).
+    @Test func survivesLoopsAndEmptyIds() {
+        let mailboxes = [
+            Mailbox(id: "a", name: "A", parentId: "b"),
+            Mailbox(id: "b", name: "B", parentId: "a"),
+            Mailbox(id: "c", name: "C", parentId: "c"),
+            Mailbox(id: "", name: "Nothing"),
+        ]
+        let nodes = MailboxTree.nodes(mailboxes)
+        #expect(nodes.map(\.id) == ["a", "b", "c"])
+        #expect(nodes.map(\.depth) == [0, 1, 0])
+    }
 }
 
 @Suite("Message rendering")
@@ -260,6 +274,25 @@ struct MessageRendererTests {
         #expect(html.contains("name=file>") || html.contains("image/png>"))
         #expect(html.contains("\nHello <b>x</b>"))
         #expect(html.contains("keel-blob://blob/B2?"))
+    }
+
+    /// "cid:" in the words of a mail is not a reference: the part stays an
+    /// attachment, and a forward carries it (#73).
+    @Test func cidInTheTextIsJustText() {
+        var email = Email(id: "e", threadId: "t", mailboxIds: [:], receivedAt: Date())
+        email.textBody = [EmailBodyPart(partId: "1", type: "text/plain")]
+        email.bodyValues = ["1": EmailBodyValue(value: "The logo is cid:logo, see attached.")]
+        email.attachments = [EmailBodyPart(blobId: "BL", name: "logo.png", type: "image/png", cid: "logo")]
+        let rendered = MessageRenderer.render(email, allowRemoteContent: false)
+        #expect(rendered.attachments.map(\.blobId) == ["BL"])
+        #expect(ReplyComposer.forwardedAttachments(of: email).map(\.blobId) == ["BL"])
+        // In HTML text likewise; in a tag or a style sheet it is replaced.
+        email.htmlBody = [EmailBodyPart(partId: "1", type: "text/html")]
+        email.bodyValues = ["1": EmailBodyValue(value: "<p>Reply with cid:logo</p>")]
+        #expect(MessageRenderer.render(email, allowRemoteContent: false).attachments.map(\.blobId) == ["BL"])
+        email.bodyValues = ["1": EmailBodyValue(value: "<style>p{background:url(cid:logo)}</style><p>x</p>")]
+        let styled = MessageRenderer.render(email, allowRemoteContent: false)
+        #expect(!styled.html.contains("cid:logo"))
     }
 
     @Test func replacesEachCidExactly() {
@@ -586,6 +619,9 @@ struct ComposingTests {
             EmailAddress(name: "Li, Carol", email: "carol@example.com"),
         ])
         #expect(AddressFormatter.full(parsed[2]) == "\"Li, Carol\" <carol@example.com>")
+        // A Chinese name with a full-width comma comes back as one address.
+        let team = EmailAddress(name: "市场部，北京", email: "bj@example.org")
+        #expect(AddressFormatter.parse(AddressFormatter.full(team)) == [team])
         #expect(AddressFormatter.isValid("a@b.co"))
         #expect(!AddressFormatter.isValid("a@b"))
     }

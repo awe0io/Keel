@@ -1079,6 +1079,9 @@ final class AccountModel {
         let threadId = email.threadId
         pendingDestroyThreads.insert(threadId)
         let restore = removeRow(email, from: mailboxId)
+        // What was in Trash when it was deleted: mail of the thread moved
+        // there while the undo bar waits is not taken with it (#73).
+        let chosen = Task { try await service.emailIds(inThread: threadId, mailbox: mailboxId) }
         offerUndo(
             String(localized: "已删除"),
             undo: { [weak self] in
@@ -1088,7 +1091,9 @@ final class AccountModel {
             commit: { [weak self] in
                 defer { self?.pendingDestroyThreads.remove(threadId) }
                 do {
+                    let then = Set(try await chosen.value)
                     let ids = try await service.emailIds(inThread: threadId, mailbox: mailboxId)
+                        .filter { then.contains($0) }
                     // None left in Trash (put back elsewhere meanwhile): nothing
                     // is deleted; the row was out of date.
                     if ids.isEmpty {
