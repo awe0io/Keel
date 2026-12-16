@@ -588,6 +588,17 @@
         }
       }
     },
+    "“%@”不像是邮箱地址": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%@” doesn't look like an email address"
+          }
+        }
+      }
+    },
     "“%@”现在不能改，放弃修改后再存": {
       "extractionState": "manual",
       "localizations": {

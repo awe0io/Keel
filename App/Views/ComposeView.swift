@@ -18,6 +18,7 @@ struct ComposeView: View {
     @State private var showsCopies: Bool
     @State private var draftId: String?
     @State private var isSending = false
+    @Environment(\.scenePhase) private var scenePhase
     @State private var didSend = false
     /// A try ended without the server's answer: it may have gone out.
     @State private var unanswered = false
@@ -43,13 +44,15 @@ struct ComposeView: View {
 
     private let original: OutgoingMessage
     /// The device copy this continues, when the draft never reached the server.
-    private let pendingId: UUID?
+    /// Always one, so a copy kept when the app went to the background and
+    /// the one kept on closing are the same draft, not two.
+    private let pendingId: UUID
 
     init(account: AccountModel, request: ComposeRequest) {
         self.account = account
         title = request.title
         original = request.message
-        pendingId = request.pendingId
+        pendingId = request.pendingId ?? UUID()
         _message = State(initialValue: request.message)
         _to = State(initialValue: request.message.to.map(AddressFormatter.full).joined(separator: ", "))
         _cc = State(initialValue: request.message.cc.map(AddressFormatter.full).joined(separator: ", "))
@@ -65,6 +68,11 @@ struct ComposeView: View {
         current.cc = AddressFormatter.parse(cc)
         current.bcc = AddressFormatter.parse(bcc)
         return current
+    }
+
+    /// The first recipient that is not an address, as typed.
+    private var invalidRecipient: String? {
+        current.recipients.first { !AddressFormatter.isValid($0.email) }.map { $0.email.isEmpty ? ($0.name ?? "") : $0.email }
     }
 
     private var canSend: Bool {
@@ -133,7 +141,12 @@ struct ComposeView: View {
         .onAppear {
             focus = to.isEmpty ? .to : .body
         }
-        .onDisappear(perform: keepDraft)
+        .onDisappear { keepDraft() }
+        // Kept on the device as the app goes to the background too: the
+        // system may end it there, and the composer never closes (#73).
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background, !isSending { keepDraft(announce: false) }
+        }
     }
 
     /// Everything above the body.
@@ -168,6 +181,16 @@ struct ComposeView: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    Divider().padding(.leading, 16)
+                }
+                if let invalid = invalidRecipient, focus != .to, focus != .cc, focus != .bcc {
+                    // Why sending is greyed out, said once the field is left (#73).
+                    Text("“\(invalid)”不像是邮箱地址")
+                        .font(.footnote)
+                        .foregroundStyle(.red)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 8)
                     Divider().padding(.leading, 16)
                 }
                 if sendsFromHiddenAddress {
@@ -262,7 +285,11 @@ struct ComposeView: View {
                     .accessibilityLabel("正在上传 \(upload.name)")
                 }
                 // Not the images the kept HTML shows: they go with it.
-                ForEach(message.attachments.filter { !message.isHTMLImage($0) }, id: \.self) { part in
+                // By position: two files alike (the same one added twice)
+                // are each their own row, and only that one goes (#73).
+                ForEach(message.attachments.indices.filter { !message.isHTMLImage(message.attachments[$0]) }, id: \.self) {
+                    index in
+                    let part = message.attachments[index]
                     HStack(spacing: 6) {
                         Image(systemName: part.symbol).foregroundStyle(.secondary)
                         Text(part.name?.isEmpty == false ? part.name! : String(localized: "附件")).lineLimit(1)
@@ -270,7 +297,9 @@ struct ComposeView: View {
                             .monospacedDigit()
                             .foregroundStyle(.secondary)
                         Button {
-                            withAnimation(Motion.standard) { message.attachments.removeAll { $0 == part } }
+                            withAnimation(Motion.standard) {
+                                if message.attachments.indices.contains(index) { message.attachments.remove(at: index) }
+                            }
                         } label: {
                             // 44 to tap, though the capsule is 32 tall.
                             Image(systemName: "xmark.circle.fill")
@@ -471,7 +500,7 @@ struct ComposeView: View {
     }
 
     /// Leaving without sending keeps a draft, unless nothing changed.
-    private func keepDraft() {
+    private func keepDraft(announce: Bool = true) {
         guard !didSend else { return }
         let current = current
         guard !current.isEmpty else {
@@ -481,7 +510,7 @@ struct ComposeView: View {
         }
         // Unchanged: wherever it already is (Drafts, this device), it stays.
         guard current != original else { return }
-        account.keepDraft(current, replacing: draftId, pending: pendingId)
+        account.keepDraft(current, replacing: draftId, pending: pendingId, announce: announce)
     }
 }
 

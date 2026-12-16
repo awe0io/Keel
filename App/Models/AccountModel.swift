@@ -671,9 +671,12 @@ final class AccountModel {
             // this page loaded stay that way. A row stands for a thread.
             var merged = pages[mailboxId] ?? current
             let known = Set(merged.emails.map(\.threadId))
-            merged.emails += next.emails.filter { !known.contains($0.threadId) }
+            let added = next.emails.filter { !known.contains($0.threadId) }
+            merged.emails += added
             merged.threadCounts.merge(next.threadCounts) { _, new in new }
-            merged.total = next.total
+            // A page that brings nothing new ends it here: asking again
+            // from the same place would spin at the bottom for good (#73).
+            merged.total = added.isEmpty ? merged.position + merged.emails.count : next.total
             pages[mailboxId] = merged
         } catch {
             handleBackground(error)
@@ -1270,14 +1273,16 @@ final class AccountModel {
 
     /// Leaving the composer: the draft goes to the device first, then to
     /// the server, so nothing typed is lost when the server is out of reach.
-    func keepDraft(_ message: OutgoingMessage, replacing draftId: String?, pending pendingId: UUID?) {
+    func keepDraft(
+        _ message: OutgoingMessage, replacing draftId: String?, pending pendingId: UUID?, announce: Bool = true
+    ) {
         guard !isClosed else { return }
         let draft = PendingDraft(
             id: pendingId ?? UUID(), message: message, replacing: serverDraftId(draftId, pending: pendingId))
         pendingDrafts.removeAll { $0.id == draft.id }
         pendingDrafts.append(draft)
         persistDrafts()
-        Task { await flushDrafts(announce: true) }
+        Task { await flushDrafts(announce: announce) }
     }
 
     /// The server draft a composer replaces: the one it opened, unless its

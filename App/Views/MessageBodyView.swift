@@ -116,6 +116,9 @@ struct MessageBodyView: UIViewRepresentable {
             -> WKNavigationActionPolicy
         {
             guard let url = navigationAction.request.url else { return .cancel }
+            // A link to a place in the mail itself ("#section"): not a page
+            // to open, and not an error (#73).
+            if url.scheme == "about", url.fragment != nil { return .allow }
             if navigationAction.navigationType == .linkActivated {
                 parent.open(url)
                 return .cancel
