@@ -643,6 +643,17 @@
         }
       }
     },
+    "一次最多处理 %lld 项，先用筛选缩小范围再执行": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "At most %lld items at a time. Narrow it down with filters first"
+          }
+        }
+      }
+    },
     "上面是停止前做完的步骤。": {
       "extractionState": "manual",
       "localizations": {
@@ -6119,6 +6130,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Design team"
+          }
+        }
+      }
+    },
+    "读不到你自己的账号（缺少读取账号的权限），没法确认你的权限是不是靠着它。要删请用网页后台或别的管理员账号。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keel can't read your own account (no permission to read accounts), so it can't tell whether your rights depend on this. Delete it in the web admin or from another admin account."
           }
         }
       }

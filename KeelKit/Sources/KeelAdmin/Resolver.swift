@@ -177,9 +177,9 @@ public struct AdminAccess: Sendable {
     /// leaves them to the web admin. The block and allow lists stay, so a
     /// banned address can be let back in from the phone.
     public static let webOnly: Set<String> = [
-        "x:SystemSettings/NetworkSettings", "x:NetworkListener", "x:SystemSettings/NetworkServices",
+        "x:SystemSettings", "x:SystemSettings/NetworkSettings", "x:NetworkListener", "x:SystemSettings/NetworkServices",
         "x:Http", "x:Http/HttpSecurity",
-        "x:Jmap/JmapLimits", "x:Jmap/JmapPush", "x:Jmap/JmapWebsocket",
+        "x:Jmap", "x:Jmap/JmapLimits", "x:Jmap/JmapPush", "x:Jmap/JmapWebsocket",
         "x:DataStore", "x:BlobStore", "x:InMemoryStore",
         "x:Authentication", "x:Directory", "x:OidcProvider",
         "x:Certificate", "x:AcmeProvider",
@@ -225,7 +225,8 @@ public struct AdminAccess: Sendable {
         account.isEnterprise && account.permissions.contains("liveMetrics")
     }
 
-    /// Whether a link shows up. Keel draws management objects the account
+    /// Whether a link shows up, in the navigation or from a list's menu
+    /// ("view", "query"). Keel draws management objects the account
     /// may read, except the `webOnly` ones; standard JMAP objects and custom
     /// components only if Keel has a screen for them (`native`).
     public func isVisible(_ viewName: String, native: Set<String> = []) -> Bool {
@@ -244,6 +245,9 @@ public struct AdminAccess: Sendable {
         guard viewName.hasPrefix("x:"), let view = schema.resolve(viewName) else {
             return native.contains(viewName)
         }
+        // Any view of a web-only object, not just the names listed: a link
+        // from a list's menu may name another view of it (#73).
+        if Self.webOnly.contains(view.objectName) { return false }
         if view.enterprise && !account.isEnterprise { return false }
         if isCreateOnly(view) { return can(.create, view) }
         return can(.get, view)

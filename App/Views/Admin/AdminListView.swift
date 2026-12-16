@@ -182,11 +182,13 @@ struct AdminListView: View {
         let label = action.label
         switch action.kind {
         case .view:
-            if let target = action.objectName {
+            // Only where the navigation would let the account go too: the
+            // edition, its read permission and the web-only list (#73).
+            if let target = action.objectName, opens(target) {
                 Button(label) { destination = .item(viewName: target, id: id, title: rowTitle(id)) }
             }
         case .query:
-            if let target = action.objectName, let field = action.fieldName {
+            if let target = action.objectName, let field = action.fieldName, opens(target) {
                 Button(label) {
                     destination = .list(
                         viewName: target, filter: [field: .string(id)], title: "\(rowTitle(id)) · \(label)")
@@ -205,6 +207,10 @@ struct AdminListView: View {
         case .unknown:
             EmptyView()
         }
+    }
+
+    private func opens(_ target: String) -> Bool {
+        model.access?.isVisible(target, native: AdminModel.native) == true
     }
 
     @ToolbarContentBuilder

@@ -337,6 +337,13 @@ public struct AdminDraft: Sendable, Equatable {
         guard case .object(let now) = edited, case .object(let before) = sent, case .object(let after) = fresh else {
             return edited
         }
+        // Not the same thing any more: the variant was switched on screen
+        // or on the server, or a list's items moved (another admin removed
+        // one). Merged by key, fields of one would land in another (an
+        // edit on the wrong credential, an old variant's fields in the new
+        // one), so the edit is kept as it is (#73).
+        if now["@type"] != before["@type"] || before["@type"] != after["@type"] { return edited }
+        if isList(before) || isList(after), Set(before.keys) != Set(after.keys) { return edited }
         var result: [String: JSONValue] = [:]
         for (key, value) in now {
             if let old = before[key], let new = after[key] {
@@ -350,6 +357,11 @@ public struct AdminDraft: Sendable, Equatable {
             result[key] = value
         }
         return .object(result)
+    }
+
+    /// An object list as the server sends it: keys "0", "1", ….
+    private static func isList(_ object: [String: JSONValue]) -> Bool {
+        !object.isEmpty && object.keys.allSatisfy { Int($0) != nil }
     }
 
     /// Whether saving this list makes Stalwart number it afresh: its keys
