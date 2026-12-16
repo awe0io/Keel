@@ -5,8 +5,13 @@ import Observation
 
 /// A short message at the top of the screen after an action fails.
 struct Toast: Identifiable, Equatable {
+    /// Red for what went wrong, blue for something to know, green for
+    /// what worked (the colours' meaning everywhere in the app).
+    enum Kind { case error, info, success }
+
     let id = UUID()
     let message: String
+    var kind: Kind = .error
 }
 
 /// Thrown by actions before the account has connected.
@@ -1278,7 +1283,7 @@ final class AccountModel {
             return
         }
         guard let service else {
-            if announce { toast = Toast(message: Self.keptOnDevice) }
+            if announce { toast = Toast(message: Self.keptOnDevice, kind: .info) }
             return
         }
         isFlushingDrafts = true
@@ -1310,7 +1315,7 @@ final class AccountModel {
                     refused = error
                     continue
                 } catch {
-                    if announce || announceAgain { toast = Toast(message: Self.keptOnDevice) }
+                    if announce || announceAgain { toast = Toast(message: Self.keptOnDevice, kind: .info) }
                     return
                 }
                 guard let index = pendingDrafts.firstIndex(where: { $0.id == draft.id }) else {
@@ -1332,7 +1337,7 @@ final class AccountModel {
         if let refused {
             if announce { show(refused) }
         } else if announce, saved {
-            toast = Toast(message: String(localized: "已存为草稿"))
+            toast = Toast(message: String(localized: "已存为草稿"), kind: .success)
         }
         if saved, let drafts = mailbox(role: .drafts)?.id, visible.contains(drafts) {
             await refreshList(drafts)
@@ -1415,6 +1420,9 @@ final class AccountModel {
                 revert?()
                 needsSignIn = true
             } catch {
+                // Put back what was changed ahead of the answer (the unread
+                // counts, the thread cache), then read the lists again.
+                revert?()
                 if failure != nil { show(error) }
                 for id in visible { await refreshList(id) }
             }

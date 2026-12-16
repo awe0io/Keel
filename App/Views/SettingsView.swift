@@ -149,6 +149,8 @@ private struct AccountRow: View {
         guard isOnScreen else { return nil }
         if account.needsSignIn { return (String(localized: "登录已失效"), .red) }
         if account.connectionError != nil { return (String(localized: "连不上服务器"), .red) }
+        // Just opened: not connected yet, and not a problem either.
+        if account.service == nil { return (String(localized: "正在连接服务器…"), .blue) }
         return (String(localized: "已连接"), .green)
     }
 
@@ -189,6 +191,10 @@ struct AccountSettingsView: View {
                         Button("重新登录") { reauthenticating = true }
                     } else if let error = account.connectionError {
                         StatusCard(color: .red, title: String(localized: "连不上服务器"), detail: error)
+                    } else if account.service == nil {
+                        StatusCard(
+                            color: .blue, title: String(localized: "正在连接服务器…"),
+                            detail: account.config.baseURL.host())
                     } else {
                         StatusCard(
                             color: .green, title: String(localized: "已连接"),
