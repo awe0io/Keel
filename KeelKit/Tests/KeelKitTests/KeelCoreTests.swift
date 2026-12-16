@@ -1933,3 +1933,62 @@ struct AppLinkTests {
         #expect(AppLink(string: "one.darker.keel:/callback?code=x") == nil)
     }
 }
+
+@Suite("Mail cache")
+struct MailCacheTests {
+    func directory() -> URL {
+        FileManager.default.temporaryDirectory.appending(path: "keel-cache-\(UUID().uuidString)")
+    }
+
+    @Test func savesAndLoadsPerAccount() throws {
+        let folder = directory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let one = MailCache(directory: folder, accountId: UUID())
+        let other = MailCache(directory: folder, accountId: UUID())
+        #expect(one.load() == nil)
+        let snapshot = MailSnapshot(
+            savedAt: Date(timeIntervalSince1970: 1_800_000_000), hiddenAddresses: ["a.b@example.org"],
+            needsManagementGrant: true)
+        one.save(snapshot)
+        // Loading waits for the write queued before it.
+        #expect(one.load() == snapshot)
+        #expect(other.load() == nil)
+    }
+
+    @Test func theLatestWriteWins() throws {
+        let folder = directory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let cache = MailCache(directory: folder, accountId: UUID())
+        for n in 0..<20 {
+            cache.save(MailSnapshot(savedAt: Date(timeIntervalSince1970: 1_800_000_000 + Double(n))))
+        }
+        #expect(cache.load()?.savedAt == Date(timeIntervalSince1970: 1_800_000_019))
+    }
+
+    @Test func clearingForgetsIt() throws {
+        let folder = directory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let cache = MailCache(directory: folder, accountId: UUID())
+        cache.save(MailSnapshot(savedAt: Date(timeIntervalSince1970: 1_800_000_000)))
+        cache.clear()
+        #expect(cache.load() == nil)
+    }
+
+    /// A cache an older version wrote (fewer fields) still loads, and one
+    /// that is damaged is ignored rather than crashing the launch.
+    @Test func oldAndDamagedFiles() throws {
+        let folder = directory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let id = UUID()
+        let file = folder.appending(path: "cache-\(id.uuidString).json")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data(#"{"mailboxes":[],"pages":{}}"#.utf8).write(to: file)
+        let cache = MailCache(directory: folder, accountId: id)
+        let old = try #require(cache.load())
+        #expect(old.hiddenAddresses.isEmpty)
+        #expect(old.features == ServerFeatures.none)
+        #expect(!old.needsManagementGrant)
+        try Data("{not json".utf8).write(to: file)
+        #expect(cache.load() == nil)
+    }
+}

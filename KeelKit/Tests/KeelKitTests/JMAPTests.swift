@@ -461,3 +461,123 @@ struct CredentialTests {
         #expect(CredentialRedirects.follows(from: api, to: URL(string: "https://cdn.example/")!, credentialed: false))
     }
 }
+
+@Suite("Client lifecycle")
+struct ClientLifecycleTests {
+    final class Flag: @unchecked Sendable {
+        private let lock = NSLock()
+        private var count = 0
+        func raise() { lock.withLock { count += 1 } }
+        var raised: Int { lock.withLock { count } }
+    }
+
+    func query() -> RequestBuilder {
+        var builder = RequestBuilder()
+        _ = builder.call("Email/query", ["accountId": .string("a")], as: QueryResponse.self)
+        return builder
+    }
+
+    func makeClient(_ transport: MockTransport) -> JMAPClient {
+        JMAPClient(
+            sessionURL: fixtureSessionURL, authenticator: BasicAuthenticator(username: "u", password: "p"),
+            transport: transport)
+    }
+
+    func answer(sessionState: String) throws -> Data {
+        let json: JSONValue = ["methodResponses": .array([]), "sessionState": .string(sessionState)]
+        return try JMAPCoding.encoder.encode(json)
+    }
+
+    /// Signed out: nothing more reaches the server, every call fails as
+    /// cancelled (not as the credentials failing), and nobody is asked to
+    /// sign in again.
+    @Test func closingStopsEverything() async throws {
+        let transport = MockTransport { request in
+            if request.httpMethod == "POST" { return (401, Data()) }
+            return (200, try Fixture.data("session.json"))
+        }
+        let client = makeClient(transport)
+        let flag = Flag()
+        await client.whenRejected { flag.raise() }
+        _ = try await client.fetchSession()
+        await client.close()
+        let before = transport.requests.count
+        await #expect(throws: JMAPError.cancelled) { _ = try await client.send(query()) }
+        await #expect(throws: JMAPError.cancelled) { _ = try await client.fetchSession() }
+        await #expect(throws: JMAPError.cancelled) { _ = try await client.stateChanges() }
+        await #expect(throws: JMAPError.cancelled) {
+            _ = try await client.download(accountId: "a", blobId: "b", name: "n", type: "t")
+        }
+        #expect(transport.requests.count == before)
+        #expect(flag.raised == 0)
+        #expect(await !client.isRejected)
+    }
+
+    /// A new `sessionState` in an answer (accounts or capabilities
+    /// changed) has the session fetched again before the next request.
+    @Test func aNewSessionStateRefetchesTheSession() async throws {
+        let states = ["12a06551", "changed", "changed"]
+        let posts = DroppedConnectionTests.Counter()
+        let transport = MockTransport { request in
+            guard request.httpMethod == "POST" else { return (200, try Fixture.data("session.json")) }
+            return (200, try self.answer(sessionState: states[posts.next() - 1]))
+        }
+        let client = makeClient(transport)
+        func sessionFetches() -> Int { transport.requests.filter { $0.httpMethod != "POST" }.count }
+        _ = try await client.send(query())
+        _ = try await client.send(query())
+        #expect(sessionFetches() == 1)
+        // The second answer named another state: fetched again, once.
+        _ = try await client.send(query())
+        #expect(sessionFetches() == 2)
+    }
+
+    @Test func pushYieldsStateChanges() async throws {
+        let transport = MockTransport { request in
+            if request.url?.path.hasPrefix("/jmap/eventsource") == true {
+                return (200, try Fixture.data("eventsource.txt"))
+            }
+            return (200, try Fixture.data("session.json"))
+        }
+        let client = makeClient(transport)
+        var changes: [StateChange] = []
+        for try await change in try await client.stateChanges() { changes.append(change) }
+        #expect(changes.first == StateChange(changed: ["d333333": ["Email": "sa2"]]))
+        let push = try #require(transport.requests.last)
+        #expect(push.value(forHTTPHeaderField: "Accept") == "text/event-stream")
+        #expect(push.value(forHTTPHeaderField: "Authorization") != nil)
+    }
+
+    /// A 401 on the push connection is the credentials failing, as for
+    /// any JMAP request: the session ends, once.
+    @Test func pushRejectedEndsTheSession() async throws {
+        let transport = MockTransport { request in
+            if request.url?.path.hasPrefix("/jmap/eventsource") == true { return (401, Data()) }
+            return (200, try Fixture.data("session.json"))
+        }
+        let client = makeClient(transport)
+        let flag = Flag()
+        await client.whenRejected { flag.raise() }
+        await #expect(throws: JMAPError.unauthorized) { _ = try await client.stateChanges() }
+        #expect(await client.isRejected)
+        #expect(flag.raised == 1)
+        // Nothing more is sent with those credentials.
+        let before = transport.requests.count
+        await #expect(throws: JMAPError.unauthorized) { _ = try await client.stateChanges() }
+        #expect(transport.requests.count == before)
+    }
+
+    /// A redirect the transport stopped (it would carry the credentials
+    /// to another site) fails with that reason, without ending the session.
+    @Test func pushRedirectedStops() async throws {
+        let transport = MockTransport(headers: { request in
+            if request.url?.path.hasPrefix("/jmap/eventsource") == true {
+                return (302, Data(), ["Location": "https://evil.example/"])
+            }
+            return (200, try Fixture.data("session.json"), [:])
+        })
+        let client = makeClient(transport)
+        await #expect(throws: JMAPClient.offSite) { _ = try await client.stateChanges() }
+        #expect(await !client.isRejected)
+    }
+}
