@@ -79,7 +79,8 @@ public final class DraftOutbox: @unchecked Sendable {
     public func save(_ drafts: [PendingDraft]) throws -> [PendingDraft] {
         try lock.withLock {
             var drafts = drafts
-            if unreadable {
+            let recovering = unreadable
+            if recovering {
                 // Kept from the file it couldn't read: read it again, and
                 // keep what is in it, or write nothing.
                 let earlier = read()
@@ -91,14 +92,21 @@ public final class DraftOutbox: @unchecked Sendable {
                 try? FileManager.default.removeItem(at: fileURL)
                 return []
             }
-            try FileManager.default.createDirectory(
-                at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-            let data = try JMAPCoding.encoder.encode(drafts)
-            #if os(iOS)
-                try data.write(to: fileURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-            #else
-                try data.write(to: fileURL, options: [.atomic])
-            #endif
+            do {
+                try FileManager.default.createDirectory(
+                    at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+                let data = try JMAPCoding.encoder.encode(drafts)
+                #if os(iOS)
+                    try data.write(to: fileURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+                #else
+                    try data.write(to: fileURL, options: [.atomic])
+                #endif
+            } catch {
+                // Not written: the old drafts are still only in the file,
+                // so the next save has to merge them again.
+                if recovering { unreadable = true }
+                throw error
+            }
             return drafts
         }
     }
