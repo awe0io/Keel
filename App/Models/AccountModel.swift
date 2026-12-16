@@ -133,6 +133,15 @@ final class AccountModel {
     }
     /// Drafts were kept while a flush ran; it goes round once more.
     private var flushAgain = false
+    /// The device copy being saved to the server right now, and the sends
+    /// of that message waiting for it to land.
+    private var uploadingDraft: UUID?
+    private var uploadWaiters: [CheckedContinuation<Void, Never>] = []
+    /// Device copies whose message is being sent: a flush leaves them to
+    /// the send. Saved alongside, the copy would share the message's
+    /// Message-ID, and a retry that finds an older version in Sent takes
+    /// such copies for earlier tries and drops them, changes and all (#38).
+    private var sendingDrafts: Set<UUID> = []
     private var announceAgain = false
     /// A push said emails changed; the next refresh reloads the lists too.
     private var listsChanged = false
@@ -1248,6 +1257,23 @@ final class AccountModel {
             sending -= 1
             closeRetiredClientsIfIdle()
         }
+        if let pendingId {
+            sendingDrafts.insert(pendingId)
+            // Its device copy on its way to Drafts: wait for it to land,
+            // so the send replaces that copy instead of racing it (#38).
+            while uploadingDraft == pendingId {
+                await withCheckedContinuation { uploadWaiters.append($0) }
+            }
+        }
+        defer {
+            if let pendingId {
+                sendingDrafts.remove(pendingId)
+                // Not sent and not settled: the device copy goes up as usual.
+                if pendingDrafts.contains(where: { $0.id == pendingId }) {
+                    Task { await flushDrafts(announce: false) }
+                }
+            }
+        }
         let replaced = serverDraftId(draftId, pending: pendingId)
         let outcome: MailService.SendOutcome
         do {
@@ -1338,6 +1364,15 @@ final class AccountModel {
             announce = announce || announceAgain
             announceAgain = false
             for draft in pendingDrafts {
+                // Its message is being sent: the send settles it (#38).
+                if sendingDrafts.contains(draft.id) { continue }
+                uploadingDraft = draft.id
+                defer {
+                    uploadingDraft = nil
+                    let waiters = uploadWaiters
+                    uploadWaiters = []
+                    for waiter in waiters { waiter.resume() }
+                }
                 let serverId: String
                 do {
                     let saved = try await service.saveDraftReportingLeftover(
