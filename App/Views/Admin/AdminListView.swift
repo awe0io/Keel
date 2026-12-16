@@ -24,6 +24,9 @@ struct AdminListView: View {
     @State private var ids: [String] = []
     @State private var items: [String: JSONValue] = [:]
     @State private var total: Int?
+    /// Where the next page starts on the server: past every row read, even
+    /// ones already shown (a list that moved), so "more" always moves on.
+    @State private var nextPosition = 0
     @State private var loaded = false
     @State private var isLoading = false
     @State private var error: String?
@@ -318,17 +321,20 @@ struct AdminListView: View {
         }
         do {
             let page = try await model.service.page(
-                view.objectName, filter: filter, position: reset ? 0 : ids.count, limit: 50,
+                view.objectName, filter: filter, position: reset ? 0 : nextPosition, limit: 50,
                 properties: properties.isEmpty ? nil : properties)
             guard mine == generation else { return }
             if reset {
                 ids = page.ids
                 items = page.items
+                nextPosition = page.ids.count
             } else {
                 ids += page.ids.filter { items[$0] == nil }
                 items.merge(page.items) { _, new in new }
+                nextPosition += page.ids.count
             }
-            total = page.total
+            // An empty page is the end, whatever the total said (#73).
+            total = page.ids.isEmpty && !reset ? ids.count : page.total
             loadedFilter = filter
             error = nil
             await lookUpLabels(page.ordered)

@@ -588,6 +588,17 @@
         }
       }
     },
+    "“%@”现在不能改，放弃修改后再存": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%@” can't be changed now. Discard the change and save again."
+          }
+        }
+      }
+    },
     "“%@”的修改没存上": {
       "extractionState": "manual",
       "localizations": {

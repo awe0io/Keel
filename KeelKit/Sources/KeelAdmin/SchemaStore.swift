@@ -47,7 +47,7 @@ public actor AdminSchemaStore {
             // Served directly: nothing to key a cache on.
             return (try decode(data), nil)
         }
-        let key = Self.cacheKey(location)
+        let key = Self.cacheKey(location, server: client.sessionURL)
         if let schema = decoded[key] { return (schema, key) }
         let file = directory.appending(path: "\(key).json")
         if let cached = try? Data(contentsOf: file), let schema = try? decode(cached) {
@@ -62,12 +62,20 @@ public actor AdminSchemaStore {
         return (schema, key)
     }
 
-    /// The last path component, kept to safe characters.
-    static func cacheKey(_ location: String) -> String {
-        let last = location.split(separator: "/").last.map(String.init) ?? location
-        let safe = last.unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) || $0 == "-" || $0 == "_" }
-        let key = String(String.UnicodeScalarView(safe))
-        return key.isEmpty ? "schema" : key
+    /// The last path component, kept to safe characters, after the
+    /// server's host: one server can't hand out a schema kept for another
+    /// that happens to name the same hash (#73).
+    static func cacheKey(_ location: String, server: URL? = nil) -> String {
+        func safe(_ text: String) -> String {
+            String(String.UnicodeScalarView(text.unicodeScalars.filter {
+                CharacterSet.alphanumerics.contains($0) || $0 == "-" || $0 == "_"
+            }))
+        }
+        let last = safe(location.split(separator: "/").last.map(String.init) ?? location)
+        let key = last.isEmpty ? "schema" : last
+        guard let server, let host = server.host(), !host.isEmpty else { return key }
+        let origin = safe(host.replacingOccurrences(of: ".", with: "-")) + (server.port.map { "-\($0)" } ?? "")
+        return "\(origin)_\(key)"
     }
 
     private func decode(_ data: Data) throws -> AdminSchema {

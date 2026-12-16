@@ -170,7 +170,9 @@ struct ServerHomeView: View {
                 group.addTask { (view, await model.count(view)) }
             }
             for await (view, count) in group {
-                counts[view] = count
+                // Not read (the page left, the network dropped): the count
+                // shown stays, not wiped (#73).
+                if let count { counts[view] = count }
             }
         }
     }

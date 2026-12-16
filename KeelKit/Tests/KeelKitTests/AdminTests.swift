@@ -372,6 +372,11 @@ struct AdminSchemaStoreTests {
     @Test func keysTheCacheOnTheLastPathComponent() {
         #expect(AdminSchemaStore.cacheKey("/api/schema/KouQJJ0fp_Jso-3k") == "KouQJJ0fp_Jso-3k")
         #expect(AdminSchemaStore.cacheKey("/api/schema/../../x") == "x")
+        // Kept apart per server (#73).
+        let one = AdminSchemaStore.cacheKey("/api/schema/abc", server: URL(string: "https://mail.example.org/jmap/session"))
+        let two = AdminSchemaStore.cacheKey("/api/schema/abc", server: URL(string: "https://evil.example.net:8443/"))
+        #expect(one == "mail-example-org_abc")
+        #expect(two == "evil-example-net-8443_abc")
     }
 }
 

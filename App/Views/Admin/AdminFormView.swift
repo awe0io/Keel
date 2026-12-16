@@ -321,6 +321,14 @@ struct AdminFormView: View {
 
     private func save() async {
         while let view, let draft, draft.isChanged, !needsReload {
+            // Checked again before each try: what the account stands on may
+            // have changed since the edit (a role, its own domain), and a
+            // retry must not send a field locked now, nor a part of one (#73).
+            let locked = model.lockedFields(view.objectName, id: id)
+            if let field = draft.patch.keys.lazy.map({ String($0.split(separator: "/").first ?? "") }).first(where: { locked.contains($0) }) {
+                saveError = String(localized: "“\(field)”现在不能改，放弃修改后再存")
+                return
+            }
             let sent = draft.current
             do {
                 try await model.service.update(view.objectName, id: id, draft.patch)
@@ -384,6 +392,9 @@ struct AdminFormView: View {
         guard let view, protection == nil else { return }
         saveTask?.cancel()
         deleteError = nil
+        // A save still on its way lands first: after the delete its error
+        // would stay on a page for an item that is gone (#73).
+        await model.writes[unsavedKey]?.value
         do {
             try await model.service.destroy(view.objectName, ids: [id])
             model.unsaved[unsavedKey] = nil
@@ -391,6 +402,8 @@ struct AdminFormView: View {
             Feedback.success()
             dismiss()
         } catch {
+            // Left the page meanwhile: nothing failed.
+            guard !error.isCancellation else { return }
             Feedback.warning()
             // Apart from saving errors, which a save clears.
             deleteError = error.localizedDescription
