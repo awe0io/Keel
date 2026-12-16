@@ -1378,7 +1378,13 @@ final class AccountModel {
     private func persistDrafts() {
         guard !isClosed else { return }
         do {
-            try outbox.save(pendingDrafts)
+            let written = try outbox.save(pendingDrafts)
+            // Drafts got back from a file it couldn't read at launch: kept
+            // here too, or the next save would leave them out.
+            if written.count > pendingDrafts.count {
+                let ids = Set(pendingDrafts.map(\.id))
+                pendingDrafts += written.filter { !ids.contains($0.id) }
+            }
         } catch {
             Feedback.warning()
             toast = Toast(message: String(localized: "草稿没能存到这台设备上：\(error.localizedDescription)"))

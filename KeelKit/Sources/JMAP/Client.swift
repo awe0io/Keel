@@ -191,7 +191,8 @@ public actor JMAPClient {
     }
 
     private func reject() async {
-        guard !rejected else { return }
+        // Closed meanwhile: its old credentials failing says nothing.
+        guard !rejected, !closed else { return }
         rejected = true
         await onRejected?()
     }
@@ -260,6 +261,7 @@ public actor JMAPClient {
             throw JMAPError.invalidSession(String(localized: "这个地址不是 JMAP 服务器"))
         }
         guard session.isAuthenticated else {
+            if closed { throw JMAPError.cancelled }
             await reject()
             throw JMAPError.unauthorized
         }
@@ -269,9 +271,20 @@ public actor JMAPClient {
         return session
     }
 
+    /// The session being fetched for `currentEndpoints`, shared by the
+    /// requests that need it at once: one fetch, not one each.
+    private var sessionFetch: Task<Void, Error>?
+
     public func currentEndpoints() async throws -> SessionEndpoints {
         if let endpoints { return endpoints }
-        try await fetchSession()
+        if let sessionFetch {
+            try await sessionFetch.value
+        } else {
+            let fetch = Task { _ = try await self.fetchSession() }
+            sessionFetch = fetch
+            defer { sessionFetch = nil }
+            try await fetch.value
+        }
         guard let endpoints else { throw JMAPError.invalidSession(String(localized: "没有会话")) }
         return endpoints
     }
@@ -523,6 +536,8 @@ public actor JMAPClient {
                 // on it fails although the server is fine.
                 try await Task.sleep(for: Self.retryDelays[retries])
                 if closed { throw JMAPError.cancelled }
+                // Turned down while waiting: not again with the same credentials.
+                if rejected { throw JMAPError.unauthorized }
                 retries += 1
                 continue
             } catch {

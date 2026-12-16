@@ -586,6 +586,10 @@ public actor MailService {
         -> [String: JSONValue]
     {
         var patch = movePatch(from: current, to: original)
+        // It was in that folder before the move as well: it stays there.
+        if before?.mailboxIds[current] == true, current != original {
+            patch = ["mailboxIds/\(pointerEscape(original))": true]
+        }
         for name in keywords {
             patch["keywords/\(pointerEscape(name))"] = before?.keywords[name] == true ? .bool(true) : .null
         }
@@ -599,7 +603,8 @@ public actor MailService {
             let set = builder.call(
                 "Email/set", ["accountId": .string(accountId), "destroy": .strings(chunk)], as: SetResponse.self)
             let response = try await client.send(builder).get(set)
-            if let error = response.notDestroyed?.values.first, error.type != "notFound" {
+            // Gone already is fine; any other refusal among them is not.
+            if let error = response.notDestroyed?.values.first(where: { $0.type != "notFound" }) {
                 throw MailError.rejected(error)
             }
         }
@@ -633,7 +638,8 @@ public actor MailService {
             let set = builder.call(
                 "Email/set", ["accountId": .string(accountId), "update": .object(batch)], as: SetResponse.self)
             let response = try await client.send(builder).get(set)
-            if let error = response.notUpdated?.values.first, error.type != "notFound" {
+            // Gone already is fine; any other refusal among them is not.
+            if let error = response.notUpdated?.values.first(where: { $0.type != "notFound" }) {
                 throw MailError.rejected(error)
             }
         }

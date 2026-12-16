@@ -138,7 +138,7 @@ final class AppModel {
         account.stop()
         revokeTokens(of: account.config)
         account.cache.clear()
-        try? account.outbox.save([])
+        account.outbox.clear()
         do {
             try store.remove(account.config.id)
         } catch {

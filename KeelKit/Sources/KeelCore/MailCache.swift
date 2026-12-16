@@ -51,9 +51,13 @@ public final class MailCache: @unchecked Sendable {
         fileURL = directory.appending(path: "cache-\(accountId.uuidString).json")
     }
 
+    /// After any write still queued: not an older copy than was saved.
     public func load() -> MailSnapshot? {
-        guard let data = try? Data(contentsOf: fileURL) else { return nil }
-        return try? JMAPCoding.decoder.decode(MailSnapshot.self, from: data)
+        let url = fileURL
+        return queue.sync {
+            guard let data = try? Data(contentsOf: url) else { return nil }
+            return try? JMAPCoding.decoder.decode(MailSnapshot.self, from: data)
+        }
     }
 
     public func save(_ snapshot: MailSnapshot) {
