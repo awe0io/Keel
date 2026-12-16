@@ -481,15 +481,18 @@ struct MessageListView: View {
         let active = filter
         let generation = filterGeneration
         isFilteringMore = true
-        defer { isFilteringMore = false }
+        // Another filter meanwhile has its own load under way: not ended
+        // by this older one finishing (#73).
+        defer { if generation == filterGeneration { isFilteringMore = false } }
         let offset = current.position + current.emails.filter(active.matches).count
         do {
             let next = try await account.filteredEmails(in: mailboxId, filter: active, position: offset)
             guard generation == filterGeneration, filter == active, var merged = filtered else { return }
             let knownThreads = Set(merged.emails.map(\.threadId))
-            merged.emails += next.emails.filter { !knownThreads.contains($0.threadId) }
+            let added = next.emails.filter { !knownThreads.contains($0.threadId) }
+            merged.emails += added
             merged.threadCounts.merge(next.threadCounts) { _, new in new }
-            merged.total = next.emails.isEmpty ? offset : next.total
+            merged.total = added.isEmpty ? offset : next.total
             filtered = merged
         } catch {
             account.show(error)
@@ -547,6 +550,14 @@ struct MessageListView: View {
         }
 
         if var current = results {
+            // Archived or deleted from the reader opened from a result: the
+            // row goes, as it does from the list (#73).
+            if !removedThreads.isEmpty {
+                let before = current.emails.count
+                current.emails.removeAll { removedThreads.contains($0.threadId) }
+                let dropped = before - current.emails.count
+                if dropped > 0 { current.total = current.total.map { max(0, $0 - dropped) } }
+            }
             for index in current.emails.indices {
                 syncKeywords(&current.emails[index])
             }
@@ -562,6 +573,7 @@ struct MessageListView: View {
         searchGeneration += 1
         let generation = searchGeneration
         isSearching = true
+        isSearchingMore = false
         do {
             let found = try await account.search(text)
             guard generation == searchGeneration else { return }
@@ -579,16 +591,18 @@ struct MessageListView: View {
         guard let current = results, current.hasMore, !isSearchingMore else { return }
         let generation = searchGeneration
         isSearchingMore = true
-        defer { isSearchingMore = false }
+        defer { if generation == searchGeneration { isSearchingMore = false } }
         do {
             let next = try await account.search(searchedText, position: current.position + current.emails.count)
             // Cleared, or a new search replaced these meanwhile. Merged into
             // the results as they are now: a flag set meanwhile stays.
             guard generation == searchGeneration, var merged = results else { return }
             let knownThreads = Set(merged.emails.map(\.threadId))
-            merged.emails += next.emails.filter { !knownThreads.contains($0.threadId) }
+            let added = next.emails.filter { !knownThreads.contains($0.threadId) }
+            merged.emails += added
             merged.threadCounts.merge(next.threadCounts) { _, new in new }
-            merged.total = next.total
+            // Nothing new: the end, not another round at the bottom (#73).
+            merged.total = added.isEmpty ? merged.position + merged.emails.count : next.total
             results = merged
         } catch {
             account.show(error)

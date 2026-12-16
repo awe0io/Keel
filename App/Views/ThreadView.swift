@@ -80,6 +80,12 @@ struct ThreadView: View {
                 if let trash, message.isIn(trash) { return false }
                 return !message.isDraft
             }
+            // Deleted meanwhile (opened from an old list or the widget):
+            // said so, not a spinner for good (#73).
+            guard !thread.isEmpty else {
+                error = String(localized: "这封邮件已经不在了")
+                return
+            }
             emails = visible.isEmpty ? thread : visible
             // The newest and the unread ones open; older read ones fold.
             expanded = Set(emails.filter { !$0.isSeen }.map(\.id))
