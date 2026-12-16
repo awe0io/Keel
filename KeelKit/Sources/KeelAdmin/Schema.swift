@@ -16,11 +16,13 @@ public struct AdminSchema: Decodable, Sendable {
     public var lists: [String: ListSpec]
     public var enums: [String: [EnumCase]]
     public var layouts: [Layout]
+    /// Enterprise only; empty otherwise.
+    public var dashboards: [Dashboard]
 
     public init(
         objects: [String: SchemaObject] = [:], schemas: [String: ObjectSchema] = [:],
         fields: [String: FieldSet] = [:], forms: [String: Form] = [:], lists: [String: ListSpec] = [:],
-        enums: [String: [EnumCase]] = [:], layouts: [Layout] = []
+        enums: [String: [EnumCase]] = [:], layouts: [Layout] = [], dashboards: [Dashboard] = []
     ) {
         self.objects = objects
         self.schemas = schemas
@@ -29,10 +31,11 @@ public struct AdminSchema: Decodable, Sendable {
         self.lists = lists
         self.enums = enums
         self.layouts = layouts
+        self.dashboards = dashboards
     }
 
     private enum CodingKeys: String, CodingKey {
-        case objects, schemas, fields, forms, lists, enums, layouts
+        case objects, schemas, fields, forms, lists, enums, layouts, dashboards
     }
 
     public init(from decoder: Decoder) throws {
@@ -44,6 +47,8 @@ public struct AdminSchema: Decodable, Sendable {
         lists = try container.decodeIfPresent([String: ListSpec].self, forKey: .lists) ?? [:]
         enums = try container.decodeIfPresent([String: [EnumCase]].self, forKey: .enums) ?? [:]
         layouts = try container.decodeIfPresent([Layout].self, forKey: .layouts) ?? []
+        // Dashboards are extra: one Keel can't read doesn't stop the admin.
+        dashboards = (try? container.decodeIfPresent([Dashboard].self, forKey: .dashboards)) ?? []
     }
 
     public static func decode(_ data: Data) throws -> AdminSchema {

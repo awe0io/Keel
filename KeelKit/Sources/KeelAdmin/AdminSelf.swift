@@ -12,12 +12,18 @@ public struct AdminSelf: Sendable, Equatable {
     public var domainId: String?
     public var roleIds: Set<String>
     public var groupIds: Set<String>
+    /// Enterprise: the tenant the account belongs to.
+    public var tenantId: String?
 
-    public init(accountId: String, domainId: String? = nil, roleIds: Set<String> = [], groupIds: Set<String> = []) {
+    public init(
+        accountId: String, domainId: String? = nil, roleIds: Set<String> = [], groupIds: Set<String> = [],
+        tenantId: String? = nil
+    ) {
         self.accountId = accountId
         self.domainId = domainId
         self.roleIds = roleIds
         self.groupIds = groupIds
+        self.tenantId = tenantId
     }
 
     /// From the account's own `x:Account` (`domainId`, `roles`,
@@ -28,10 +34,11 @@ public struct AdminSelf: Sendable, Equatable {
         domainId = account["domainId"]?.stringValue
         roleIds = Self.ids(account["roles"]?["roleIds"])
         groupIds = Self.ids(account["memberGroupIds"])
+        tenantId = account["memberTenantId"]?.stringValue
     }
 
     /// The properties `init(accountId:account:)` reads.
-    public static let properties = ["domainId", "roles", "memberGroupIds"]
+    public static let properties = ["domainId", "roles", "memberGroupIds", "memberTenantId"]
 
     /// The custom roles of a group the account is in (its `roles`).
     public mutating func include(group: JSONValue) {
@@ -48,7 +55,12 @@ public struct AdminSelf: Sendable, Equatable {
         return new
     }
 
-    /// Reads all of it: the account, its groups' roles, and the roles those
+    /// The custom roles its tenant gives (its `roles`).
+    public mutating func include(tenant: JSONValue) {
+        roleIds.formUnion(Self.ids(tenant["roles"]?["roleIds"]))
+    }
+
+    /// Reads all of it: the account, its groups' and tenant's roles, and the roles those
     /// extend, as deep as they go. What the server refuses to show (an
     /// account without the right to read accounts or roles, which cannot
     /// change them either) is left out; the account itself is always
@@ -67,6 +79,9 @@ public struct AdminSelf: Sendable, Equatable {
         var me = AdminSelf(accountId: accountId, account: account)
         if !me.groupIds.isEmpty {
             for group in try await read("x:Account", me.groupIds, ["roles"]) { me.include(group: group) }
+        }
+        if let tenantId = me.tenantId {
+            for tenant in try await read("x:Tenant", [tenantId], ["roles"]) { me.include(tenant: tenant) }
         }
         var next = me.roleIds
         // A cycle ends: only roles not seen yet are read again.
@@ -93,6 +108,8 @@ public struct AdminSelf: Sendable, Equatable {
             return "你的账号在这个域名下，删掉它你的账号也会受影响。"
         case "x:Role" where roleIds.contains(id):
             return "你的账号用着这个角色，删掉它可能就没有管理权限了。"
+        case "x:Tenant" where id == tenantId:
+            return "你的账号属于这个租户，删掉它你的账号也会受影响。"
         default:
             return nil
         }
@@ -113,13 +130,16 @@ public struct AdminSelf: Sendable, Equatable {
         case "x:Domain" where id == domainId:
             // Turned off or renamed, the account no longer signs in.
             return ["enable", "name"]
+        case "x:Tenant" where id == tenantId:
+            // Its roles and permissions may be where the account's come from.
+            return ["roles", "permissions"]
         default:
             return []
         }
     }
 
     /// The footer under locked fields.
-    public static let lockedNote = "你自己的登录名、密码、域名、角色和权限要用网页后台或别的管理员账号改，免得把自己锁在外面。"
+    public static let lockedNote = "你自己的登录名、密码、域名、租户、角色和权限要用网页后台或别的管理员账号改，免得把自己锁在外面。"
 
     /// `{"b": true}`, or a plain list.
     private static func ids(_ value: JSONValue?) -> Set<String> {

@@ -1,0 +1,9 @@
+event: ping
+data: {"interval":30}
+
+event: trace
+data: [{"event":"smtp.connection-start","timestamp":"2026-12-15T17:03:35Z","keyValues":{"0":{"key":"listenerId","value":{"@type":"String","value":"smtp"}},"1":{"key":"localPort","value":{"@type":"UnsignedInt","value":25}},"2":{"key":"remoteIp","value":{"@type":"IpAddr","value":"192.0.2.7"}},"3":{"key":"spanId","value":{"@type":"UnsignedInt","value":"18446744073709551615"}}}},{"event":"smtp.connection-end","timestamp":"2026-12-15T17:03:36Z","keyValues":{"0":{"key":"spanId","value":{"@type":"UnsignedInt","value":"18446744073709551615"}},"1":{"key":"elapsed","value":{"@type":"Duration","value":1250}}}}]
+
+event: trace
+data: [{"event":"delivery.attempt-start","timestamp":"2026-12-15T17:04:00Z","keyValues":[{"key":"to","value":{"@type":"List","value":{"0":{"@type":"String","value":"a@example.org"},"1":{"@type":"String","value":"b@example.org"}}}},{"key":"causedBy","value":{"@type":"Event","event":"smtp.rcpt-to","value":{"0":{"key":"code","value":{"@type":"Integer","value":550}}}}},{"key":"strict","value":{"@type":"Boolean","value":true}},{"key":"weird","value":{"@type":"Float","value":"oops"}}]}]
+

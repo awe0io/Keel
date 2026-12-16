@@ -2,9 +2,10 @@ import Foundation
 
 /// Chinese for the server's schema, which only has English: navigation,
 /// form and list titles, field labels, placeholders, enum and variant
-/// names. Looked up by the English text (`Resources/admin-zh.json`);
-/// anything missing shows in English. Descriptions aren't shown, so they
-/// aren't translated. See docs/ADMIN.md.
+/// names, and the dashboards' names, titles and descriptions. Looked up by
+/// the English text (`Resources/admin-zh.json`); anything missing shows in
+/// English. Field descriptions aren't shown, so they aren't translated.
+/// See docs/ADMIN.md.
 public enum AdminText {
     public static func zh(_ english: String) -> String {
         table[english] ?? english
@@ -73,6 +74,8 @@ extension AdminSchema {
             schema.enums[name] = cases.map { item in
                 var item = item
                 item.label = name == "Locale" ? AdminText.locale(item.name, english: item.label) : zh(item.label)
+                // Shown for trace events.
+                item.explanation = item.explanation.map(zh)
                 return item
             }
         }
@@ -84,6 +87,18 @@ extension AdminSchema {
                     variant.label = zh(variant.label)
                     return variant
                 })
+        }
+        schema.dashboards = dashboards.map { dashboard in
+            var dashboard = dashboard
+            dashboard.label = zh(dashboard.label)
+            for i in dashboard.items.indices {
+                dashboard.items[i].title = zh(dashboard.items[i].title)
+                dashboard.items[i].description = dashboard.items[i].description.map(zh)
+                for s in dashboard.items[i].series.indices {
+                    dashboard.items[i].series[s].label = zh(dashboard.items[i].series[s].label)
+                }
+            }
+            return dashboard
         }
         return schema
     }

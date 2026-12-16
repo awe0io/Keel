@@ -210,6 +210,20 @@ public struct AdminAccess: Sendable {
 
     /// Stalwart's delivery test (`/api/live/delivery`), a page of its own.
     public static let deliveryTest = "CustomComponent/LiveDelivery"
+    /// The dashboards (enterprise): stored metrics and live ones.
+    public static let dashboard = "CustomComponent/Dashboard"
+    /// Live tracing (enterprise, `/api/live/tracing`).
+    public static let liveTracing = "CustomComponent/LiveTracing"
+
+    /// Whether the account may read stored metrics.
+    public var readsMetricHistory: Bool {
+        account.isEnterprise && account.permissions.isSuperset(of: ["sysMetricQuery", "sysMetricGet"])
+    }
+
+    /// Whether the account may follow metrics live.
+    public var readsLiveMetrics: Bool {
+        account.isEnterprise && account.permissions.contains("liveMetrics")
+    }
 
     /// Whether a link shows up. Keel draws management objects the account
     /// may read, except the `webOnly` ones; standard JMAP objects and custom
@@ -218,6 +232,12 @@ public struct AdminAccess: Sendable {
         if Self.webOnly.contains(viewName) { return false }
         if viewName == Self.deliveryTest {
             return native.contains(viewName) && account.permissions.contains("liveDeliveryTest")
+        }
+        if viewName == Self.dashboard {
+            return native.contains(viewName) && !schema.dashboards.isEmpty && (readsMetricHistory || readsLiveMetrics)
+        }
+        if viewName == Self.liveTracing {
+            return native.contains(viewName) && account.isEnterprise && account.permissions.contains("liveTracing")
         }
         // Standard JMAP objects (Mailbox, Calendar, SieveScript…) use their
         // own capabilities and methods; only Keel's own screens show them.

@@ -136,6 +136,10 @@ struct AdminPageView: View {
             AppPasswordsView(service: model.mail)
         } else if viewName == AdminAccess.deliveryTest {
             DeliveryTestView(model: model)
+        } else if viewName == AdminAccess.dashboard {
+            DashboardView(model: model)
+        } else if viewName == AdminAccess.liveTracing {
+            LiveTracingView(model: model)
         } else if AdminAccess.webOnly.contains(viewName) {
             ContentUnavailableView(
                 "这项设置请在网页后台改", systemImage: "network.slash",

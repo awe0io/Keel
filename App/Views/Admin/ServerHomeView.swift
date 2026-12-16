@@ -27,6 +27,11 @@ struct ServerHomeView: View {
     }
 
     static let groups: [EntryGroup] = [
+        EntryGroup(title: "概况", entries: [
+            Entry(
+                view: AdminAccess.dashboard, title: "仪表盘", detail: "收发量、拦截和性能",
+                symbol: "chart.bar.xaxis", color: .blue),
+        ]),
         EntryGroup(title: "用户和域名", entries: [
             Entry(
                 view: "x:Account/User", title: "用户", detail: "",
@@ -82,6 +87,9 @@ struct ServerHomeView: View {
             Entry(
                 view: AdminAccess.deliveryTest, title: "投递测试", detail: "能不能发到某个域名",
                 symbol: "paperplane.circle.fill", color: .teal),
+            Entry(
+                view: AdminAccess.liveTracing, title: "实时追踪", detail: "服务器此刻在做的事",
+                symbol: "waveform.path.ecg", color: .indigo),
         ]),
     ]
 
