@@ -111,6 +111,8 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: one.darker.keel.widget
         PRODUCT_NAME: KeelWidget
         TARGETED_DEVICE_FAMILY: "1,2"
+        # As the app: no Mac Catalyst build to fail on.
+        SUPPORTS_MACCATALYST: NO
         CODE_SIGN_STYLE: Automatic
         SKIP_INSTALL: YES
     info:

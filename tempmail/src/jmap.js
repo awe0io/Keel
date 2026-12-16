@@ -186,6 +186,10 @@ export class JMAPClient {
       throw new ApiError(502, "serverError", `Stalwart 的会话把 API 放在 ${session.resolvedApiUrl}，不是 ${this.baseUrl}，为了不把凭据带过去，已经停下`);
     }
     session.hasStalwart = Boolean(session.accounts[accountId].accountCapabilities?.[STALWART]);
+    // Old ones go as new ones come, so the map doesn't keep every caller
+    // that ever signed in (#73).
+    const stale = Date.now() - SESSION_TTL;
+    for (const [key, entry] of sessions) if (entry.at <= stale) sessions.delete(key);
     sessions.set(this.key, { session, at: Date.now() });
     this.guard?.succeed(this.key);
     return session;

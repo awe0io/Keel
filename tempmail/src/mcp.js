@@ -120,7 +120,9 @@ export async function handleMessage(message, { openMail, signal } = {}) {
   if (!message || typeof message !== "object" || message.jsonrpc !== "2.0" || typeof message.method !== "string") {
     return rpcError(message?.id, -32600, "Invalid Request");
   }
-  const { id, method, params = {} } = message;
+  const { id, method } = message;
+  // `null` or not an object: taken as none, not a crash (#73).
+  const params = message.params && typeof message.params === "object" ? message.params : {};
   const isNotification = id === undefined;
   try {
     let result;
@@ -144,7 +146,8 @@ export async function handleMessage(message, { openMail, signal } = {}) {
       case "tools/call": {
         const tool = toolsByName.get(params.name);
         if (!tool) return rpcError(id, -32602, `Unknown tool: ${params.name}`);
-        result = await callTool(tool, params.arguments ?? {}, { openMail, signal });
+        const args = params.arguments && typeof params.arguments === "object" ? params.arguments : {};
+        result = await callTool(tool, args, { openMail, signal });
         break;
       }
       default:

@@ -47,6 +47,12 @@ export function isAddressed(email, address) {
   );
 }
 
+export function newer(receivedAt, from) {
+  const at = new Date(receivedAt).getTime();
+  const ms = from.getTime();
+  return ms % 1000 === 0 ? at > ms : at >= ms - (ms % 1000);
+}
+
 function since(address) {
   if (address.createdAt) return new Date(address.createdAt);
   return new Date(new Date(address.expiresAt).getTime() - 86_400_000);
@@ -78,6 +84,24 @@ function messageView(email, extra = {}) {
     code: findCode(email.subject, email.preview),
     ...extra,
   };
+}
+
+/** Waits for a code at most this many at once; more get 429 (#73). */
+const MAX_WAITING = 32;
+let waiting = 0;
+
+/** A pause that ends early when the caller goes away. */
+function sleep(ms, signal) {
+  return new Promise((resolve) => {
+    if (signal?.aborted) return resolve();
+    const timer = setTimeout(done, Math.max(0, ms));
+    function done() {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", done);
+      resolve();
+    }
+    signal?.addEventListener("abort", done, { once: true });
+  });
 }
 
 function chunks(list, size) {
@@ -114,11 +138,14 @@ export class TempMail {
   }
 
   /** One of Keel's temporary addresses, by id or by the address itself. */
-  async address(idOrEmail) {
+  async address(idOrEmail, { includeDisabled = false } = {}) {
     const wanted = String(idOrEmail ?? "").trim();
     if (!wanted) throw new ApiError(400, "invalidArguments", "缺少地址（id 或邮箱地址）");
     const lower = wanted.toLowerCase();
-    const found = (await this.addresses()).find((a) => a.id === wanted || a.email.toLowerCase() === lower);
+    const list = includeDisabled
+      ? (await this.allMasked()).filter((m) => isOurs(m)).map((m) => addressView(m))
+      : await this.addresses();
+    const found = list.find((a) => a.id === wanted || a.email?.toLowerCase() === lower);
     if (!found) throw new ApiError(404, "addressNotFound", `没有这个临时邮箱：${wanted}`);
     return found;
   }
@@ -141,8 +168,10 @@ export class TempMail {
   }
 
   async create({ minutes = DEFAULT_MINUTES } = {}) {
-    const value = Number(minutes);
-    if (!Number.isInteger(value) || value < MIN_MINUTES || value > MAX_MINUTES) {
+    // A number, or digits (from a query string): not `true`, "", or null,
+    // which Number() would take for 1 or 0 (#73).
+    const value = typeof minutes === "number" || /^\d+$/.test(String(minutes)) ? Number(minutes) : NaN;
+    if (typeof minutes === "boolean" || !Number.isInteger(value) || value < MIN_MINUTES || value > MAX_MINUTES) {
       throw new ApiError(400, "invalidArguments", `有效期是 ${MIN_MINUTES} 到 ${MAX_MINUTES} 分钟的整数`);
     }
     await this.tidy();
@@ -191,7 +220,9 @@ export class TempMail {
 
   /** Turned off first so nothing more arrives, its mail to the trash, then gone. */
   async discard(idOrEmail) {
-    const address = await this.address(idOrEmail);
+    // One left switched off by a discard that failed half way is found too,
+    // so asking again finishes it (#73).
+    const address = await this.address(idOrEmail, { includeDisabled: true });
     await this.setEnabled(address.id, false);
     try {
       await this.trashMail([address]);
@@ -326,8 +357,11 @@ export class TempMail {
     const found = await this.mailTo([address], from);
     return {
       address,
+      // Stalwart keeps whole seconds: a `since` with milliseconds counts
+      // from the start of its second, or mail that came in that second is
+      // missed (#73).
       messages: found
-        .filter((e) => !after || new Date(e.receivedAt) > from)
+        .filter((e) => !after || newer(e.receivedAt, from))
         .map((e) => messageView(e)),
     };
   }
@@ -381,8 +415,20 @@ export class TempMail {
     if (!Number.isFinite(seconds) || seconds < 0 || seconds > 300) {
       throw new ApiError(400, "invalidArguments", "等待时间是 0 到 300 秒");
     }
+    if (seconds > 0 && waiting >= MAX_WAITING) {
+      throw new ApiError(429, "tooManyWaiting", "同时等验证码的请求太多，稍后再试");
+    }
     const deadline = Date.now() + seconds * 1000;
     const looked = new Set();
+    if (seconds > 0) waiting += 1;
+    try {
+      return await this.pollForCode(idOrEmail, { after, interval, signal, deadline, looked });
+    } finally {
+      if (seconds > 0) waiting -= 1;
+    }
+  }
+
+  async pollForCode(idOrEmail, { after, interval, signal, deadline, looked }) {
     for (;;) {
       const { address, messages } = await this.messages(idOrEmail, { after });
       for (const message of messages) {
@@ -390,14 +436,19 @@ export class TempMail {
         // The preview may cut the code off: read the whole mail, once it
         // has been read; one that failed to load is tried again next time.
         if (looked.has(message.id)) continue;
-        const full = await this.message(message.id).catch(() => null);
+        // Not read this time is tried again; rejected or held-back
+        // credentials stop the wait (#73).
+        const full = await this.message(message.id).catch((error) => {
+          if (error instanceof ApiError && [401, 403, 429].includes(error.status)) throw error;
+          return null;
+        });
         if (full) looked.add(message.id);
         if (full?.code) return { code: full.code, message: { ...message, code: full.code }, address };
       }
       if (address.expired || Date.now() + interval > deadline || signal?.aborted) {
         return { code: null, message: null, address };
       }
-      await new Promise((resolve) => setTimeout(resolve, interval));
+      await sleep(Math.min(interval, deadline - Date.now()), signal);
     }
   }
 }
