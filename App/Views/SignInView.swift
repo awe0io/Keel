@@ -382,8 +382,13 @@ struct SignInView: View {
     private var actions: some View {
         VStack(spacing: 10) {
             if welcome == nil {
-                primaryButton
-                secondaryButton
+                // Both as wide as the wider one, whatever the language.
+                VStack(spacing: 12) {
+                    primaryButton
+                    secondaryButton
+                }
+                .fixedSize(horizontal: true, vertical: false)
+                usernameLink
             }
             if step == .email && welcome == nil {
                 Text("Keel 只连接 Stalwart 邮件服务器，通过 JMAP 收发邮件。")
@@ -443,6 +448,7 @@ struct SignInView: View {
                 Text(primaryTitle).opacity(model.isWorking ? 0 : 1)
                 if model.isWorking { ProgressView().tint(.white) }
             }
+            .frame(maxWidth: .infinity)
             .submitLabel()
             .contentTransition(.opacity)
         }
@@ -451,45 +457,59 @@ struct SignInView: View {
         .animation(Motion.standard, value: canGoOn)
     }
 
+    /// The other way on: as large as the main button, tinted instead of glass.
     @ViewBuilder
     private var secondaryButton: some View {
         switch step {
         case .email where emailLooksRight && !model.isWorking:
-            smallButton(String(localized: "自己填服务器地址")) {
+            otherButton(String(localized: "自己填服务器地址")) {
                 model.chooseServer()
                 step = .server
             }
         case .method where model.found != nil && !model.isWorking:
-            smallButton(String(localized: "改用应用密码")) {
+            otherButton(String(localized: "改用应用密码")) {
                 model.usesPassword = true
                 step = .password
             }
-        case .password where !model.isWorking:
-            HStack(spacing: 10) {
-                if model.offersOAuth {
-                    smallButton(String(localized: "改用 Stalwart 登录页")) {
-                        model.usesPassword = false
-                        step = .method
-                    }
-                }
-                if !model.usernameDiffers {
-                    smallButton(String(localized: "用户名不是邮箱")) { step = .username }
-                }
+        case .password where model.offersOAuth && !model.isWorking:
+            otherButton(String(localized: "改用 Stalwart 登录页")) {
+                model.usesPassword = false
+                step = .method
             }
         default:
             EmptyView()
         }
     }
 
-    private func smallButton(_ title: String, action: @escaping () -> Void) -> some View {
-        Button(title) {
+    private func otherButton(_ title: String, action: @escaping () -> Void) -> some View {
+        Button {
             Feedback.selection()
             action()
+        } label: {
+            Text(title).lineLimit(1).frame(maxWidth: .infinity).submitLabel()
         }
-        .font(.subheadline.weight(.medium))
         .buttonStyle(.bordered)
         .buttonBorderShape(.capsule)
-        .controlSize(.regular)
+        .tint(Color.accentColor)
+    }
+
+    /// A rarely needed correction: a small link under the buttons.
+    @ViewBuilder
+    private var usernameLink: some View {
+        if step == .password, !model.isWorking, !model.usernameDiffers {
+            Button {
+                Feedback.selection()
+                step = .username
+            } label: {
+                Text("用户名不是邮箱")
+                    .font(.subheadline)
+                    .foregroundStyle(Color.accentColor)
+                    .padding(.horizontal, 16)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
     }
 
     /// The step's main action: look the server up, or sign in.
